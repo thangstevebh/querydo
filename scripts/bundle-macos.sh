@@ -28,8 +28,13 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 fi
 built=$(date +%Y-%m-%d)
 
+# The compiler writes the paths of the sources into the binaries, and with them the login name of
+# whoever builds. The last match counts, so the repository comes after the home folder. This variable
+# takes a path with a space in it; RUSTFLAGS does not.
+flags=$(printf '%s\037%s' "--remap-path-prefix=$HOME=/build" "--remap-path-prefix=$PWD=/querydo")
+
 echo "bundle-macos: querydo $version ($commit), $built"
-QD_COMMIT="$commit" QD_BUILD_DATE="$built" \
+QD_COMMIT="$commit" QD_BUILD_DATE="$built" CARGO_ENCODED_RUSTFLAGS="$flags" \
     cargo build --release --locked -p qd-desktop -p qd-cli --target x86_64-apple-darwin \
     --target aarch64-apple-darwin
 
@@ -45,6 +50,10 @@ for program in querydo qd; do
     archs=$(lipo -archs "$app/Contents/MacOS/$program")
     if [ "$archs" != "x86_64 arm64" ]; then
         echo "bundle-macos: $program holds $archs, not x86_64 and arm64" >&2
+        exit 1
+    fi
+    if grep -qaF "$HOME/" "$app/Contents/MacOS/$program"; then
+        echo "bundle-macos: $program holds paths of $HOME" >&2
         exit 1
     fi
 done

@@ -70,7 +70,13 @@ Version 0.1.0, release build, on a MacBook Pro 14" (Apple M1 Max, 64 GB), Decemb
 
 ## Install
 
-Download a file from the [latest release](https://github.com/thangstevebh/querydo/releases/latest); each has the app and `qd`.
+On a Mac with [Homebrew](https://brew.sh), one command installs the app and `qd`:
+
+```sh
+brew install --cask thangstevebh/tap/querydo
+```
+
+Or download a file from the [latest release](https://github.com/thangstevebh/querydo/releases/latest); each has the app and `qd`.
 
 | System | File |
 |---|---|
@@ -78,12 +84,20 @@ Download a file from the [latest release](https://github.com/thangstevebh/queryd
 | Ubuntu 22.04 or later, Debian 12 or later | `querydo_<version>-1_amd64.deb`, or `_arm64.deb` |
 | Fedora 44 or later | `querydo-<version>-1.x86_64.rpm`, or `.aarch64.rpm` |
 
-**macOS:** unzip it and move `querydo.app` to Applications. macOS stops it the first time: choose Open Anyway in System Settings › Privacy & Security. For `qd` in the terminal, link it once:
+**macOS:** unzip it and move `querydo.app` to Applications. For `qd` in the terminal, link it once; Homebrew does this for you:
 
 ```sh
 sudo mkdir -p /usr/local/bin
 sudo ln -s /Applications/querydo.app/Contents/MacOS/qd /usr/local/bin/qd
 ```
+
+macOS stops querydo and `qd` until you allow them, and again after each new version. Run this before you open querydo; it removes the mark that macOS puts on downloaded files:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/querydo.app
+```
+
+If macOS says that it could not verify querydo, choose **Done**, not Move to Trash. Then choose **Open Anyway** in System Settings › Privacy & Security.
 
 **Linux:**
 
