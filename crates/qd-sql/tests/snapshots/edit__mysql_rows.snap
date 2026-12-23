@@ -1,0 +1,38 @@
+---
+source: crates/qd-sql/tests/edit.rs
+expression: out
+---
+── delete one row
+delete from `shop`.`orders`
+where `id` = 10426
+── delete rows by a key of one column
+delete from `shop`.`orders`
+where `id` in (10425, 10426)
+── delete rows by a key of two columns
+delete from `shop`.`order_lines`
+where (`order_id` = 10481 and `line` = 2)
+or (`order_id` = 10481 and `line` = 3)
+── delete rows by a text key
+delete from `shop`.`codes`
+where `code` in ('ab''c', 'ẁ')
+── read rows back by key
+select `id`, `status` from `shop`.`orders`
+where `order_id` = 10481 and `line` = 2
+── read a new row back with the WHERE of a table tab
+select `id`, `status`, case when (status = 'paid' -- only paid
+) then 1 else 0 end from `shop`.`orders`
+where `id` = 7
+── insert the cells set
+insert into `shop`.`orders` (`customer_id`, `subtotal`, `note`)
+values ('4', '120', null)
+── insert with RETURNING the key
+insert into `shop`.`orders` (`customer_id`, `subtotal`, `note`)
+values ('4', '120', null)
+returning `id`
+── insert every default
+insert into `shop`.`orders` () values ()
+returning `id`
+── a FLOAT key compares as the server writes it
+delete from `t`
+where (cast(`id` as char) collate utf8mb4_bin = cast(cast('1.5' as float) as char))
+or (cast(`id` as char) collate utf8mb4_bin = cast(cast('2.5' as float) as char))

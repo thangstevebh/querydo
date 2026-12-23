@@ -1,0 +1,24 @@
+---
+source: crates/qd-sql/tests/copy.rs
+expression: out
+---
+── Postgres
+SET DateStyle TO ISO
+SET IntervalStyle TO postgres
+SET extra_float_digits TO 1
+SET lc_monetary TO 'C'
+SET bytea_output TO hex
+select "id", "a""b`c]d", "f", "d" from "my ""s]`"."t"
+select 0, case when exists (select 1 from "s"."a") then 1 else 0 end union all select 1, case when exists (select 1 from "s"."b""`]") then 1 else 0 end
+── MySql
+SET SESSION time_zone = '+00:00', sql_quote_show_create = 1, sql_mode = 'NO_AUTO_VALUE_ON_ZERO,STRICT_ALL_TABLES,STRICT_TRANS_TABLES,ALLOW_INVALID_DATES,NO_ENGINE_SUBSTITUTION'
+select `id`, cast(`a"b``c]d` as double), cast(`f` as double), `d` from `my "s]```.`t`
+select 0, case when exists (select 1 from `s`.`a`) then 1 else 0 end union all select 1, case when exists (select 1 from `s`.`b"``]`) then 1 else 0 end
+── Sqlite
+PRAGMA foreign_keys = OFF
+select "id", "a""b`c]d", "f", "d" from "my ""s]`"."t"
+select 0, case when exists (select 1 from "s"."a") then 1 else 0 end union all select 1, case when exists (select 1 from "s"."b""`]") then 1 else 0 end
+── SqlServer
+select [id], [a"b`c]]d], [f], [d] from [my "s]]`].[t]
+select 0, case when exists (select 1 from [s].[a]) then 1 else 0 end union all select 1, case when exists (select 1 from [s].[b"`]]]) then 1 else 0 end
+select pg_catalog.setval(s.seqrelid::pg_catalog.regclass, n.value::pg_catalog.int8) from pg_catalog.pg_sequence s cross join (select min("it's ""id""")::pg_catalog.numeric as low, max("it's ""id""")::pg_catalog.numeric as high from "my ""s]`"."t") v cross join lateral (select case when s.seqincrement > 0 then v.high else v.low end as value) n where s.seqrelid in ( select d.objid from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass and d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass and d.refobjid = '"my ""s]`"."t"'::pg_catalog.regclass and d.refobjsubid = (select attnum from pg_catalog.pg_attribute where attrelid = '"my ""s]`"."t"'::pg_catalog.regclass and attname = 'it''s "id"') and d.deptype = 'i' union all select d.refobjid from pg_catalog.pg_attrdef a join pg_catalog.pg_depend d on d.classid = 'pg_catalog.pg_attrdef'::pg_catalog.regclass and d.objid = a.oid where d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass and a.adrelid = '"my ""s]`"."t"'::pg_catalog.regclass and a.adnum = (select attnum from pg_catalog.pg_attribute where attrelid = '"my ""s]`"."t"'::pg_catalog.regclass and attname = 'it''s "id"')) and n.value between s.seqmin and s.seqmax and case when s.seqincrement > 0 then n.value >= coalesce(pg_catalog.pg_sequence_last_value(s.seqrelid), s.seqstart) else n.value <= coalesce(pg_catalog.pg_sequence_last_value(s.seqrelid), s.seqstart) end

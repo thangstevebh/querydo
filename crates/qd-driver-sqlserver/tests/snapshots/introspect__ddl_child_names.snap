@@ -1,0 +1,5 @@
+---
+source: crates/qd-driver-sqlserver/tests/introspect.rs
+expression: child_names
+---
+create view qd_meta.child_names as select id, name from qd_meta.child;

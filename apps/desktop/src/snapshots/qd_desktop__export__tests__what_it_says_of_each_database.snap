@@ -1,0 +1,64 @@
+---
+source: apps/desktop/src/export.rs
+expression: said
+---
+Postgres
+  Identity { always: true }: Some(Ok("**id** keeps its values: the INSERT says OVERRIDING SYSTEM VALUE, and the file ends by moving the identity past the largest id."))
+  Identity { always: false }: Some(Ok("**id** keeps its values, and the file ends by moving its sequence past the largest id."))
+  Serial: Some(Ok("**id** keeps its values, and the file ends by moving its sequence past the largest id."))
+  AutoIncrement: Some(Ok("**id** keeps its values, and the file ends by moving its sequence past the largest id."))
+  RowId: Some(Ok("**id** keeps its values, and the file ends by moving its sequence past the largest id."))
+  Orders: Some(InsertTable { schema: None, table: "orders" })
+   Public . Orders : Some(InsertTable { schema: Some("public"), table: "orders" })
+  "Sales"."a""b": Some(InsertTable { schema: Some("Sales"), table: "a\"b" })
+  `Shop`.`a``b`: None
+  [dbo].[a]]b]: None
+  a b: None
+  a.b.c: None
+  "": None
+  one table: false
+MySql
+  Identity { always: true }: Some(Ok("**id** keeps its values."))
+  Identity { always: false }: Some(Ok("**id** keeps its values."))
+  Serial: Some(Ok("**id** keeps its values."))
+  AutoIncrement: Some(Ok("**id** keeps its values."))
+  RowId: Some(Ok("**id** keeps its values."))
+  Orders: Some(InsertTable { schema: None, table: "Orders" })
+   Public . Orders : Some(InsertTable { schema: Some("Public"), table: "Orders" })
+  "Sales"."a""b": None
+  `Shop`.`a``b`: Some(InsertTable { schema: Some("Shop"), table: "a`b" })
+  [dbo].[a]]b]: None
+  a b: None
+  a.b.c: None
+  "": None
+  one table: true
+Sqlite
+  Identity { always: true }: Some(Ok("**id** keeps its values."))
+  Identity { always: false }: Some(Ok("**id** keeps its values."))
+  Serial: Some(Ok("**id** keeps its values."))
+  AutoIncrement: Some(Ok("**id** keeps its values."))
+  RowId: Some(Ok("**id** keeps its values."))
+  Orders: Some(InsertTable { schema: None, table: "Orders" })
+   Public . Orders : Some(InsertTable { schema: Some("Public"), table: "Orders" })
+  "Sales"."a""b": Some(InsertTable { schema: Some("Sales"), table: "a\"b" })
+  `Shop`.`a``b`: Some(InsertTable { schema: Some("Shop"), table: "a`b" })
+  [dbo].[a]]b]: None
+  a b: None
+  a.b.c: None
+  "": None
+  one table: true
+SqlServer
+  Identity { always: true }: Some(Ok("**id** keeps its values: the file turns IDENTITY_INSERT on around the statements."))
+  Identity { always: false }: Some(Ok("**id** keeps its values: the file turns IDENTITY_INSERT on around the statements."))
+  Serial: Some(Ok("**id** keeps its values: the file turns IDENTITY_INSERT on around the statements."))
+  AutoIncrement: Some(Ok("**id** keeps its values: the file turns IDENTITY_INSERT on around the statements."))
+  RowId: Some(Ok("**id** keeps its values: the file turns IDENTITY_INSERT on around the statements."))
+  Orders: Some(InsertTable { schema: None, table: "Orders" })
+   Public . Orders : Some(InsertTable { schema: Some("Public"), table: "Orders" })
+  "Sales"."a""b": Some(InsertTable { schema: Some("Sales"), table: "a\"b" })
+  `Shop`.`a``b`: None
+  [dbo].[a]]b]: Some(InsertTable { schema: Some("dbo"), table: "a]b" })
+  a b: None
+  a.b.c: None
+  "": None
+  one table: true

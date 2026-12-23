@@ -1,0 +1,30 @@
+# Test servers only: every user's password is qd_test, or PASSWORD of docker/compose.yml.
+Port 22
+HostKey /etc/ssh/ssh_host_ed25519_key
+UsePAM yes
+PermitRootLogin no
+PubkeyAuthentication yes
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+AuthorizedKeysFile .ssh/authorized_keys
+AllowTcpForwarding yes
+# OpenSSH counts shell and subsystem sessions here, not forwarded channels: the tests open
+# more database connections than this through one tunnel.
+MaxSessions 10
+X11Forwarding no
+PermitTunnel no
+GatewayPorts no
+LogLevel VERBOSE
+# The tests fail logins and refuse host keys on purpose, all from the one address of the Docker
+# host: the default penalties would then refuse every connection for a while.
+PerSourcePenalties no
+MaxStartups 100
+
+Match User qd_noforward
+    AllowTcpForwarding no
+
+# Password only through keyboard-interactive, as servers with a PAM-only setup ask for it.
+Match User qd_kbd
+    PasswordAuthentication no
+    PubkeyAuthentication no
+    KbdInteractiveAuthentication yes

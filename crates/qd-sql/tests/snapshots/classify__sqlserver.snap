@@ -1,0 +1,204 @@
+---
+source: crates/qd-sql/tests/classify.rs
+expression: "render(&all, kind)"
+---
+select 1
+  SELECT · Reads · Other
+SELECT TOP (10) * FROM dbo.orders WITH (NOLOCK) WHERE id = 1
+  SELECT · Reads · Other
+select @x = count(*) from t
+  SELECT · Reads · Other
+with x as (select 1 as a) select * from x
+  SELECT · Reads · Other
+select a from t union all select b from u
+  SELECT · Reads · Other
+select * from t order by a offset 10 rows fetch next 5 rows only
+  SELECT · Reads · Other
+select name from sys.tables for xml path('')
+  SELECT · Reads · Other
+select case when a = 1 then 'x' else 'y' end from t
+  SELECT · Reads · Other
+select 1
+select 2
+  SELECT · Reads · Other
+set nocount on
+  SET · Reads · Other
+set transaction isolation level snapshot
+  SET · Reads · SetsNextTransaction
+SET @x = (select max(id) from t)
+  SET · Reads · Other
+declare @x int = 1
+  DECLARE · Reads · Other
+declare @t table (a int)
+  DECLARE · Reads · Other
+declare c cursor local fast_forward for select a from t
+  DECLARE · Reads · Other
+declare c cursor for select a from t for update of a
+  DECLARE · Reads · Other
+declare c cursor for select a from t open c fetch next from c into @a
+  DECLARE · Reads · Other
+open c
+  OPEN · Reads · Other
+close c
+  CLOSE · Reads · Other
+deallocate c
+  DEALLOCATE · Reads · Other
+begin tran
+  BEGIN · Reads · Begins
+BEGIN TRANSACTION t1 WITH MARK 'm'
+  BEGIN · Reads · Begins
+commit
+  COMMIT · Reads · Ends
+commit tran
+  COMMIT · Reads · Ends
+rollback transaction
+  ROLLBACK · Reads · Ends
+save tran s1
+  SAVE · Reads · Savepoint
+print 'hello'
+  PRINT · Reads · Other
+raiserror ('x', 16, 1)
+  RAISERROR · Reads · Other
+throw 50000, 'x', 1
+  THROW · Reads · Other
+waitfor delay '00:00:01'
+  WAITFOR · Reads · Other
+use qd_test
+  USE · Reads · Other
+if exists (select 1 from t) select 1 else select 2
+  IF · Reads · Other
+while @i < 10 begin set @i += 1 end
+  WHILE · Reads · Other
+begin try select 1 end try begin catch select error_message() end catch
+  BEGIN · Reads · Other
+begin select 1; select 2; end
+  BEGIN · Reads · Other
+SELECT [delete], "update" FROM [exec]
+  SELECT · Reads · Other
+insert into t values (1)
+  INSERT · NotARead · Other
+insert t select * from u
+  INSERT · NotARead · Other
+insert into t exec p
+  INSERT · NotARead · Other
+update t set a = 1 where id = 1
+  UPDATE · NotARead · Other
+update statistics t
+  UPDATE · NotARead · Other
+delete from t where id = 1
+  DELETE · NotARead · Other
+merge t using u on t.id = u.id when matched then update set a = u.a
+  MERGE · NotARead · Other
+exec p
+  EXEC · NotARead · Other
+execute sp_executesql N'select 1'
+  EXECUTE · NotARead · Other
+exec ('select 1')
+  EXEC · NotARead · Other
+select * into #t from u
+  SELECT · NotARead · Other
+select a into dbo.copy from t
+  SELECT · NotARead · Other
+with x as (select 1 as a) select * into #t from x
+  SELECT · NotARead · Other
+create table t (a int)
+  CREATE · NotARead · Other
+create or alter procedure p as select 1
+  CREATE · NotARead · Other
+alter database current set read_only
+  ALTER · NotARead · NoTransaction
+grant select on t to u
+  GRANT · NotARead · Other
+backup database qd_test to disk = 'x.bak'
+  BACKUP · NotARead · NoTransaction
+dbcc checkdb
+  DBCC · NotARead · Other
+kill 53
+  KILL · NotARead · Other
+bulk insert t from 'x.csv'
+  BULK · NotARead · Other
+waitfor (receive top (1) * from q)
+  WAITFOR · NotARead · Other
+begin dialog conversation @h from service s to service 't'
+  BEGIN · NotARead · Other
+end conversation @h
+  END · NotARead · Other
+select 1 delete from t where id = 1
+  DELETE · NotARead · Other
+select 1
+insert into t values (1)
+  INSERT · NotARead · Other
+select 1 union select 2 merge t using u on 1 = 0 when not matched then insert values (1)
+  MERGE · NotARead · Other
+if 1 = 1 delete from t where id = 1
+  DELETE · NotARead · Other
+begin select 1; delete from t where id = 1; end
+  DELETE · NotARead · Other
+while 1 = 1 begin update t set a = 1 where id = 1 end
+  UPDATE · NotARead · Other
+begin try insert into t values (1) end try begin catch select 1 end catch
+  INSERT · NotARead · Other
+select a from t where id = 1 disable trigger tr on t
+  DISABLE · NotARead · Other
+select 1 exec p
+  EXEC · NotARead · Other
+delete from t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+delete t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+DELETE TOP (10) FROM dbo.[order items]
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("dbo.order items") }
+delete a from t as a join u on a.id = u.id
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: None }
+update t set a = 1
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("t") }
+update top (5) dbo.t set a = 1
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("dbo.t") }
+update a set x = 1 from t as a join u on a.id = u.id
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: None }
+drop table if exists t
+  DROP · NotARead · Other · Drop { object: "TABLE", name: Some("t") }
+drop proc p
+  DROP · NotARead · Other · Drop { object: "PROC", name: Some("p") }
+truncate table [audit log]
+  TRUNCATE · NotARead · Other · Truncate { table: Some("audit log") }
+alter table t drop column c
+  ALTER · NotARead · Other · AlterDrop { object: "TABLE", name: Some("t"), dropped: "COLUMN" }
+alter table t drop constraint ck
+  ALTER · NotARead · Other · AlterDrop { object: "TABLE", name: Some("t"), dropped: "CONSTRAINT" }
+select 1 delete from t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+if @x = 1 delete from t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+delete from t where id = 1 delete from u
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("u") }
+begin try drop table t end try begin catch end catch
+  DROP · NotARead · Other · Drop { object: "TABLE", name: Some("t") }
+begin transaction
+  BEGIN · Reads · Begins
+begin distributed transaction
+  BEGIN · Reads · Begins
+begin
+  BEGIN · Reads · Other
+commit work
+  COMMIT · Reads · Ends
+rollback tran
+  ROLLBACK · Reads · Ends
+save transaction s1
+  SAVE · Reads · Savepoint
+create database x
+  CREATE · NotARead · NoTransaction
+alter database x set single_user
+  ALTER · NotARead · NoTransaction
+drop database x
+  DROP · NotARead · NoTransaction · Drop { object: "DATABASE", name: Some("x") }
+backup log x to disk = 'x.trn'
+  BACKUP · NotARead · NoTransaction
+restore database x from disk = 'x.bak'
+  RESTORE · NotARead · NoTransaction
+reconfigure
+  RECONFIGURE · NotARead · NoTransaction
+create table t (a int)
+  CREATE · NotARead · Other
+begin tran update t set a = 1 where id = 1 commit
+  UPDATE · NotARead · Begins

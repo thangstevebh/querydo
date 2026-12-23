@@ -1,0 +1,11 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/postgres/escape_string.sql
+---
+── 1 · bytes 0..33
+select E'it\'s; still the string'
+── 2 · bytes 35..53
+select 'standard\'
+── 3 · bytes 55..63
+select 2

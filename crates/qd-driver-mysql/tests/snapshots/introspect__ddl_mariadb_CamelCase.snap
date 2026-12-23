@@ -1,0 +1,7 @@
+---
+source: crates/qd-driver-mysql/tests/introspect.rs
+expression: CamelCase
+---
+CREATE TABLE `CamelCase` (
+  `Id` int(11) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;

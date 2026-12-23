@@ -1,0 +1,10 @@
+---
+source: crates/qd-driver-mysql/tests/introspect.rs
+expression: events
+---
+CREATE TABLE `events` (
+  `id` int NOT NULL,
+  `at` date NOT NULL,
+  `id_twice` int GENERATED ALWAYS AS ((`id` * 2)) STORED,
+  PRIMARY KEY (`id`,`at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

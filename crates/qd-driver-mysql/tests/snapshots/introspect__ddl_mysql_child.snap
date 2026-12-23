@@ -1,0 +1,18 @@
+---
+source: crates/qd-driver-mysql/tests/introspect.rs
+expression: child
+---
+CREATE TABLE `child` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `parent_id` int NOT NULL,
+  `name` varchar(40) NOT NULL DEFAULT 'none',
+  `amount` decimal(10,2) DEFAULT NULL,
+  `mood` enum('ok','bad') DEFAULT NULL,
+  `note` text COMMENT 'free text',
+  PRIMARY KEY (`id`),
+  KEY `child_parent_fk` (`parent_id`),
+  KEY `child_name_idx` (`name`),
+  KEY `child_lower_name` ((lower(`name`)),`amount` DESC),
+  CONSTRAINT `child_parent_fk` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `child_amount_check` CHECK ((`amount` >= 0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='rows under a parent';

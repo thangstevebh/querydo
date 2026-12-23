@@ -1,0 +1,272 @@
+---
+source: crates/qd-sql/tests/classify.rs
+expression: "render(&all, kind)"
+---
+select 1
+  SELECT · Reads · Other
+SELECT * FROM orders WHERE id = 1
+  SELECT · Reads · Other
+select * from t for update
+  SELECT · Reads · Other
+with x as (select 1) select * from x
+  SELECT · Reads · Other
+with recursive r(n) as (select 1 union all select n + 1 from r where n < 5) select * from r
+  SELECT · Reads · Other
+with x as materialized (select 1), y as not materialized (select 2) select * from x, y
+  SELECT · Reads · Other
+values (1), (2)
+  VALUES · Reads · Other
+table orders
+  TABLE · Reads · Other
+show search_path
+  SHOW · Reads · Other
+explain select * from t
+  EXPLAIN · Reads · Other
+explain (format json) delete from t
+  EXPLAIN · Reads · Other
+explain verbose update t set a = 1
+  EXPLAIN · Reads · Other
+explain (analyze false) delete from t
+  EXPLAIN · Reads · Other
+set search_path = public
+  SET · Reads · Other
+SET TIME ZONE 'UTC'
+  SET · Reads · Other
+set default_transaction_read_only = on
+  SET · Reads · Other
+set session characteristics as transaction read only
+  SET · Reads · Other
+begin
+  BEGIN · Reads · Begins
+begin isolation level serializable
+  BEGIN · Reads · Begins
+start transaction read only
+  START · Reads · Begins
+commit
+  COMMIT · Reads · Ends
+rollback
+  ROLLBACK · Reads · Ends
+end
+  END · Reads · Ends
+abort
+  ABORT · Reads · Ends
+savepoint a
+  SAVEPOINT · Reads · Savepoint
+release savepoint a
+  RELEASE · Reads · Savepoint
+rollback to savepoint a
+  ROLLBACK · Reads · Savepoint
+declare c cursor with hold for select * from t
+  DECLARE · Reads · Other
+fetch 10 from c
+  FETCH · Reads · Other
+select set_config('search_path', 'public', false)
+  SELECT · Reads · Other
+reset search_path
+  RESET · Reads · Other
+(select 1) union (select 2)
+  SELECT · Reads · Other
+select 'delete from t' -- update t set a = 1
+  SELECT · Reads · Other
+-- only a comment
+   · Reads · Other
+SET default_transaction_read_only = off
+  SET · TurnsOffReadOnly · Other
+set default_transaction_read_only to default
+  SET · TurnsOffReadOnly · Other
+RESET default_transaction_read_only
+  RESET · TurnsOffReadOnly · Other
+reset all
+  RESET · TurnsOffReadOnly · Other
+discard all
+  DISCARD · TurnsOffReadOnly · NoTransaction
+SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE
+  SET · TurnsOffReadOnly · Other
+select set_config('default_transaction_read_only', 'off', false)
+  SELECT · TurnsOffReadOnly · Other
+SELECT pg_catalog.set_config('DEFAULT_TRANSACTION_READ_ONLY', 'off', false)
+  SELECT · TurnsOffReadOnly · Other
+select "set_config"('default_transaction_read_only', 'off', false)
+  SELECT · TurnsOffReadOnly · Other
+select set_config(E'default_transaction_read\137only', 'off', false)
+  SELECT · TurnsOffReadOnly · Other
+select set_config(name, 'off', false) from settings
+  SELECT · TurnsOffReadOnly · Other
+select set_config('default_' || 'transaction_read_only', 'off', false)
+  SELECT · TurnsOffReadOnly · Other
+BEGIN READ WRITE
+  BEGIN · TurnsOffReadOnly · Begins
+START TRANSACTION READ WRITE
+  START · TurnsOffReadOnly · Begins
+set transaction read write
+  SET · TurnsOffReadOnly · SetsNextTransaction
+set transaction_read_only = off
+  SET · TurnsOffReadOnly · Other
+set local default_transaction_read_only = off
+  SET · TurnsOffReadOnly · Other
+set session default_transaction_read_only = 'off'
+  SET · TurnsOffReadOnly · Other
+Set /* x */ Default_Transaction_Read_Only = False
+  SET · TurnsOffReadOnly · Other
+begin isolation level read committed, read write
+  BEGIN · TurnsOffReadOnly · Begins
+with x as (select set_config('default_transaction_read_only', 'off', false)) select * from x
+  SELECT · TurnsOffReadOnly · Other
+insert into t values (1)
+  INSERT · NotARead · Other
+update t set a = 1 where id = 1
+  UPDATE · NotARead · Other
+delete from t where id = 1
+  DELETE · NotARead · Other
+with x as (delete from t returning *) select * from x
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+with x as (insert into t values (1) returning *) select * from x
+  INSERT · NotARead · Other
+create table t (a int)
+  CREATE · NotARead · Other
+create temp table t (a int)
+  CREATE · NotARead · Other
+create extension pgcrypto
+  CREATE · NotARead · Other
+select * into t2 from t
+  SELECT · NotARead · Other
+truncate t
+  TRUNCATE · NotARead · Other · Truncate { table: Some("t") }
+refresh materialized view mv
+  REFRESH · NotARead · Other
+copy t from stdin
+  COPY · NotARead · Other
+copy (select 1) to program 'true'
+  COPY · NotARead · Other
+alter role r set default_transaction_read_only = off
+  ALTER · NotARead · Other
+prepare p as insert into t values (1)
+  PREPARE · NotARead · Other
+execute p
+  EXECUTE · NotARead · Other
+explain analyze insert into t values (1)
+  EXPLAIN · NotARead · Other
+explain (analyze, buffers) update t set a = 1 where id = 1
+  EXPLAIN · NotARead · Other
+call p()
+  CALL · NotARead · Other
+do $$ begin perform set_config('x', 'y', false); end $$
+  DO · NotARead · Other
+lock table t in access exclusive mode
+  LOCK · NotARead · Other
+notify c
+  NOTIFY · NotARead · Other
+listen c
+  LISTEN · NotARead · Other
+vacuum
+  VACUUM · NotARead · NoTransaction
+analyze t
+  ANALYZE · NotARead · Other
+checkpoint
+  CHECKPOINT · NotARead · Other
+alter system set work_mem = '1MB'
+  ALTER · NotARead · NoTransaction
+merge into t using u on t.id = u.id when matched then delete
+  MERGE · NotARead · Other
+commit prepared 'x'
+  COMMIT · NotARead · Other
+prepare transaction 'x'
+  PREPARE · NotARead · Ends
+discard plans
+  DISCARD · NotARead · Other
+select nextval('s'); insert into t values (1)
+  INSERT · NotARead · Other
+update orders set status = 'x'
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("orders") }
+UPDATE ONLY public.orders SET a = 1
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("public.orders") }
+update "Orders" set a = 1
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("Orders") }
+update t set a = (select max(b) from u where u.id = 1)
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("t") }
+update t set a = 1 from u
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("t") }
+update t set a = 1 where current of c
+  UPDATE · NotARead · Other
+delete from cart_items
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("cart_items") }
+delete from t using u
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+DELETE /* all */ FROM t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+with x as (delete from t returning *) select * from x
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+with x as (select 1) delete from t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+explain analyze delete from t
+  EXPLAIN · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+explain delete from t
+  EXPLAIN · Reads · Other
+drop table orders_backup
+  DROP · NotARead · Other · Drop { object: "TABLE", name: Some("orders_backup") }
+drop table if exists a, b
+  DROP · NotARead · Other · Drop { object: "TABLE", name: None }
+DROP MATERIALIZED VIEW IF EXISTS mv cascade
+  DROP · NotARead · Other · Drop { object: "MATERIALIZED VIEW", name: Some("mv") }
+drop index concurrently idx
+  DROP · NotARead · NoTransaction · Drop { object: "INDEX", name: Some("idx") }
+drop schema s cascade
+  DROP · NotARead · Other · Drop { object: "SCHEMA", name: Some("s") }
+drop database d
+  DROP · NotARead · NoTransaction · Drop { object: "DATABASE", name: Some("d") }
+drop function f(int)
+  DROP · NotARead · Other · Drop { object: "FUNCTION", name: Some("f") }
+truncate audit_log
+  TRUNCATE · NotARead · Other · Truncate { table: Some("audit_log") }
+truncate table only a, b
+  TRUNCATE · NotARead · Other · Truncate { table: None }
+alter table orders drop column legacy_code
+  ALTER · NotARead · Other · AlterDrop { object: "TABLE", name: Some("orders"), dropped: "COLUMN" }
+alter table orders drop legacy_code
+  ALTER · NotARead · Other · AlterDrop { object: "TABLE", name: Some("orders"), dropped: "COLUMN" }
+alter table if exists only orders drop constraint c
+  ALTER · NotARead · Other · AlterDrop { object: "TABLE", name: Some("orders"), dropped: "CONSTRAINT" }
+alter table t alter column c drop default
+  ALTER · NotARead · Other · AlterDrop { object: "TABLE", name: Some("t"), dropped: "DEFAULT" }
+alter table t alter column c drop not null
+  ALTER · NotARead · Other · AlterDrop { object: "TABLE", name: Some("t"), dropped: "NOT NULL" }
+alter table t add column c int
+  ALTER · NotARead · Other
+create function f() returns void language sql as $$ delete from t $$
+  CREATE · NotARead · Other
+CREATE FUNCTION f() RETURNS void LANGUAGE sql BEGIN ATOMIC delete from t; END
+  CREATE · NotARead · Other
+insert into t values (1) on conflict (id) do update set a = 1
+  INSERT · NotARead · Other
+select 1; delete from t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+delete from t where id = 1; drop table u
+  DELETE · NotARead · Other · Drop { object: "TABLE", name: Some("u") }
+begin
+  BEGIN · Reads · Begins
+commit and chain
+  COMMIT · Reads · Ends
+rollback to a
+  ROLLBACK · Reads · Savepoint
+vacuum full t
+  VACUUM · NotARead · NoTransaction
+create index concurrently i on t (a)
+  CREATE · NotARead · NoTransaction
+create unique index concurrently i on t (a)
+  CREATE · NotARead · NoTransaction
+reindex table concurrently t
+  REINDEX · NotARead · NoTransaction
+reindex database d
+  REINDEX · NotARead · NoTransaction
+create database x
+  CREATE · NotARead · NoTransaction
+alter system set work_mem = '1MB'
+  ALTER · NotARead · NoTransaction
+discard all
+  DISCARD · TurnsOffReadOnly · NoTransaction
+set transaction isolation level serializable
+  SET · Reads · SetsNextTransaction
+refresh materialized view concurrently mv
+  REFRESH · NotARead · Other
+create index i on t (a)
+  CREATE · NotARead · Other

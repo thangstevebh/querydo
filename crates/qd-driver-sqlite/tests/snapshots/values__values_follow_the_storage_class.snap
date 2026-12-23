@@ -1,0 +1,54 @@
+---
+source: crates/qd-driver-sqlite/tests/values.rs
+expression: out
+---
+-- row 1
+i          INTEGER         Int(1)
+r          REAL            Float64(0.1)
+t          TEXT            Text("héllo 日本")
+b          BLOB            Bytes([0, 255])
+n          numeric         Float64(12.5)
+d          date            Text("2026-11-25")
+bo         boolean         Int(1)
+dec        decimal(10,2)   Float64(1.1)
+j          json            Text("{\"a\":1}")
+v          varchar(20)     Text("x")
+c          qd_custom       Text("custom")
+u          -               Int(7)
+dt         datetime        Text("2026-11-25 10:00:00")
+-- row 2
+i          INTEGER         Text("abc")
+r          REAL            Text("xyz")
+t          TEXT            Text("12")
+b          BLOB            Text("text in blob")
+n          numeric         Float64(inf)
+d          date            Float64(3.5)
+bo         boolean         Text("yes")
+dec        decimal(10,2)   Float64(1.1)
+j          json            Int(2)
+v          varchar(20)     Text("3")
+c          qd_custom       Bytes([1])
+u          -               Null
+dt         datetime        Int(1764064800)
+-- row 1
+i          INTEGER         Int(1)
+t          TEXT            Text("héllo 日本")
+dt         datetime        Text("2026-11-25 10:00:00")
+e          -               Int(2)
+-- row 2
+i          INTEGER         Text("abc")
+t          TEXT            Text("12")
+dt         datetime        Int(1764064800)
+e          -               Int(1)
+-- row 1
+sum        -               Int(2)
+third      -               Float64(0.3333333333333333)
+negzero    -               Float64(-0.0)
+max        -               Int(9223372036854775807)
+min        -               Int(-9223372036854775808)
+neginf     -               Float64(-inf)
+nul        -               Null
+not_utf8   -               Bytes([97, 255, 98])
+empty_blob -               Bytes([])
+empty_text -               Text("")
+js         -               Text("{\"a\":[1,2]}")

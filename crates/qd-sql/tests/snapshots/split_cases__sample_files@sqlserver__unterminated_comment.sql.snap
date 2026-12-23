@@ -1,0 +1,7 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/sqlserver/unterminated_comment.sql
+---
+── 1 · bytes 0..8
+SELECT 1

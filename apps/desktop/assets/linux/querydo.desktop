@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=querydo
+Comment=Connect to, browse and query databases
+Exec=querydo
+Icon=querydo
+Terminal=false
+Categories=Development;Database;
+Keywords=SQL;database;PostgreSQL;MySQL;MariaDB;SQL Server;SQLite;
+StartupWMClass=querydo

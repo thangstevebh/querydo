@@ -1,0 +1,11 @@
+---
+source: crates/qd-driver-postgres/tests/introspect.rs
+expression: child_names
+---
+-- Built by querydo from the PostgreSQL catalog.
+-- Not included: triggers, privileges, owner, partitions, inheritance, WITH options, tablespace.
+
+CREATE VIEW qd_meta.child_names AS
+ SELECT id,
+    name
+   FROM qd_meta.child;

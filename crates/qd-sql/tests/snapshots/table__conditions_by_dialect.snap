@@ -1,0 +1,128 @@
+---
+source: crates/qd-sql/tests/table.rs
+expression: out
+---
+Postgres
+  text: "total" is null
+  text: "total" is not null
+  bool: "total" is true
+  bool: "total" is false
+  text: "total" = ''
+  jsonb: "total"::text <> ''
+  varchar: lower("total") = lower('Paid')
+  varchar: "total" = 'Paid'
+  varchar: lower("total") <> lower('it''s')
+  varchar: "total" ilike '%mai%'
+  varchar: "total" like '%mai%'
+  varchar: "total" not ilike '%50!%%' escape '!'
+  varchar: "total" not like '%a*b%'
+  varchar: "total" ilike 'a!_b!!%' escape '!'
+  varchar: "total" ilike E'%c:!\\x' escape '!'
+  varchar: "total" like '%[x]'
+  json: "total"::text ilike '%k%'
+  uuid: "total" = '0e984725-c51c-4bf4-9960-e1c80e27aba0'
+  numeric: "total" > 100
+  numeric: "total" <> -1.5e3
+  numeric: "total" = 'NaN'
+  float4: "total" = '0.1'
+  float: "total" = 0.1
+  float: "total" <> 0.1
+  float: "total" >= 0.1
+  real: "total" <= '0.1'
+  timestamptz: "total" >= '2026-12-06 19:58:12 +07:00'
+  datetime: "total" < '2026-12-06 19:58:12'
+  numeric: "total" between 100 and 200
+  date: "total" between '2026-12-01' and '2026-12-06'
+MySql
+  text: `total` is null
+  text: `total` is not null
+  bool: `total` is true
+  bool: `total` is false
+  text: `total` = ''
+  jsonb: `total` <> ''
+  varchar: `total` = 'Paid'
+  varchar: cast(`total` as char) collate utf8mb4_bin = 'Paid'
+  varchar: `total` <> 'it''s'
+  varchar: `total` like '%mai%'
+  varchar: cast(`total` as char) collate utf8mb4_bin like '%mai%'
+  varchar: `total` not like '%50!%%' escape '!'
+  varchar: cast(`total` as char) collate utf8mb4_bin not like '%a*b%'
+  varchar: `total` like 'a!_b!!%' escape '!'
+  varchar: `total` like _utf8mb4 X'25633A215C78' escape '!'
+  varchar: cast(`total` as char) collate utf8mb4_bin like '%[x]'
+  json: cast(`total` as char) like '%k%'
+  uuid: `total` = '0e984725-c51c-4bf4-9960-e1c80e27aba0'
+  numeric: `total` > 100
+  numeric: `total` <> -1.5e3
+  numeric: `total` = 'NaN'
+  float4: `total` = 0.1
+  float: cast(`total` as char) collate utf8mb4_bin = cast(cast('0.1' as float) as char)
+  float: not (cast(`total` as char) collate utf8mb4_bin = cast(cast('0.1' as float) as char))
+  float: `total` >= cast(0.1 as float)
+  real: `total` <= 0.1
+  timestamptz: `total` >= '2026-12-06 19:58:12 +07:00'
+  datetime: `total` < '2026-12-06 19:58:12'
+  numeric: `total` between 100 and 200
+  date: `total` between '2026-12-01' and '2026-12-06'
+Sqlite
+  text: "total" is null
+  text: "total" is not null
+  bool: "total" is true
+  bool: "total" is false
+  text: "total" = ''
+  jsonb: "total" <> ''
+  varchar: "total" = 'Paid' collate nocase
+  varchar: "total" = 'Paid'
+  varchar: "total" <> 'it''s' collate nocase
+  varchar: "total" like '%mai%'
+  varchar: "total" glob '*mai*'
+  varchar: "total" not like '%50!%%' escape '!'
+  varchar: "total" not glob '*a[*]b*'
+  varchar: "total" like 'a!_b!!%' escape '!'
+  varchar: "total" like '%c:\x'
+  varchar: "total" glob '*[[]x]'
+  json: "total" like '%k%'
+  uuid: "total" = '0e984725-c51c-4bf4-9960-e1c80e27aba0' collate nocase
+  numeric: "total" > 100
+  numeric: "total" <> -1.5e3
+  numeric: "total" = 'NaN'
+  float4: "total" = 0.1
+  float: "total" = 0.1
+  float: "total" <> 0.1
+  float: "total" >= 0.1
+  real: "total" <= 0.1
+  timestamptz: "total" >= '2026-12-06 19:58:12 +07:00'
+  datetime: "total" < '2026-12-06 19:58:12'
+  numeric: "total" between 100 and 200
+  date: "total" between '2026-12-01' and '2026-12-06'
+SqlServer
+  text: [total] is null
+  text: [total] is not null
+  bool: [total] = 1
+  bool: [total] = 0
+  text: cast([total] as nvarchar(max)) = ''
+  jsonb: cast([total] as nvarchar(max)) <> ''
+  varchar: [total] = N'Paid'
+  varchar: cast([total] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'Paid'
+  varchar: [total] <> N'it''s'
+  varchar: [total] like N'%mai%'
+  varchar: cast([total] as nvarchar(max)) collate Latin1_General_100_BIN2 like N'%mai%'
+  varchar: [total] not like N'%50!%%' escape '!'
+  varchar: cast([total] as nvarchar(max)) collate Latin1_General_100_BIN2 not like N'%a*b%'
+  varchar: [total] like N'a!_b!!%' escape '!'
+  varchar: [total] like N'%c:\x'
+  varchar: cast([total] as nvarchar(max)) collate Latin1_General_100_BIN2 like N'%![x]' escape '!'
+  json: cast([total] as nvarchar(max)) like N'%k%'
+  uuid: cast([total] as nvarchar(max)) = N'0e984725-c51c-4bf4-9960-e1c80e27aba0'
+  numeric: [total] > 100
+  numeric: [total] <> -1.5e3
+  numeric: [total] = N'NaN'
+  float4: [total] = 0.1
+  float: [total] = 0.1
+  float: [total] <> 0.1
+  float: [total] >= 0.1
+  real: [total] <= cast(0.1 as real)
+  timestamptz: [total] >= N'2026-12-06 19:58:12 +07:00'
+  datetime: [total] < N'2026-12-06T19:58:12'
+  numeric: [total] between 100 and 200
+  date: [total] between N'2026-12-01' and N'2026-12-06'

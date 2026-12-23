@@ -1,0 +1,12 @@
+---
+source: crates/qd-driver-postgres/tests/introspect.rs
+expression: "it's \"odd\" \\ name"
+---
+-- Built by querydo from the PostgreSQL catalog.
+-- Not included: triggers, privileges, owner, partitions, inheritance, WITH options, tablespace.
+
+CREATE TABLE qd_meta."it's ""odd"" \ name" (
+    x integer
+);
+
+COMMENT ON TABLE qd_meta."it's ""odd"" \ name" IS E'it''s odd, with a \\ too';

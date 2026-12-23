@@ -1,0 +1,29 @@
+[package]
+name = "qd-driver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+testing = ["dep:tokio"]
+conformance = ["dep:tokio"]
+# rustls for the drivers that speak TLS.
+tls = ["dep:rustls", "dep:rustls-native-certs", "dep:rustls-webpki"]
+
+[dependencies]
+futures-util.workspace = true
+qd-core.workspace = true
+qd-sql.workspace = true
+rustls = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
+rustls-webpki = { workspace = true, optional = true }
+secrecy.workspace = true
+tokio = { workspace = true, features = ["sync"], optional = true }
+
+[dev-dependencies]
+qd-driver = { path = ".", features = ["testing", "conformance", "tls"] }
+ring.workspace = true
+rustls.workspace = true
+tokio = { workspace = true, features = ["sync"] }

@@ -1,0 +1,119 @@
+---
+source: crates/qd-sql/tests/format.rs
+expression: "render(MYSQL, DbKind::MySql)"
+---
+── "insert into t (a, b) values (1, 2) on duplicate key update b = values(b), c = c + 1"
+INSERT INTO t (a, b)
+VALUES (1, 2)
+ON duplicate KEY UPDATE b = VALUES(b), c = c + 1
+
+── "insert ignore into t values (1,'a'),(2,'b')"
+INSERT IGNORE INTO t
+VALUES
+  (1, 'a'),
+  (2, 'b')
+
+── "insert into t set a = 1, b = 2"
+INSERT INTO t
+SET a = 1, b = 2
+
+── "replace into t (a) values (1)"
+REPLACE INTO t (a)
+VALUES (1)
+
+── "select replace(a, 'x', 'y') from t"
+SELECT REPLACE(a, 'x', 'y')
+FROM t
+
+── "select ifnull(a, 0), status, `order`, t.order from t where status = 'x'"
+SELECT ifnull(a, 0), status, `order`, t.order
+FROM t
+WHERE status = 'x'
+
+── "select * from t where a = 1 limit 10, 20"
+SELECT *
+FROM t
+WHERE a = 1
+LIMIT 10, 20
+
+── "select doc->>'$.a', doc->'$.b' from t"
+SELECT doc->>'$.a', doc->'$.b'
+FROM t
+
+── "select @a:=1, @@sql_mode, @@global.max_connections, _utf8mb4'x' collate utf8mb4_bin, n'y', x'ff', 0x1f"
+SELECT
+  @a:=1,
+  @@sql_mode,
+  @@global.max_connections,
+  _utf8mb4'x' COLLATE utf8mb4_bin,
+  n'y',
+  x'ff',
+  0x1f
+
+── "select 5--1, a-- b\nfrom t"
+SELECT 5--1, a -- b
+FROM t
+
+── "select 1 # hash\nfrom t"
+SELECT 1 # hash
+FROM t
+
+── "select 1 -- dash\nfrom t"
+SELECT 1 -- dash
+FROM t
+
+── "/*!40101 SET NAMES utf8mb4 */"
+/*!40101 SET NAMES utf8mb4 */
+
+── "create /*!32312 if not exists*/ db"
+CREATE /*!32312 if not exists*/ db
+
+── "DELIMITER //\ncreate procedure p() begin select 1; select 2; end//\nDELIMITER ;\nselect 3;"
+DELIMITER //
+CREATE PROCEDURE p() begin SELECT 1; SELECT 2; end//
+DELIMITER ;
+SELECT 3;
+
+── "update t set a = 1 order by id limit 5"
+UPDATE t
+SET a = 1
+ORDER BY id
+LIMIT 5
+
+── "delete from t where a = 1 limit 1"
+DELETE FROM t
+WHERE a = 1
+LIMIT 1
+
+── "select a from t1 straight_join t2 on t1.id = t2.id"
+SELECT a
+FROM t1
+STRAIGHT_JOIN t2 ON t1.id = t2.id
+
+── "select * from t for update"
+SELECT *
+FROM t
+FOR UPDATE
+
+── "alter table t add column c int after b, add index i (c)"
+ALTER TABLE t ADD COLUMN c INT after b, ADD INDEX i (c)
+
+── "create table t (id int not null auto_increment, ts timestamp default current_timestamp on update current_timestamp, primary key (id)) engine=InnoDB default charset=utf8mb4"
+CREATE TABLE t (
+  id INT NOT NULL auto_increment,
+  ts timestamp DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) engine = InnoDB DEFAULT charset = utf8mb4
+
+── "select a from t where b = 'x' collate utf8mb4_bin and c like 'a\\%' and d regexp '^a'"
+SELECT a
+FROM t
+WHERE b = 'x' COLLATE utf8mb4_bin
+  AND c LIKE 'a\%'
+  AND d REGEXP '^a'
+
+── "set @a = 1, @b = 2"
+SET @a = 1, @b = 2
+
+── "show create table t"
+SHOW CREATE TABLE t

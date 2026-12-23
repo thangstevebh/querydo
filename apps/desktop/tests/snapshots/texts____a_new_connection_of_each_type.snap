@@ -1,0 +1,260 @@
+---
+source: apps/desktop/tests/texts.rs
+expression: said
+---
+PostgreSQL | MySQL | MariaDB | SQL Server | SQLite | Qdrant
+opens as
+  field-name: "", value ""
+  field-host: "", value "localhost"
+  field-port: "", value "5432"
+  field-database: "", value ""
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. A read-only database account is still safer."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Off"
+  field-tls-mode: "Off"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "Only when the server asks for a client certificate."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Not encrypted.
+    Prefer: Encrypted when the server allows it. Certificate not checked.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-postgres, 127.0.0.1
+  field-name: "", value ""
+  field-host: "", value "127.0.0.1"
+  field-port: "", value "5432"
+  field-database: "", value ""
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. A read-only database account is still safer."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Off"
+  field-tls-mode: "Off"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "Only when the server asks for a client certificate."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Not encrypted.
+    Prefer: Encrypted when the server allows it. Certificate not checked.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-mysql, 127.0.0.1
+  field-name: "", value ""
+  field-host: "", value "127.0.0.1"
+  field-port: "", value "3306"
+  field-database: "", value ""
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. A read-only database account is still safer."
+  field-exact-floats: "Exact FLOAT values", on
+  field-exact-floats-hint: "Each new query that returns rows takes one more round trip to the server. Off: FLOAT columns show 6 digits, as the server sends them."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Off"
+  field-tls-mode: "Off"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "Only when the server asks for a client certificate."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Not encrypted.
+    Prefer: Encrypted when the server allows it. Certificate not checked.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-mariadb, 127.0.0.1
+  field-name: "", value ""
+  field-host: "", value "127.0.0.1"
+  field-port: "", value "3306"
+  field-database: "", value ""
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. A read-only database account is still safer."
+  field-exact-floats: "Exact FLOAT values", on
+  field-exact-floats-hint: "Each new query that returns rows takes one more round trip to the server. Off: FLOAT columns show 6 digits, as the server sends them."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Off"
+  field-tls-mode: "Off"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "Only when the server asks for a client certificate."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Not encrypted.
+    Prefer: Encrypted when the server allows it. Certificate not checked.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-sqlserver, 127.0.0.1
+  field-name: "", value ""
+  field-host: "", value "127.0.0.1"
+  field-port: "", value "1433"
+  field-database: "The login's default database", value "", placeholder "The login's default database"
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-read-only: "Read-only", off
+  field-read-only-hint: "querydo blocks statements that write. SQL Server is not told, so a read-only login is the real guard."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Off"
+  field-tls-mode: "Off"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "Not available for SQL Server."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Only the sign-in is encrypted.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-sqlite, 127.0.0.1
+  field-name: "", value ""
+  field-file: "", value ""
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. A read-only database account is still safer."
+type-qdrant, 127.0.0.1
+  field-name: "", value ""
+  field-host: "", value "127.0.0.1"
+  field-port: "", value "6333"
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain. Leave empty if the server needs none."
+  field-read-only-hint: "querydo only reads from Qdrant. It has no command that writes."
+  field-read-only-always: "Always"
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Off"
+  field-tls-mode: "Off"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+    Off: Not encrypted. The API key is sent as it is.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-postgres, db.example.com
+  field-name: "", value ""
+  field-host: "", value "db.example.com"
+  field-port: "", value "5432"
+  field-database: "", value ""
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. A read-only database account is still safer."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Verify CA and host name"
+  field-tls-mode: "Verify CA and host name"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "Only when the server asks for a client certificate."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Not encrypted.
+    Prefer: Encrypted when the server allows it. Certificate not checked.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-mysql, db.example.com
+  field-name: "", value ""
+  field-host: "", value "db.example.com"
+  field-port: "", value "3306"
+  field-database: "", value ""
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. A read-only database account is still safer."
+  field-exact-floats: "Exact FLOAT values", on
+  field-exact-floats-hint: "Each new query that returns rows takes one more round trip to the server. Off: FLOAT columns show 6 digits, as the server sends them."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Verify CA and host name"
+  field-tls-mode: "Verify CA and host name"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "Only when the server asks for a client certificate."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Not encrypted.
+    Prefer: Encrypted when the server allows it. Certificate not checked.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-mariadb, db.example.com
+  field-name: "", value ""
+  field-host: "", value "db.example.com"
+  field-port: "", value "3306"
+  field-database: "", value ""
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. A read-only database account is still safer."
+  field-exact-floats: "Exact FLOAT values", on
+  field-exact-floats-hint: "Each new query that returns rows takes one more round trip to the server. Off: FLOAT columns show 6 digits, as the server sends them."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Verify CA and host name"
+  field-tls-mode: "Verify CA and host name"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "Only when the server asks for a client certificate."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Not encrypted.
+    Prefer: Encrypted when the server allows it. Certificate not checked.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-sqlserver, db.example.com
+  field-name: "", value ""
+  field-host: "", value "db.example.com"
+  field-port: "", value "1433"
+  field-database: "The login's default database", value "", placeholder "The login's default database"
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-read-only: "Read-only", off
+  field-read-only-hint: "querydo blocks statements that write. SQL Server is not told, so a read-only login is the real guard."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Verify CA and host name"
+  field-tls-mode: "Verify CA and host name"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "Not available for SQL Server."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Only the sign-in is encrypted.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-sqlite, db.example.com
+  field-name: "", value ""
+  field-file: "", value ""
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. A read-only database account is still safer."
+type-qdrant, db.example.com
+  field-name: "", value ""
+  field-host: "", value "db.example.com"
+  field-port: "", value "6333"
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain. Leave empty if the server needs none."
+  field-read-only-hint: "querydo only reads from Qdrant. It has no command that writes."
+  field-read-only-always: "Always"
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Verify CA and host name"
+  field-tls-mode: "Verify CA and host name"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+    Off: Not encrypted. The API key is sent as it is.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.

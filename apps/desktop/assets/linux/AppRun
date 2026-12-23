@@ -1,0 +1,20 @@
+#!/bin/sh
+# What the .AppImage starts: the app, or `qd` when its first word is qd or it was started
+# through a link of that name.
+#
+#   ./querydo.AppImage
+#   ./querydo.AppImage qd --conn shop -e 'select 1'
+#   ln -s querydo.AppImage qd && ./qd --conn shop -e 'select 1'
+bin=$(dirname "$(readlink -f "$0")")/usr/bin
+called=${ARGV0:-}
+# zsh runs every program under the name in ARGV0: not for what querydo starts (ssh, a browser).
+unset ARGV0
+
+if [ "${called##*/}" = qd ]; then
+    exec "$bin/qd" "$@"
+fi
+if [ "${1:-}" = qd ]; then
+    shift
+    exec "$bin/qd" "$@"
+fi
+exec "$bin/querydo" "$@"

@@ -1,0 +1,240 @@
+---
+source: crates/qd-sql/tests/format.rs
+expression: "render(POSTGRES, DbKind::Postgres)"
+---
+── "insert into t (a, b) values (1, 2), (3, 4)"
+INSERT INTO t (a, b)
+VALUES
+  (1, 2),
+  (3, 4)
+
+── "insert into t select * from u"
+INSERT INTO t
+SELECT *
+FROM u
+
+── "insert into t (a) values (1) on conflict (a) do update set b = excluded.b where t.c > 0"
+INSERT INTO t (a)
+VALUES (1)
+ON CONFLICT (a) DO UPDATE SET b = excluded.b
+WHERE t.c > 0
+
+── "insert into t default values returning id"
+INSERT INTO t
+DEFAULT VALUES
+RETURNING id
+
+── "update orders set status = 'x', total = 0 where id = 1"
+UPDATE orders
+SET status = 'x', total = 0
+WHERE id = 1
+
+── "update orders o set total = s.total from sums s where s.id = o.id"
+UPDATE orders o
+SET total = s.total
+FROM sums s
+WHERE s.id = o.id
+
+── "delete from orders where id in (select order_id from items where qty = 0)"
+DELETE FROM orders
+WHERE id IN (SELECT order_id FROM items WHERE qty = 0)
+
+── "select * from orders o left join customers c on c.id = o.customer_id and c.active where (o.a = 1 or o.b = 2) and o.c between 1 and 5"
+SELECT *
+FROM orders o
+LEFT JOIN customers c ON c.id = o.customer_id AND c.active
+WHERE (o.a = 1 OR o.b = 2)
+  AND o.c BETWEEN 1 AND 5
+
+── "select * from a natural join b cross join c full outer join d using (id)"
+SELECT *
+FROM a
+NATURAL JOIN b
+CROSS JOIN c
+FULL OUTER JOIN d USING (id)
+
+── "with recent as (select * from orders), totals as (select id, sum(x) from recent group by id) select id from totals"
+WITH
+  recent AS (SELECT * FROM orders),
+  totals AS (SELECT id, sum(x) FROM recent GROUP BY id)
+SELECT id
+FROM totals
+
+── "select case when a = 1 then 'x' when a = 2 then 'y' else 'z' end as k, case b when 1 then 'one' end from t limit 10"
+SELECT
+  CASE WHEN a = 1 THEN 'x' WHEN a = 2 THEN 'y' ELSE 'z' END AS k,
+  CASE b WHEN 1 THEN 'one' END
+FROM t
+LIMIT 10
+
+── "select a from t union all select b from u except select c from v"
+SELECT a
+FROM t
+UNION ALL
+SELECT b
+FROM u
+EXCEPT
+SELECT c
+FROM v
+
+── "select * from t where id in (select a from u union select b from v)"
+SELECT *
+FROM t
+WHERE id IN (SELECT a FROM u UNION SELECT b FROM v)
+
+── "select * from (select id from items) i"
+SELECT *
+FROM (SELECT id FROM items) i
+
+── "select * from t where a = 1 and b in (1, 2, 3) and not exists (select 1 from u where u.id = t.id)"
+SELECT *
+FROM t
+WHERE a = 1
+  AND b IN (1, 2, 3)
+  AND NOT EXISTS (SELECT 1 FROM u WHERE u.id = t.id)
+
+── "select count(*) filter (where x > 1 and y > 2) over (partition by a order by b), string_agg(c, ',' order by c) from t"
+SELECT
+  count(*) FILTER (WHERE x > 1 AND y > 2) OVER (PARTITION BY a ORDER BY b),
+  string_agg(c, ',' ORDER BY c)
+FROM t
+
+── "select row_number() over w from t window w as (partition by a order by b)"
+SELECT row_number() OVER w
+FROM t
+WINDOW w AS (PARTITION BY a ORDER BY b)
+
+── "select name, type, value from settings"
+SELECT NAME, TYPE, VALUE
+FROM settings
+
+── "select a is distinct from b, x::int, y::timestamptz at time zone 'utc', arr[1:2], doc->>'k', doc @> '{}' from t where id = $1"
+SELECT
+  a IS DISTINCT FROM b,
+  x::INT,
+  y::timestamptz AT TIME ZONE 'utc',
+  arr[1:2],
+  doc->>'k',
+  doc @> '{}'
+FROM t
+WHERE id = $1
+
+── "select a from t order by a desc nulls last limit 10 offset 20 for update"
+SELECT a
+FROM t
+ORDER BY a DESC NULLS LAST
+LIMIT 10 OFFSET 20
+FOR UPDATE
+
+── "select \"Order\".id, t.select, t.\"From\" from \"Order\" join t on t.id = \"Order\".id"
+SELECT "Order".id, t.select, t."From"
+FROM "Order"
+JOIN t ON t.id = "Order".id
+
+── "select a+1, b*2, c||'x', d>=1, e<>2, f!=3, g-1, -h, i/2 from t where a=1"
+SELECT a + 1, b * 2, c || 'x', d >= 1, e <> 2, f != 3, g - 1, -h, i / 2
+FROM t
+WHERE a = 1
+
+── "select*from t where a=-1"
+SELECT *
+FROM t
+WHERE a = -1
+
+── "create table t (id int primary key, name text not null, check (id > 0 and id < 10))"
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  NAME TEXT NOT NULL,
+  CHECK (id > 0 AND id < 10)
+)
+
+── "create table t (\n  id int primary key,\n  name text not null\n)"
+CREATE TABLE t (
+  id INT PRIMARY KEY,
+  NAME TEXT NOT NULL
+)
+
+── "create view v as select a from t where b = 1"
+CREATE VIEW v AS
+SELECT a
+FROM t
+WHERE b = 1
+
+── "create or replace view v as select a from t"
+CREATE OR REPLACE VIEW v AS
+SELECT a
+FROM t
+
+── "create index i on t using btree (a, b) where a > 0"
+CREATE INDEX i ON t USING btree (a, b) WHERE a > 0
+
+── "create function f() returns int language sql as $$ select   1 $$"
+CREATE FUNCTION f() RETURNS INT LANGUAGE SQL AS $$ select   1 $$
+
+── "create procedure p() language sql begin atomic insert into t values (1); select 1; end"
+CREATE PROCEDURE p() LANGUAGE SQL BEGIN ATOMIC INSERT INTO t VALUES (1); SELECT 1; END
+
+── "alter table t add column c int, alter column d set default 0"
+ALTER TABLE t ADD COLUMN c INT, ALTER COLUMN d SET DEFAULT 0
+
+── "grant select, insert on t to u"
+GRANT SELECT, INSERT ON t TO u
+
+── "set search_path = a, b"
+SET search_path = a, b
+
+── "select a, -- first\nb /* second */ from t -- end"
+SELECT
+  a, -- first
+  b /* second */
+FROM t -- end
+
+── "-- header\nselect /* columns */ a\nfrom t"
+-- header
+SELECT /* columns */ a
+FROM t
+
+── "select a,\n       b\n  from t\n where a = 1\n   and b = 2"
+SELECT a, b
+FROM t
+WHERE a = 1
+  AND b = 2
+
+── "select 'a'\n'b' from t"
+SELECT 'a'
+  'b'
+FROM t
+
+── "select 1; select 2;\nselect 3"
+SELECT 1;
+SELECT 2;
+SELECT 3
+
+── "select a, from where"
+SELECT a,
+FROM
+WHERE
+
+── "select 'unterminated"
+SELECT 'unterminated
+
+── "select (select max(a) from u) as m, coalesce((select 1), 0) from t"
+SELECT (SELECT max(a) FROM u) AS m, COALESCE((SELECT 1), 0)
+FROM t
+
+── "select e'a\\'b', b'0101', u&'d\\0061t' from t"
+SELECT e'a\'b', b'0101', u&'d\0061t'
+FROM t
+
+── "explain analyze select * from t"
+EXPLAIN ANALYZE
+SELECT *
+FROM t
+
+── "table t"
+TABLE t
+
+── "values (1, 'a'), (2, 'b')"
+VALUES
+  (1, 'a'),
+  (2, 'b')

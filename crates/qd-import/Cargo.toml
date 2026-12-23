@@ -1,0 +1,17 @@
+[package]
+name = "qd-import"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+qd-core.workspace = true
+qd-engine.workspace = true
+qd-sql.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+secrecy.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }

@@ -1,0 +1,8 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/postgres/dash_dash.sql
+---
+── 1 · bytes 0..21
+select 5--1;
+select 2

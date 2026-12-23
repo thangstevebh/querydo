@@ -1,0 +1,22 @@
+# Rust
+target/
+
+# Env & secrets
+.env
+.env.local
+*.local
+
+# Keys of the test SSH server, made by its container, and the certificates of the test databases
+/docker/sshd/keys/
+/docker/tls/certs/
+
+# Claude Code: the permissions of one computer
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Screenshots taken while checking a change
+/img/

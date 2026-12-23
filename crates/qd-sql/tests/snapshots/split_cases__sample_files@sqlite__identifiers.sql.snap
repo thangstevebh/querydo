@@ -1,0 +1,9 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/sqlite/identifiers.sql
+---
+── 1 · bytes 0..40
+select [a;b], "c;d", `e;f`, 'g;h' from t
+── 2 · bytes 42..50
+select 2

@@ -1,0 +1,41 @@
+---
+source: crates/qd-sql/tests/format.rs
+expression: "render(SQLITE, DbKind::Sqlite)"
+---
+── "insert or replace into t (a, b) values (1, 2)"
+INSERT OR REPLACE INTO t (a, b)
+VALUES (1, 2)
+
+── "update or rollback t set a = 1"
+UPDATE OR ROLLBACK t
+SET a = 1
+
+── "select [a b], `c`, \"d\" from t where x glob 'a*'"
+SELECT [a b], `c`, "d"
+FROM t
+WHERE x GLOB 'a*'
+
+── "create trigger tr after insert on t begin update u set a = 1; end"
+CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE u SET a = 1; END
+
+── "select * from t where id = ?1 or name = :name or v = @v or w = $w"
+SELECT *
+FROM t
+WHERE id = ?1
+  OR name = :name
+  OR v = @v
+  OR w = $w
+
+── "pragma table_info(t)"
+PRAGMA table_info(t)
+
+── "select a from t where b like 'x%' escape '\\' limit 5 offset 1"
+SELECT a
+FROM t
+WHERE b LIKE 'x%' ESCAPE '\'
+LIMIT 5 OFFSET 1
+
+── "insert into t (a) values (1) on conflict (a) do nothing"
+INSERT INTO t (a)
+VALUES (1)
+ON CONFLICT (a) DO NOTHING

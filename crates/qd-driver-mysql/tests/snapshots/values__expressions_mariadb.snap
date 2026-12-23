@@ -1,0 +1,52 @@
+---
+source: crates/qd-driver-mysql/tests/values.rs
+expression: "(columns, rows)"
+---
+(
+    [
+        "div_zero decimal",
+        "hex varbinary",
+        "bad varchar",
+        "nothing null",
+        "big bigint",
+        "one int unsigned",
+        "dbl double",
+        "dec_lit decimal",
+        "day date",
+        "yes int",
+    ],
+    [
+        [
+            Null,
+            Bytes(
+                [
+                    97,
+                    255,
+                    98,
+                ],
+            ),
+            Text(
+                "a?b",
+            ),
+            Null,
+            Int(
+                9223372036854775807,
+            ),
+            UInt(
+                1,
+            ),
+            Float64(
+                1.5,
+            ),
+            Decimal(
+                "1.50",
+            ),
+            Date(
+                "2026-11-25",
+            ),
+            Int(
+                1,
+            ),
+        ],
+    ],
+)

@@ -1,0 +1,48 @@
+---
+source: crates/qd-sql/tests/classify.rs
+expression: out
+---
+select * from orders
+  select · orders
+select o.id, c.email from orders o join customers c on c.id = o.customer_id
+  select · orders customers
+with c as (select * from t) select * from c
+  select, ctes · t c
+select * from (select * from t) s
+  select, derived tables · t
+select * from t, (select 1) x
+  select, derived tables · t
+select * from a join b on a.id = b.id, (select 1) x
+  select, derived tables · a b
+select * from t join lateral (select 1) x on true
+  select, derived tables · t
+select id from t union all select id from u
+  select, set operation · t u
+select * from (select id from t union select id from u) s
+  select, nested set operation, derived tables · t u
+(select 1) union (select 2)
+  select, set operation · 
+((select * from t))
+  select · t
+select * from t where id in (select id from u union select id from v)
+  select, nested set operation · t u v
+select * from t where exists (with x as (select 1) select * from x)
+  select, ctes · t x
+update t set a = 1
+   · t
+select extract(year from at) from t
+  select · t
+select * from t order by (select 1)
+  select · t
+select * from unnest(array[1, 2]) u
+  select · unnest
+values (1)
+   · 
+with x as (delete from t returning *) select * from x
+  select, ctes · t x
+select * from t1 straight_join (select 1) x
+  select, derived tables · t1
+select
+  select · 
+
+   ·

@@ -1,0 +1,18 @@
+---
+source: crates/qd-driver-sqlite/tests/introspect.rs
+expression: child
+---
+CREATE TABLE child (
+  id integer constraint child_pk primary key,
+  parent_id integer not null constraint child_parent_fk references parent (id) on delete cascade,
+  name varchar(40) not null default 'none',
+  amount numeric(10,2) constraint child_amount_check check (amount >= 0),
+  mood text check (mood in ('ok', 'bad')),
+  note text
+);
+
+CREATE INDEX child_lower_name on child (lower(name), amount desc);
+
+CREATE INDEX child_name_idx on child (name);
+
+CREATE TRIGGER child_touches_parent after update of name on child begin update parent set code = code where id = new.parent_id; end;

@@ -1,0 +1,5 @@
+---
+source: crates/qd-driver-sqlite/tests/introspect.rs
+expression: Order
+---
+CREATE TABLE "Order" (id integer primary key, "select" integer);

@@ -1,0 +1,5 @@
+---
+source: crates/qd-driver-sqlite/tests/introspect.rs
+expression: "it's \"odd\" \\ name"
+---
+CREATE TABLE "it's ""odd"" \ name" (x integer);

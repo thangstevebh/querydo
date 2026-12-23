@@ -1,0 +1,14 @@
+---
+source: crates/qd-driver-postgres/tests/introspect.rs
+expression: child_totals
+---
+-- Built by querydo from the PostgreSQL catalog.
+-- Not included: triggers, privileges, owner, partitions, inheritance, WITH options, tablespace.
+
+CREATE MATERIALIZED VIEW qd_meta.child_totals AS
+ SELECT parent_id,
+    count(*) AS children
+   FROM qd_meta.child
+  GROUP BY parent_id;
+
+CREATE UNIQUE INDEX child_totals_parent ON qd_meta.child_totals USING btree (parent_id);

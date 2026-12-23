@@ -1,0 +1,8 @@
+---
+source: crates/qd-driver-sqlserver/tests/introspect.rs
+expression: "it's \"odd\" \\ name"
+---
+-- Rebuilt from the catalog: partitions, filegroups, compression, collations and system versioning are left out.
+create table [qd_meta].[it's "odd" \ name] (
+    [x] int null
+);

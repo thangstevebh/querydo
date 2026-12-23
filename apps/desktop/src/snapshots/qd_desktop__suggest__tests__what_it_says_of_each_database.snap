@@ -1,0 +1,36 @@
+---
+source: apps/desktop/src/suggest.rs
+expression: said
+---
+Postgres: schema
+  Order: ORDER is a keyword, so the name is quoted.
+  order: ORDER is a keyword, so the name is quoted.
+  CamelCase: The name has capitals, so it is quoted.
+  Odd Name: The name has capitals, so it is quoted.
+  odd name: The name has characters a bare name cannot have, so it is quoted.
+  1st: The name has characters a bare name cannot have, so it is quoted.
+  Ngày: The name has capitals, so it is quoted.
+MySql: database
+  Order: ORDER is a keyword, so the name is quoted.
+  order: ORDER is a keyword, so the name is quoted.
+  CamelCase: The name has characters a bare name cannot have, so it is quoted.
+  Odd Name: The name has characters a bare name cannot have, so it is quoted.
+  odd name: The name has characters a bare name cannot have, so it is quoted.
+  1st: The name has characters a bare name cannot have, so it is quoted.
+  Ngày: The name has characters a bare name cannot have, so it is quoted.
+Sqlite: database
+  Order: ORDER is a keyword, so the name is quoted.
+  order: ORDER is a keyword, so the name is quoted.
+  CamelCase: The name has characters a bare name cannot have, so it is quoted.
+  Odd Name: The name has characters a bare name cannot have, so it is quoted.
+  odd name: The name has characters a bare name cannot have, so it is quoted.
+  1st: The name has characters a bare name cannot have, so it is quoted.
+  Ngày: The name has characters a bare name cannot have, so it is quoted.
+SqlServer: schema
+  Order: ORDER is a keyword, so the name is quoted.
+  order: ORDER is a keyword, so the name is quoted.
+  CamelCase: The name has characters a bare name cannot have, so it is quoted.
+  Odd Name: The name has characters a bare name cannot have, so it is quoted.
+  odd name: The name has characters a bare name cannot have, so it is quoted.
+  1st: The name has characters a bare name cannot have, so it is quoted.
+  Ngày: The name has characters a bare name cannot have, so it is quoted.

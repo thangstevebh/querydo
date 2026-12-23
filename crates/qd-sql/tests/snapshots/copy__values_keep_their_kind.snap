@@ -1,0 +1,13 @@
+---
+source: crates/qd-sql/tests/copy.rs
+expression: out
+---
+MySql, 2 rows: insert into `my "s]```.`t` (`id`, `photo`, `n`, `note`)
+values (1, X'00FF10', NULL, _utf8mb4 X'69742773205C206F6B'),
+(1, X'00FF10', NULL, _utf8mb4 X'69742773205C206F6B')
+Sqlite, 2 rows: insert into "my ""s]`"."t" ("id", "photo", "n", "note")
+values (1, X'00FF10', NULL, 'it''s \ ok'),
+(1, X'00FF10', NULL, 'it''s \ ok')
+SqlServer, 2 rows: insert into [my "s]]`].[t] ([id], [photo], [n], [note])
+values (1, 0x00FF10, NULL, N'it''s \ ok'),
+(1, 0x00FF10, NULL, N'it''s \ ok')

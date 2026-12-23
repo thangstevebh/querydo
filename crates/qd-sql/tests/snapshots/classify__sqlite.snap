@@ -1,0 +1,82 @@
+---
+source: crates/qd-sql/tests/classify.rs
+expression: "render(&all, kind)"
+---
+select 1
+  SELECT · Reads · Other
+select * from t
+  SELECT · Reads · Other
+with x as (select 1) select * from x
+  SELECT · Reads · Other
+values (1)
+  VALUES · Reads · Other
+explain select 1
+  EXPLAIN · Reads · Other
+explain query plan delete from t
+  EXPLAIN · Reads · Other
+pragma table_info(t)
+  PRAGMA · Reads · NoTransaction
+pragma query_only = 0
+  PRAGMA · Reads · NoTransaction
+begin
+  BEGIN · Reads · Begins
+begin immediate transaction
+  BEGIN · Reads · Begins
+commit
+  COMMIT · Reads · Ends
+end transaction
+  END · Reads · Ends
+rollback
+  ROLLBACK · Reads · Ends
+savepoint a
+  SAVEPOINT · Reads · Savepoint
+release a
+  RELEASE · Reads · Savepoint
+rollback to a
+  ROLLBACK · Reads · Savepoint
+insert into t values (1)
+  INSERT · NotARead · Other
+insert or replace into t values (1)
+  INSERT · NotARead · Other
+update t set a = 1 where id = 1
+  UPDATE · NotARead · Other
+delete from t where id = 1
+  DELETE · NotARead · Other
+create table t (a int)
+  CREATE · NotARead · Other
+create temp table t (a int)
+  CREATE · NotARead · Other
+attach 'other.db' as o
+  ATTACH · NotARead · Other
+detach o
+  DETACH · NotARead · Other
+vacuum
+  VACUUM · NotARead · NoTransaction
+vacuum into '/tmp/x.db'
+  VACUUM · NotARead · NoTransaction
+analyze
+  ANALYZE · NotARead · Other
+reindex
+  REINDEX · NotARead · Other
+drop table t
+  DROP · NotARead · Other · Drop { object: "TABLE", name: Some("t") }
+replace into t values (1)
+  REPLACE · NotARead · Other
+set x = 1
+  SET · NotARead · Other
+show tables
+  SHOW · NotARead · Other
+delete from t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+update or replace t set a = 1
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("t") }
+update [order items] set a = 1
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("order items") }
+drop table if exists t
+  DROP · NotARead · Other · Drop { object: "TABLE", name: Some("t") }
+drop trigger tr
+  DROP · NotARead · Other · Drop { object: "TRIGGER", name: Some("tr") }
+alter table t drop column c
+  ALTER · NotARead · Other · AlterDrop { object: "TABLE", name: Some("t"), dropped: "COLUMN" }
+create trigger tr after insert on t begin delete from u; end
+  CREATE · NotARead · Other

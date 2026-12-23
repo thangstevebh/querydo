@@ -1,0 +1,342 @@
+# Databases for integration tests. The passwords are fixed test values for these containers only.
+# Test data lives in the named volumes and must survive between sessions: stop the stack with
+# `docker compose -f docker/compose.yml stop` and keep the volumes.
+# CI starts this file too (.github/workflows/ci.yml).
+name: querydesk
+
+x-postgres-matrix: &postgres-matrix
+  profiles: [matrix]
+  environment:
+    POSTGRES_USER: qd
+    POSTGRES_PASSWORD: qd_test
+    POSTGRES_DB: qd_test
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U qd -d qd_test"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+x-sqlserver: &sqlserver
+  environment:
+    ACCEPT_EULA: "Y"
+    MSSQL_PID: Developer
+    MSSQL_SA_PASSWORD: Qd_test_2022
+  command: ["sh", "/qd/start.sh"]
+  depends_on:
+    tls-certs:
+      condition: service_completed_successfully
+  healthcheck:
+    test: ["CMD", "sh", "/qd/ready.sh"]
+    interval: 2s
+    timeout: 5s
+    retries: 90
+
+services:
+  # TLS certificates of the stack, made on the first start into docker/tls/certs (gitignored).
+  # postgres, mysql and mariadb start after it and take theirs.
+  tls-certs:
+    build: ./tls
+    image: querydesk-tls:local
+    volumes:
+      - ./tls/certs:/certs
+
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: qd
+      POSTGRES_PASSWORD: qd_test
+      POSTGRES_DB: qd_test
+    command:
+      - sh
+      - /tls/serve.sh
+      - postgres
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/qd-tls/server.pem
+      - -c
+      - ssl_key_file=/run/qd-tls/server.key
+      - -c
+      - ssl_ca_file=/run/qd-tls/ca.pem
+      - -c
+      - hba_file=/run/qd-tls/pg_hba.conf
+    depends_on:
+      tls-certs:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./tls:/tls:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qd -d qd_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: qd_test
+      MYSQL_DATABASE: qd_test
+      MYSQL_USER: qd
+      MYSQL_PASSWORD: qd_test
+    command:
+      - sh
+      - /tls/serve.sh
+      - mysql
+      - mysqld
+      - --ssl-ca=/run/qd-tls/ca.pem
+      - --ssl-cert=/run/qd-tls/server.pem
+      - --ssl-key=/run/qd-tls/server.key
+    depends_on:
+      tls-certs:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:53306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./tls:/tls:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uqd", "-pqd_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: qd_test
+      MARIADB_DATABASE: qd_test
+      MARIADB_USER: qd
+      MARIADB_PASSWORD: qd_test
+    command:
+      - sh
+      - /tls/serve.sh
+      - mariadb
+      - mariadbd
+      - --ssl-ca=/run/qd-tls/ca.pem
+      - --ssl-cert=/run/qd-tls/server.pem
+      - --ssl-key=/run/qd-tls/server.key
+    depends_on:
+      tls-certs:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:53307:3306"
+    volumes:
+      - mariadb-data:/var/lib/mysql
+      - ./tls:/tls:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # SQL Server 2022 Developer Edition; ACCEPT_EULA says yes to Microsoft's terms for it. start.sh makes the database qd_test and the login qd (init.sql).
+  sqlserver:
+    <<: *sqlserver
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    ports:
+      - "127.0.0.1:51433:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+      - ./sqlserver:/qd:ro
+      - ./tls:/tls:ro
+
+  # Qdrant, TLS on both ports: 6333 takes HTTP, 6334 gRPC. The image runs as root, so it
+  # reads the certificate where it is mounted.
+  qdrant:
+    image: qdrant/qdrant:v1.20.4
+    mem_limit: 1g
+    environment:
+      QDRANT__SERVICE__API_KEY: qd_test
+      QDRANT__SERVICE__READ_ONLY_API_KEY: qd_test_read
+      QDRANT__SERVICE__ENABLE_TLS: "true"
+      QDRANT__TLS__CERT: /tls/certs/qdrant.pem
+      QDRANT__TLS__KEY: /tls/certs/qdrant.key
+      QDRANT__TELEMETRY_DISABLED: "true"
+    depends_on:
+      tls-certs:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:56333:6333"
+      - "127.0.0.1:56334:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+      - ./tls:/tls:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", ": > /dev/tcp/127.0.0.1/6333"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # SSH server for the tunnel tests: reaches the databases above by service name.
+  # Keys are made on the first start into docker/sshd/keys (gitignored).
+  sshd:
+    build: ./sshd
+    image: querydesk-sshd:local
+    ports:
+      - "127.0.0.1:52222:22"
+    volumes:
+      - ./sshd/keys:/keys
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # A second SSH server with no port on this computer: the way to it is through the first one.
+  # It has a host key and a password of its own.
+  sshd-inner:
+    build: ./sshd
+    image: querydesk-sshd-inner:local
+    environment:
+      HOST_KEY: ssh_host_inner_ed25519_key
+      PASSWORD: qd_test_inner
+    volumes:
+      - ./sshd/keys:/keys
+    # The first one makes the client keys.
+    depends_on:
+      sshd:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # Version matrix, off by default:
+  # `docker compose -f docker/compose.yml --profile matrix up -d --wait`.
+  postgres-13:
+    <<: *postgres-matrix
+    image: postgres:13
+    ports:
+      - "127.0.0.1:55413:5432"
+    volumes:
+      - postgres-13-data:/var/lib/postgresql/data
+
+  postgres-14:
+    <<: *postgres-matrix
+    image: postgres:14
+    ports:
+      - "127.0.0.1:55414:5432"
+    volumes:
+      - postgres-14-data:/var/lib/postgresql/data
+
+  postgres-15:
+    <<: *postgres-matrix
+    image: postgres:15
+    ports:
+      - "127.0.0.1:55415:5432"
+    volumes:
+      - postgres-15-data:/var/lib/postgresql/data
+
+  postgres-16:
+    <<: *postgres-matrix
+    image: postgres:16
+    ports:
+      - "127.0.0.1:55416:5432"
+    volumes:
+      - postgres-16-data:/var/lib/postgresql/data
+
+  postgres-17:
+    <<: *postgres-matrix
+    image: postgres:17
+    ports:
+      - "127.0.0.1:55417:5432"
+    volumes:
+      - postgres-17-data:/var/lib/postgresql/data
+
+  mysql-8.0:
+    profiles: [matrix]
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: qd_test
+      MYSQL_DATABASE: qd_test
+      MYSQL_USER: qd
+      MYSQL_PASSWORD: qd_test
+    ports:
+      - "127.0.0.1:53308:3306"
+    volumes:
+      - mysql-8.0-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uqd", "-pqd_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  mariadb-10.11:
+    profiles: [matrix]
+    image: mariadb:10.11
+    environment:
+      MARIADB_ROOT_PASSWORD: qd_test
+      MARIADB_DATABASE: qd_test
+      MARIADB_USER: qd
+      MARIADB_PASSWORD: qd_test
+    ports:
+      - "127.0.0.1:53309:3306"
+    volumes:
+      - mariadb-10.11-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  sqlserver-2019:
+    <<: *sqlserver
+    profiles: [matrix]
+    image: mcr.microsoft.com/mssql/server:2019-latest
+    ports:
+      - "127.0.0.1:51419:1433"
+    volumes:
+      - sqlserver-2019-data:/var/opt/mssql
+      - ./sqlserver:/qd:ro
+      - ./tls:/tls:ro
+
+  sqlserver-2025:
+    <<: *sqlserver
+    profiles: [matrix]
+    image: mcr.microsoft.com/mssql/server:2025-latest
+    ports:
+      - "127.0.0.1:51425:1433"
+    volumes:
+      - sqlserver-2025-data:/var/opt/mssql
+      - ./sqlserver:/qd:ro
+      - ./tls:/tls:ro
+
+  # Plain HTTP, as Qdrant runs out of the box.
+  qdrant-1.10:
+    profiles: [matrix]
+    image: qdrant/qdrant:v1.10.1
+    environment:
+      QDRANT__SERVICE__API_KEY: qd_test
+      QDRANT__SERVICE__READ_ONLY_API_KEY: qd_test_read
+      QDRANT__TELEMETRY_DISABLED: "true"
+    ports:
+      - "127.0.0.1:56310:6333"
+    volumes:
+      - qdrant-1.10-data:/qdrant/storage
+    healthcheck:
+      test: ["CMD", "bash", "-c", ": > /dev/tcp/127.0.0.1/6333"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  postgres-data:
+  mysql-data:
+  mariadb-data:
+  postgres-13-data:
+  postgres-14-data:
+  postgres-15-data:
+  postgres-16-data:
+  postgres-17-data:
+  mysql-8.0-data:
+  mariadb-10.11-data:
+  sqlserver-data:
+  qdrant-data:
+  qdrant-1.10-data:
+  sqlserver-2019-data:
+  sqlserver-2025-data:

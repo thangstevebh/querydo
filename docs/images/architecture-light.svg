@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 492" width="880" height="492" role="img" aria-label="How querydo is built">
+<title>How querydo is built</title>
+<defs><marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#2563C9"/></marker></defs>
+<path d="M155 76L155 106" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<rect x="20" y="20" width="270" height="56" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="155" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#141414" text-anchor="middle">querydo</text>
+<text x="155" y="63" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="middle">the desktop app</text>
+<path d="M440 76L440 106" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<rect x="305" y="20" width="270" height="56" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="440" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#141414" text-anchor="middle">qd</text>
+<text x="440" y="63" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="middle">the command line</text>
+<path d="M725 76L725 106" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<rect x="590" y="20" width="270" height="56" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="725" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#141414" text-anchor="middle">MCP server</text>
+<text x="725" y="63" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="middle">for AI agents</text>
+<rect x="20" y="112" width="840" height="124" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="36" y="134" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#141414" text-anchor="start">qd-engine</text>
+<rect x="36" y="146" width="190" height="76" fill="#FFFFFF" stroke="#8C8C8C"/>
+<text x="50" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#141414" text-anchor="start">1  Find</text>
+<text x="50" y="187" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="start">the statement</text>
+<text x="50" y="204" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="start">at the cursor</text>
+<rect x="242" y="146" width="190" height="76" fill="#FFFFFF" stroke="#8C8C8C"/>
+<text x="256" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#141414" text-anchor="start">2  Check</text>
+<text x="256" y="187" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="start">that it is safe,</text>
+<text x="256" y="204" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="start">before it is sent</text>
+<path d="M226 184L237 184" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<rect x="448" y="146" width="190" height="76" fill="#FFFFFF" stroke="#8C8C8C"/>
+<text x="462" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#141414" text-anchor="start">3  Run</text>
+<text x="462" y="187" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="start">on the connection</text>
+<text x="462" y="204" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="start">of the tab</text>
+<path d="M432 184L443 184" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<rect x="654" y="146" width="190" height="76" fill="#FFFFFF" stroke="#8C8C8C"/>
+<text x="668" y="167" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#141414" text-anchor="start">4  Show</text>
+<text x="668" y="187" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="start">the first rows, then</text>
+<text x="668" y="204" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="start">more as you scroll</text>
+<path d="M638 184L649 184" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<path d="M98 236L98 262" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<path d="M98 316L98 342" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<rect x="20" y="268" width="156" height="48" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="98" y="288" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#141414" text-anchor="middle">PostgreSQL</text>
+<text x="98" y="306" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="middle">driver</text>
+<path d="M98 392L98 418" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<path d="M269 236L269 262" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<path d="M269 316L269 342" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<rect x="191" y="268" width="156" height="48" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="269" y="288" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#141414" text-anchor="middle">MySQL, MariaDB</text>
+<text x="269" y="306" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="middle">driver</text>
+<path d="M269 392L269 418" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<path d="M440 236L440 262" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<path d="M440 316L440 342" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<rect x="362" y="268" width="156" height="48" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="440" y="288" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#141414" text-anchor="middle">SQL Server</text>
+<text x="440" y="306" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="middle">driver</text>
+<path d="M440 392L440 418" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<path d="M611 236L611 262" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<path d="M611 316L611 342" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<rect x="533" y="268" width="156" height="48" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="611" y="288" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#141414" text-anchor="middle">Qdrant</text>
+<text x="611" y="306" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="middle">driver</text>
+<path d="M611 392L611 418" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<path d="M782 236L782 262" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<path d="M782 316L782 418" stroke="#2563C9" stroke-width="1.5" fill="none" marker-end="url(#tip)"/>
+<rect x="704" y="268" width="156" height="48" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="782" y="288" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#141414" text-anchor="middle">SQLite</text>
+<text x="782" y="306" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#555555" text-anchor="middle">driver</text>
+<rect x="20" y="348" width="669" height="44" fill="#F4F4F4" stroke="#8C8C8C" stroke-dasharray="5 4"/>
+<text x="354.5" y="375" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#141414" text-anchor="middle">Over TLS, directly or through an SSH tunnel</text>
+<rect x="20" y="424" width="669" height="48" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="354.5" y="453" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#141414" text-anchor="middle">Your databases</text>
+<rect x="704" y="424" width="156" height="48" fill="#F4F4F4" stroke="#8C8C8C"/>
+<text x="782" y="453" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#141414" text-anchor="middle">A file</text>
+</svg>

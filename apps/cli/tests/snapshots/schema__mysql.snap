@@ -1,0 +1,91 @@
+---
+source: apps/cli/tests/schema.rs
+expression: "server_runs(Server::MySql)"
+---
+── qd schema qd_cli_schema → Some(0)
+name	kind	comment
+Odd.Name s	table	\N
+parent	table	the parents
+v	view	\N
+
+── qd schema qd_cli_schema.`Odd.Name s` → Some(0)
+name	type	nullable	default	comment	length	precision	scale	auto	generated	collation
+id	bigint	false	\N	\N	\N	\N	\N	auto-increment	\N	\N
+parent_id	int	false	\N	\N	\N	\N	\N	\N	\N	\N
+note	varchar(40)	true	none	free text	40	\N	\N	\N	\N	utf8mb4_0900_ai_ci
+qty	int	true	\N	\N	\N	\N	\N	\N	\N	\N
+price	decimal(10,2)	true	\N	\N	\N	10	2	\N	\N	\N
+total	decimal(12,2)	true	\N	\N	\N	12	2	\N	stored: (`price` * `qty`)	\N
+name	columns	unique	primary	method	include	predicate
+PRIMARY	id	true	true	BTREE	\N	\N
+odd_note	note	false	false	BTREE	\N	\N
+odd_parent	parent_id	false	false	BTREE	\N	\N
+name	kind	columns	definition	on_delete	on_update
+PRIMARY	primary key	id	\N	\N	\N
+odd_parent	foreign key	parent_id	qd_cli_schema.parent (id)	cascade	restrict
+odd_qty	check		(`qty` > 0)	\N	\N
+name	table	columns	referenced_columns	on_delete	on_update
+name	timing	events	level	enabled	definition
+odd_touch	before	insert	row	true	CREATE TRIGGER `odd_touch` BEFORE INSERT ON `Odd.Name s` FOR EACH ROW set new.qty = coalesce(new.qty, 1)
+name	value
+Estimated rows
+Total bytes
+Data bytes
+Index bytes
+Created
+Engine	InnoDB
+Collation	utf8mb4_0900_ai_ci
+Next auto-increment	1
+
+── qd schema qd_cli_schema.parent → Some(0)
+name	type	nullable	default	comment	length	precision	scale	auto	generated	collation
+id	int	false	\N	\N	\N	\N	\N	\N	\N	\N
+code	varchar(20)	false	\N	\N	20	\N	\N	\N	\N	utf8mb4_0900_ai_ci
+name	columns	unique	primary	method	include	predicate
+PRIMARY	id	true	true	BTREE	\N	\N
+code	code	true	false	BTREE	\N	\N
+name	kind	columns	definition	on_delete	on_update
+PRIMARY	primary key	id	\N	\N	\N
+code	unique	code	\N	\N	\N
+name	table	columns	referenced_columns	on_delete	on_update
+odd_parent	qd_cli_schema.Odd.Name s	parent_id	id	cascade	restrict
+name	timing	events	level	enabled	definition
+name	value
+Estimated rows
+Total bytes
+Data bytes
+Index bytes
+Comment	the parents
+Created
+Engine	InnoDB
+Collation	utf8mb4_0900_ai_ci
+
+── qd schema qd_cli_schema.v → Some(0)
+name	type	nullable	default	comment	length	precision	scale	auto	generated	collation
+id	int	false	\N	\N	\N	\N	\N	\N	\N	\N
+name	columns	unique	primary	method	include	predicate
+name	kind	columns	definition	on_delete	on_update
+name	table	columns	referenced_columns	on_delete	on_update
+name	timing	events	level	enabled	definition
+name	value
+
+── qd schema qd_cli_schema.`Odd.Name s` --ddl → Some(0)
+CREATE TABLE `Odd.Name s` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `parent_id` int NOT NULL,
+  `note` varchar(40) DEFAULT 'none' COMMENT 'free text',
+  `qty` int DEFAULT NULL,
+  `price` decimal(10,2) DEFAULT NULL,
+  `total` decimal(12,2) GENERATED ALWAYS AS ((`price` * `qty`)) STORED,
+  PRIMARY KEY (`id`),
+  KEY `odd_parent` (`parent_id`),
+  KEY `odd_note` (`note`),
+  CONSTRAINT `odd_parent` FOREIGN KEY (`parent_id`) REFERENCES `parent` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `odd_qty` CHECK ((`qty` > 0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+── qd schema qd_cli_schema.nope → Some(1)
+stderr: error: no table or view qd_cli_schema.nope
+
+── qd schema qd_cli_no_such_namespace → Some(1)
+stderr: error: no database qd_cli_no_such_namespace

@@ -1,0 +1,590 @@
+diff --git a/src/client.rs b/src/client.rs
+index 6d3b03d..59eda3e 100644
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -13,8 +13,8 @@ use crate::tls::MakeTlsConnect;
+ use crate::tls::TlsConnect;
+ use crate::types::{Oid, ToSql, Type};
+ use crate::{
+-    CancelToken, CopyInSink, Error, Row, SimpleQueryMessage, Statement, ToStatement, Transaction,
+-    TransactionBuilder, copy_in, copy_out, prepare, query, simple_query, slice_iter,
++    CancelToken, CopyInSink, Error, Row, SimpleQueryMessage, Statement, TextPortal, ToStatement,
++    Transaction, TransactionBuilder, copy_in, copy_out, prepare, query, simple_query, slice_iter,
+ };
+ use bytes::{Buf, BytesMut};
+ use fallible_iterator::FallibleIterator;
+@@ -33,6 +33,7 @@ use std::net::IpAddr;
+ use std::path::PathBuf;
+ use std::pin::pin;
+ use std::sync::Arc;
++use std::sync::atomic::{AtomicU8, Ordering};
+ use std::task::{Context, Poll, ready};
+ #[cfg(feature = "runtime")]
+ use std::time::Duration;
+@@ -95,7 +96,10 @@ pub struct InnerClient {
+ impl InnerClient {
+     pub fn send(&self, messages: RequestMessages) -> Result<Responses, Error> {
+         let (sender, receiver) = mpsc::channel(1);
+-        let request = Request { messages, sender };
++        let request = Request {
++            messages,
++            sender: Some(sender),
++        };
+         self.sender
+             .unbounded_send(request)
+             .map_err(|_| Error::closed())?;
+@@ -106,6 +110,17 @@ impl InnerClient {
+         })
+     }
+ 
++    /// Sends messages that belong to the request in progress, without a new response stream.
++    pub fn send_more(&self, messages: RequestMessages) -> Result<(), Error> {
++        let request = Request {
++            messages,
++            sender: None,
++        };
++        self.sender
++            .unbounded_send(request)
++            .map_err(|_| Error::closed())
++    }
++
+     pub fn typeinfo(&self) -> Option<Statement> {
+         self.cached_typeinfo.lock().typeinfo.clone()
+     }
+@@ -186,6 +201,7 @@ pub struct Client {
+     ssl_negotiation: SslNegotiation,
+     process_id: i32,
+     secret_key: i32,
++    transaction_status: Arc<AtomicU8>,
+ }
+ 
+ impl Client {
+@@ -195,6 +211,7 @@ impl Client {
+         ssl_negotiation: SslNegotiation,
+         process_id: i32,
+         secret_key: i32,
++        transaction_status: Arc<AtomicU8>,
+     ) -> Client {
+         Client {
+             inner: Arc::new(InnerClient {
+@@ -208,6 +225,31 @@ impl Client {
+             ssl_negotiation,
+             process_id,
+             secret_key,
++            transaction_status,
++        }
++    }
++
++    /// The transaction status of the last `ReadyForQuery` the server sent: `b'I'` idle, `b'T'`
++    /// in a transaction block, `b'E'` in a failed transaction block.
++    pub fn transaction_status(&self) -> u8 {
++        self.transaction_status.load(Ordering::Acquire)
++    }
++
++    /// Sends `Sync` and waits for its `ReadyForQuery`. Once it returns, every earlier request
++    /// has ended, so [`transaction_status`](Self::transaction_status) is current even after a
++    /// request that returned at an error before its own `ReadyForQuery`, such as `prepare`.
++    pub async fn sync(&self) -> Result<(), Error> {
++        let buf = self.inner.with_buf(|buf| {
++            frontend::sync(buf);
++            buf.split().freeze()
++        });
++        let mut responses = self
++            .inner
++            .send(RequestMessages::Single(FrontendMessage::Raw(buf)))?;
++        loop {
++            if let Message::ReadyForQuery(_) = responses.next().await? {
++                return Ok(());
++            }
+         }
+     }
+ 
+@@ -430,6 +472,15 @@ impl Client {
+         query::query(&self.inner, statement, params).await
+     }
+ 
++    /// Opens an unnamed portal over `statement`, read in batches with text-format values and
++    /// outside any transaction block. See [`TextPortal`].
++    ///
++    /// The statement must take no parameters. Nothing else may be sent on this client until the
++    /// portal is finished, closed or dropped.
++    pub fn open_text_portal(&self, statement: &Statement) -> Result<TextPortal, Error> {
++        TextPortal::open(self.inner.clone(), statement.clone())
++    }
++
+     /// Like `query`, but requires the types of query parameters to be explicitly specified.
+     ///
+     /// Compared to `query`, this method allows performing queries without three round trips (for
+diff --git a/src/codec.rs b/src/codec.rs
+index 9d07804..2e53c91 100644
+--- a/src/codec.rs
++++ b/src/codec.rs
+@@ -24,6 +24,14 @@ impl BackendMessages {
+     pub fn empty() -> BackendMessages {
+         BackendMessages(BytesMut::new())
+     }
++
++    /// The transaction status byte (`I`, `T` or `E`) of the `ReadyForQuery` these messages end
++    /// with, if they end with one. The decoder stops right after a `ReadyForQuery`.
++    pub fn ready_for_query_status(&self) -> Option<u8> {
++        let start = self.0.len().checked_sub(6)?;
++        let tail = &self.0[start..];
++        (tail[0] == backend::READY_FOR_QUERY_TAG && tail[1..5] == [0, 0, 0, 5]).then(|| tail[5])
++    }
+ }
+ 
+ impl FallibleIterator for BackendMessages {
+diff --git a/src/connect_raw.rs b/src/connect_raw.rs
+index f0a71c1..4014dfc 100644
+--- a/src/connect_raw.rs
++++ b/src/connect_raw.rs
+@@ -17,6 +17,8 @@ use std::borrow::Cow;
+ use std::collections::{HashMap, VecDeque};
+ use std::io;
+ use std::pin::Pin;
++use std::sync::Arc;
++use std::sync::atomic::AtomicU8;
+ use std::task::{Context, Poll, ready};
+ use tokio::io::{AsyncRead, AsyncWrite};
+ use tokio_util::codec::Framed;
+@@ -114,14 +116,23 @@ where
+     let (process_id, secret_key, parameters) = read_info(&mut stream).await?;
+ 
+     let (sender, receiver) = mpsc::unbounded();
++    // `read_info` has just read the startup `ReadyForQuery`: no transaction is open.
++    let transaction_status = Arc::new(AtomicU8::new(b'I'));
+     let client = Client::new(
+         sender,
+         config.ssl_mode,
+         config.ssl_negotiation,
+         process_id,
+         secret_key,
++        transaction_status.clone(),
++    );
++    let connection = Connection::new(
++        stream.inner,
++        stream.delayed,
++        parameters,
++        receiver,
++        transaction_status,
+     );
+-    let connection = Connection::new(stream.inner, stream.delayed, parameters, receiver);
+ 
+     Ok((client, connection))
+ }
+diff --git a/src/connection.rs b/src/connection.rs
+index 390dbfc..051ecdf 100644
+--- a/src/connection.rs
++++ b/src/connection.rs
+@@ -2,7 +2,7 @@ use crate::codec::{BackendMessage, BackendMessages, FrontendMessage, PostgresCod
+ use crate::copy_in::CopyInReceiver;
+ use crate::error::DbError;
+ use crate::maybe_tls_stream::MaybeTlsStream;
+-use crate::{AsyncMessage, Error, Notification};
++use crate::{AsyncMessage, Error, Notification, ParameterStatus};
+ use bytes::BytesMut;
+ use fallible_iterator::FallibleIterator;
+ use futures_channel::mpsc;
+@@ -13,6 +13,8 @@ use postgres_protocol::message::frontend;
+ use std::collections::{HashMap, VecDeque};
+ use std::future::Future;
+ use std::pin::Pin;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicU8, Ordering};
+ use std::task::{Context, Poll, ready};
+ use tokio::io::{AsyncRead, AsyncWrite};
+ use tokio_util::codec::Framed;
+@@ -24,7 +26,8 @@ pub enum RequestMessages {
+ 
+ pub struct Request {
+     pub messages: RequestMessages,
+-    pub sender: mpsc::Sender<BackendMessages>,
++    /// `None` for more messages of the request in progress; its responses keep going to it.
++    pub sender: Option<mpsc::Sender<BackendMessages>>,
+ }
+ 
+ pub struct Response {
+@@ -54,6 +57,7 @@ pub struct Connection<S, T> {
+     pending_responses: VecDeque<BackendMessage>,
+     responses: VecDeque<Response>,
+     state: State,
++    transaction_status: Arc<AtomicU8>,
+ }
+ 
+ impl<S, T> Connection<S, T>
+@@ -66,6 +70,7 @@ where
+         pending_responses: VecDeque<BackendMessage>,
+         parameters: HashMap<String, String>,
+         receiver: mpsc::UnboundedReceiver<Request>,
++        transaction_status: Arc<AtomicU8>,
+     ) -> Connection<S, T> {
+         Connection {
+             stream,
+@@ -75,6 +80,7 @@ where
+             pending_responses,
+             responses: VecDeque::new(),
+             state: State::Active,
++            transaction_status,
+         }
+     }
+ 
+@@ -122,11 +128,13 @@ where
+                     return Ok(Some(AsyncMessage::Notification(notification)));
+                 }
+                 BackendMessage::Async(Message::ParameterStatus(body)) => {
+-                    self.parameters.insert(
+-                        body.name().map_err(Error::parse)?.to_string(),
+-                        body.value().map_err(Error::parse)?.to_string(),
+-                    );
+-                    continue;
++                    let status = ParameterStatus {
++                        name: body.name().map_err(Error::parse)?.to_string(),
++                        value: body.value().map_err(Error::parse)?.to_string(),
++                    };
++                    self.parameters
++                        .insert(status.name.clone(), status.value.clone());
++                    return Ok(Some(AsyncMessage::ParameterStatus(status)));
+                 }
+                 BackendMessage::Async(_) => unreachable!(),
+                 BackendMessage::Normal {
+@@ -135,6 +143,12 @@ where
+                 } => (messages, request_complete),
+             };
+ 
++            // Stored before the messages reach the request, so a caller that has read this
++            // `ReadyForQuery` reads its status too.
++            if let Some(status) = messages.ready_for_query_status() {
++                self.transaction_status.store(status, Ordering::Release);
++            }
++
+             let mut response = match self.responses.pop_front() {
+                 Some(response) => response,
+                 None => match messages.next().map_err(Error::parse)? {
+@@ -182,9 +196,9 @@ where
+         match self.receiver.poll_next_unpin(cx) {
+             Poll::Ready(Some(request)) => {
+                 trace!("polled new request");
+-                self.responses.push_back(Response {
+-                    sender: request.sender,
+-                });
++                if let Some(sender) = request.sender {
++                    self.responses.push_back(Response { sender });
++                }
+                 Poll::Ready(Some(request.messages))
+             }
+             Poll::Ready(None) => Poll::Ready(None),
+diff --git a/src/copy_in.rs b/src/copy_in.rs
+index 19b82a0..390eaf4 100644
+--- a/src/copy_in.rs
++++ b/src/copy_in.rs
+@@ -194,7 +194,16 @@ where
+ {
+     debug!("executing copy in statement {}", statement.name());
+ 
+-    let buf = query::encode(client, &statement, slice_iter(&[]))?;
++    // `Flush`, not `Sync`: a `COPY` that fails before the server reads the `Sync` (refused at
++    // its start, or cancelled before it reads any data) answers that `Sync` and the one sent
++    // after `CopyDone` or `CopyFail` with a `ReadyForQuery` each, and the second reaches no
++    // request. Without it there is one `Sync`, so one `ReadyForQuery`, however the copy ends.
++    let buf = client.with_buf(|buf| {
++        query::encode_bind(&statement, slice_iter(&[]), "", buf)?;
++        frontend::execute("", 0, buf).map_err(Error::encode)?;
++        frontend::flush(buf);
++        Ok::<_, Error>(buf.split().freeze())
++    })?;
+ 
+     let (mut sender, receiver) = mpsc::channel(1);
+     let receiver = CopyInReceiver::new(receiver);
+diff --git a/src/lib.rs b/src/lib.rs
+index a41bb35..aedbdb6 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -140,6 +140,7 @@ pub use crate::simple_query::{SimpleColumn, SimpleQueryStream};
+ #[cfg(feature = "runtime")]
+ pub use crate::socket::Socket;
+ pub use crate::statement::{Column, Statement};
++pub use crate::text_portal::TextPortal;
+ #[cfg(feature = "runtime")]
+ use crate::tls::MakeTlsConnect;
+ pub use crate::tls::NoTls;
+@@ -181,6 +182,7 @@ mod simple_query;
+ #[cfg(feature = "runtime")]
+ mod socket;
+ mod statement;
++mod text_portal;
+ pub mod tls;
+ mod to_statement;
+ mod transaction;
+@@ -231,6 +233,26 @@ impl Notification {
+     }
+ }
+ 
++/// A runtime parameter the server reported after the connection was set up, such as
++/// `client_encoding` after `SET client_encoding`.
++#[derive(Clone, Debug)]
++pub struct ParameterStatus {
++    name: String,
++    value: String,
++}
++
++impl ParameterStatus {
++    /// The name of the parameter.
++    pub fn name(&self) -> &str {
++        &self.name
++    }
++
++    /// Its new value.
++    pub fn value(&self) -> &str {
++        &self.value
++    }
++}
++
+ /// An asynchronous message from the server.
+ #[allow(clippy::large_enum_variant)]
+ #[derive(Debug, Clone)]
+@@ -244,6 +266,11 @@ pub enum AsyncMessage {
+     ///
+     /// Connections can subscribe to notifications with the `LISTEN` command.
+     Notification(Notification),
++    /// A runtime parameter changed.
++    ///
++    /// The connection returns it before reading any later message, and still records the value
++    /// for `Connection::parameter`.
++    ParameterStatus(ParameterStatus),
+ }
+ 
+ /// Message returned by the `SimpleQuery` stream.
+diff --git a/src/row.rs b/src/row.rs
+index 0b772f8..68d4d17 100644
+--- a/src/row.rs
++++ b/src/row.rs
+@@ -200,6 +200,13 @@ impl Row {
+         self.body.buffer_bytes().len()
+     }
+ 
++    /// Returns the column's bytes as the server sent them, or `None` for SQL NULL.
++    ///
++    /// Rows read through a [`TextPortal`](crate::TextPortal) hold text-format values.
++    pub fn raw(&self, idx: usize) -> Option<&[u8]> {
++        self.col_buffer(idx)
++    }
++
+     /// Get the raw bytes for the column at the given index.
+     fn col_buffer(&self, idx: usize) -> Option<&[u8]> {
+         let range = self.ranges[idx].to_owned()?;
+diff --git a/src/text_portal.rs b/src/text_portal.rs
+new file mode 100644
+index 0000000..d212295
+--- /dev/null
++++ b/src/text_portal.rs
+@@ -0,0 +1,210 @@
++use crate::client::{InnerClient, Responses};
++use crate::codec::FrontendMessage;
++use crate::connection::RequestMessages;
++use crate::{Error, Row, Statement};
++use bytes::BytesMut;
++use postgres_protocol::message::backend::Message;
++use postgres_protocol::message::frontend;
++use std::sync::Arc;
++
++/// An unnamed portal over a prepared statement, with every result column in text format.
++///
++/// Each batch is an `Execute` followed by `Flush`. `Sync` goes out only once the portal has run
++/// to completion, failed or been closed, so the server keeps the portal open between batches
++/// without a `BEGIN`, and a transaction block the user opened is left alone.
++///
++/// Nothing else may be sent on the client until the portal is finished. Dropping an unfinished
++/// portal queues `Close` and `Sync`; the connection then reads past its remaining responses.
++///
++/// Created by [`Client::open_text_portal`](crate::Client::open_text_portal).
++pub struct TextPortal {
++    client: Arc<InnerClient>,
++    statement: Statement,
++    responses: Responses,
++    executing: bool,
++    finished: bool,
++    copy_refused: bool,
++    command_tag: Option<String>,
++}
++
++impl TextPortal {
++    pub(crate) fn open(client: Arc<InnerClient>, statement: Statement) -> Result<Self, Error> {
++        let buf = client.with_buf(|buf| {
++            let bound = frontend::bind(
++                "",
++                statement.name(),
++                std::iter::empty::<i16>(),
++                std::iter::empty::<()>(),
++                |(), _| Ok(postgres_protocol::IsNull::No),
++                Some(0),
++                buf,
++            );
++            match bound {
++                Ok(()) => Ok(buf.split().freeze()),
++                Err(frontend::BindError::Conversion(e)) => Err(Error::to_sql(e, 0)),
++                Err(frontend::BindError::Serialization(e)) => Err(Error::encode(e)),
++            }
++        })?;
++        let responses = client.send(RequestMessages::Single(FrontendMessage::Raw(buf)))?;
++        Ok(TextPortal {
++            client,
++            statement,
++            responses,
++            executing: false,
++            finished: false,
++            copy_refused: false,
++            command_tag: None,
++        })
++    }
++
++    /// Returns the statement the portal is bound to.
++    pub fn statement(&self) -> &Statement {
++        &self.statement
++    }
++
++    /// Returns the command tag the server sent at the end, such as `INSERT 0 3`.
++    ///
++    /// The row count in a `SELECT` tag covers only the last batch.
++    pub fn command_tag(&self) -> Option<&str> {
++        self.command_tag.as_deref()
++    }
++
++    /// Returns whether the portal has run to completion, failed or been closed.
++    pub fn is_finished(&self) -> bool {
++        self.finished
++    }
++
++    /// Returns whether the portal failed because the statement was a `COPY ... FROM STDIN` or
++    /// `COPY ... TO STDOUT`, which a text portal refuses.
++    pub fn copy_refused(&self) -> bool {
++        self.copy_refused
++    }
++
++    /// Asks the server for up to `max_rows` more rows (0 for all) without waiting for them.
++    ///
++    /// Does nothing when a request is already in flight or the portal is finished.
++    pub fn start(&mut self, max_rows: i32) -> Result<(), Error> {
++        if self.finished || self.executing {
++            return Ok(());
++        }
++        self.send(|buf| {
++            frontend::execute("", max_rows, buf).map_err(Error::encode)?;
++            frontend::flush(buf);
++            Ok(())
++        })?;
++        self.executing = true;
++        Ok(())
++    }
++
++    /// Returns the rows of the request in flight, or first asks for up to `max_rows` rows
++    /// (0 for all). Returns no rows once the portal is finished.
++    pub async fn fetch(&mut self, max_rows: i32) -> Result<Vec<Row>, Error> {
++        if self.finished {
++            return Ok(Vec::new());
++        }
++        self.start(max_rows)?;
++        let mut rows = Vec::new();
++        loop {
++            let message = match self.responses.next().await {
++                Ok(message) => message,
++                Err(error) => return Err(self.fail(error).await),
++            };
++            match message {
++                Message::BindComplete => {}
++                Message::DataRow(body) => rows.push(Row::new(self.statement.clone(), body)?),
++                Message::PortalSuspended => {
++                    self.executing = false;
++                    return Ok(rows);
++                }
++                Message::CommandComplete(body) => {
++                    self.command_tag = Some(body.tag().map_err(Error::parse)?.to_owned());
++                    self.sync().await?;
++                    return Ok(rows);
++                }
++                Message::EmptyQueryResponse => {
++                    self.sync().await?;
++                    return Ok(rows);
++                }
++                Message::CopyInResponse(_) => {
++                    self.copy_refused = true;
++                    self.send(|buf| {
++                        frontend::copy_fail("COPY FROM STDIN is not supported here", buf)
++                            .map_err(Error::encode)
++                    })?;
++                    self.sync().await?;
++                    return Err(Error::unexpected_message());
++                }
++                Message::CopyOutResponse(_) => {
++                    self.copy_refused = true;
++                    loop {
++                        match self.responses.next().await {
++                            Ok(Message::CommandComplete(_)) => break,
++                            Ok(_) => {}
++                            Err(error) => return Err(self.fail(error).await),
++                        }
++                    }
++                    self.sync().await?;
++                    return Err(Error::unexpected_message());
++                }
++                _ => return Err(self.fail(Error::unexpected_message()).await),
++            }
++        }
++    }
++
++    /// Drops the unread rows and ends the implicit transaction, if there is one.
++    pub async fn close(&mut self) -> Result<(), Error> {
++        if self.finished {
++            return Ok(());
++        }
++        self.send(|buf| frontend::close(b'P', "", buf).map_err(Error::encode))?;
++        self.sync().await
++    }
++
++    // After an error the server skips every message up to the next Sync.
++    async fn fail(&mut self, error: Error) -> Error {
++        if error.is_closed() {
++            self.finished = true;
++            return error;
++        }
++        let _ = self.sync().await;
++        error
++    }
++
++    async fn sync(&mut self) -> Result<(), Error> {
++        self.finished = true;
++        self.executing = false;
++        self.send(|buf| {
++            frontend::sync(buf);
++            Ok(())
++        })?;
++        loop {
++            match self.responses.next().await {
++                Ok(Message::ReadyForQuery(_)) => return Ok(()),
++                Ok(_) => {}
++                Err(error) if error.as_db_error().is_some() => {}
++                Err(error) => return Err(error),
++            }
++        }
++    }
++
++    fn send(&self, encode: impl FnOnce(&mut BytesMut) -> Result<(), Error>) -> Result<(), Error> {
++        let buf = self.client.with_buf(|buf| {
++            encode(buf)?;
++            Ok::<_, Error>(buf.split().freeze())
++        })?;
++        self.client
++            .send_more(RequestMessages::Single(FrontendMessage::Raw(buf)))
++    }
++}
++
++impl Drop for TextPortal {
++    fn drop(&mut self) {
++        if !self.finished {
++            let _ = self.send(|buf| {
++                frontend::close(b'P', "", buf).map_err(Error::encode)?;
++                frontend::sync(buf);
++                Ok(())
++            });
++        }
++    }
++}

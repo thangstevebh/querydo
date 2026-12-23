@@ -1,0 +1,7 @@
+---
+source: crates/qd-driver-mysql/tests/introspect.rs
+expression: "it's \"odd\" \\ name"
+---
+CREATE TABLE `it's "odd" \ name` (
+  `x` int DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='it''s odd, with a \\ too';

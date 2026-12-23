@@ -1,0 +1,71 @@
+---
+source: crates/qd-sql/tests/edit.rs
+expression: "render(&cases, DbKind::Sqlite)"
+---
+── two cells, one was NULL
+update "orders" set "status" = 'shipped', "note" = 'left at reception'
+where "id" = '10481' and "status" is 'paid' and "note" is null
+-- read back
+select "status", "note" from "orders"
+where "id" = '10481'
+── a number
+update "orders" set "amount" = '2075.40'
+where "id" = '10478' and "amount" is 2057.40
+-- read back
+select "amount" from "orders"
+where "id" = '10478'
+── set to NULL; empty text is not NULL
+update "orders" set "note" = null, "tag" = ''
+where "id" = '1' and "note" is 'x' and "tag" is null
+-- read back
+select "note", "tag" from "orders"
+where "id" = '1'
+── text that needs escaping
+update "orders" set "note" = 'line 1
+line 2 😀'
+where "id" = '2' and "note" is 'it''s C:\temp'
+-- read back
+select "note" from "orders"
+where "id" = '2'
+── the key edited: the WHERE has the old key, read back by the new
+update "orders" set "id" = '8'
+where "id" = '7' and "id" is '7'
+-- read back
+select "id" from "orders"
+where "id" = '8'
+── two key columns, one edited
+update "order_lines" set "line" = '3', "qty" = '4'
+where "order_id" = '10481' and "line" = '2' and "line" is '2' and "qty" is '1'
+-- read back
+select "line", "qty" from "order_lines"
+where "order_id" = '10481' and "line" = '3'
+── names with quotes in them
+update "we""ird`name" set "co""l`" = 'b'
+where "i""d`" = '1' and "co""l`" is 'a'
+-- read back
+select "co""l`" from "we""ird`name"
+where "i""d`" = '1'
+── no key: matches no row
+update "log" set "note" = 'x'
+where 1 = 0
+-- read back
+select "note" from "log"
+where 1 = 0
+── storage classes: numbers bare, blobs as X'…'
+update "main"."items" set "price" = '2', "qty" = '1', "img" = 'x', "name" = CAST(X'630064' AS TEXT)
+where "id" = 3 and "price" is -1.5e-3 and "qty" is 'Inf' and "img" is X'CAFE' and "name" is CAST(X'610062' AS TEXT)
+-- read back
+select "price", "qty", "img", "name" from "main"."items"
+where "id" = 3
+── a number set bare: infinity stays a REAL
+update "items" set "r" = 9e999, "label" = 'Infinity'
+where "id" = 4 and "r" is -9e999 and "label" is 'Infinity'
+-- read back
+select "r", "label" from "items"
+where "id" = 4
+── a blob key
+update "files" set "n" = null
+where "hash" = X'' and "n" is 1
+-- read back
+select "n" from "files"
+where "hash" = X''

@@ -1,0 +1,11 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/postgres/comments_between.sql
+---
+── 1 · bytes 0..42
+-- header for the first statement
+select 1
+── 2 · bytes 100..142
+-- describes the second statement
+select 2

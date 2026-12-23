@@ -1,0 +1,22 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/sqlserver/routines.sql
+---
+── 1 · bytes 0..137
+CREATE PROCEDURE dbo.add_item @qty int AS
+BEGIN
+  SET NOCOUNT ON;
+  INSERT INTO items (qty) VALUES (@qty);
+  SELECT SCOPE_IDENTITY();
+END
+── 2 · bytes 141..224
+create or alter function dbo.twice (@n int) returns int as begin return @n * 2; end
+── 3 · bytes 228..286
+ALTER VIEW dbo.big AS SELECT id FROM items WHERE qty > 10;
+── 4 · bytes 290..312
+CREATE TABLE t (a int)
+── 5 · bytes 314..337
+CREATE INDEX i ON t (a)
+── 6 · bytes 339..358
+EXEC dbo.add_item 3

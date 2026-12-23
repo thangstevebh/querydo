@@ -1,0 +1,5 @@
+---
+source: crates/qd-driver-sqlite/tests/introspect.rs
+expression: child_names
+---
+CREATE VIEW child_names as select id, name from child;

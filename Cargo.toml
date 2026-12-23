@@ -1,0 +1,137 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/cli", "apps/desktop"]
+# The patched copies of libraries (vendor/README.md) stay out so workspace fmt, clippy and test skip
+# them.
+exclude = ["vendor/tokio-postgres", "vendor/mysql_async", "vendor/tiberius"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+block2 = "0.6.2"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+clap = { version = "4.6.10", features = ["derive"] }
+data-encoding = "2.9.0"
+directories = "6.0.0"
+# gzip in pure Rust; `mysql_async` brings the same.
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+futures-util = "0.3.34"
+# `Include` of `~/.ssh/config` takes patterns, for the names the SSH tab lists.
+glob = "0.3.4"
+gpui-kit = "=0.11.0"
+hmac = "0.13.0"
+# HTTP/1.1 of the Qdrant driver, and nothing else: the versions gpui already brings.
+http-body-util = "0.1.5"
+hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+insta = { version = "1.49.0", features = ["glob"] }
+keyring-core = "1.1.0"
+log = "0.4.35"
+libc = "0.2.191"
+mysql_async = { version = "0.37.1", default-features = false }
+mysql_common = { version = "0.37.1", default-features = false }
+# The macOS open panel with a folder to start in, which gpui's has not; the versions gpui
+# itself uses.
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "NSApplication",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSResponder",
+    "NSSavePanel",
+    "NSWindow",
+    "block2",
+    "objc2-uniform-type-identifiers",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSString", "NSURL", "std"] }
+objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["UTType", "std"] }
+percent-encoding = "2.3.2"
+qd-core = { path = "crates/qd-core" }
+qd-driver = { path = "crates/qd-driver" }
+qd-driver-mysql = { path = "crates/qd-driver-mysql" }
+qd-driver-postgres = { path = "crates/qd-driver-postgres" }
+qd-driver-qdrant = { path = "crates/qd-driver-qdrant" }
+qd-driver-sqlite = { path = "crates/qd-driver-sqlite" }
+qd-driver-sqlserver = { path = "crates/qd-driver-sqlserver" }
+qd-engine = { path = "crates/qd-engine" }
+qd-export = { path = "crates/qd-export" }
+qd-import = { path = "crates/qd-import" }
+qd-layout = { path = "crates/qd-layout" }
+qd-mcp = { path = "crates/qd-mcp" }
+qd-sql = { path = "crates/qd-sql" }
+qd-store = { path = "crates/qd-store" }
+qd-tunnel = { path = "crates/qd-tunnel" }
+# Sorting the loaded rows of the desktop grid on every core.
+rayon = "1.12.0"
+regex = "1.13.2"
+# Find in the editor names what is wrong with a pattern from its syntax tree.
+regex-syntax = "0.8.12"
+ring = "0.17.14"
+# Pinned: a new version comes every week or two. Only `mcp.rs` of qd-mcp uses it.
+rmcp = { version = "=3.16.0", default-features = false, features = ["server"] }
+rpassword = "7.5.5"
+rust-i18n = "4.2.4"
+# `ring`, not the default `aws-lc-rs`: one crypto library for SSH and TLS. The features
+# decide which algorithms a server is offered; a test of qd-tunnel holds the list.
+russh = { version = "0.66.1", default-features = false, features = ["ring", "rsa", "cipher-aes-ctr", "cipher-aes-gcm", "kex-dh", "kex-mlkem", "key-ecdsa", "key-encryption"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "column_decltype"] }
+# `ring` as for russh; the drivers' TLS trusts the certificates of the system.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8.5"
+# The one rustls uses: its certificate errors come wrapped in rustls' `CertificateError::Other`.
+rustls-webpki = { version = "0.103.17", default-features = false }
+secrecy = "0.10.3"
+# The Secret Service of Linux. zbus on async-io, as GPUI runs it on Linux: zbus on tokio
+# would want a tokio runtime in GPUI's own calls.
+secret-service = { version = "5.2.0", default-features = false, features = ["rt-async-io-crypto-rust"] }
+security-framework = "3.7.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha1 = "0.11.0"
+thiserror = "2.0.21"
+# rustls with `ring` in the copy in vendor/; `tds73` for SQL Server 2008 and later.
+tiberius = { version = "0.13.0", default-features = false, features = ["rustls", "tds73"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "time"] }
+tokio-postgres = "0.7.18"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+tokio-util = { version = "0.7.20", features = ["compat"] }
+toml_edit = "0.25.21"
+tracing = "0.1.44"
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+ttf-parser = "0.25.1"
+# Two table names the Mac's disk takes for one file name; `postgres-protocol` brings the same.
+unicode-normalization = "0.1.26"
+unicode-width = "0.2.3"
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["serde", "v4"] }
+# `Inhibit` of logind keeps Linux awake during an export; the zbus GPUI already uses.
+zbus = { version = "5.19.0", default-features = false, features = ["async-io", "blocking-api"] }
+
+[patch.crates-io]
+mysql_async = { path = "vendor/mysql_async" }
+tiberius = { path = "vendor/tiberius" }
+tokio-postgres = { path = "vendor/tokio-postgres" }
+
+# After `KILL QUERY` the driver reads and drops the rows already on their way;
+# unoptimized, parsing them makes `close()` in tests several times slower than in a release build.
+[profile.dev.package.mysql_common]
+opt-level = 3
+
+[profile.dev.package.mysql_async]
+opt-level = 3
+
+# Compression is all loops over bytes: unoptimized, the tests of compressed files take minutes.
+[profile.dev.package.zlib-rs]
+opt-level = 3
+
+# Placing is all loops over floats: unoptimized, it takes five times as long (5,000 points by UMAP:
+# 4.8 s instead of 0.9 s).
+[profile.dev.package.qd-layout]
+opt-level = 3

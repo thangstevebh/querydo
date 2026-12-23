@@ -1,0 +1,9 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/postgres/nested_comment.sql
+---
+── 1 · bytes 0..50
+/* outer /* inner; */ still a comment; */ select 1
+── 2 · bytes 52..60
+select 2

@@ -1,0 +1,13 @@
+---
+source: crates/qd-sql/tests/dump.rs
+expression: out
+---
+Postgres: INSERT INTO "my ""s]`"."t" ("id", "a""b`c]d") VALUES
+MySql: INSERT INTO `my "s]```.`t` (`id`, `a"b``c]d`) VALUES
+Sqlite: INSERT INTO "my ""s]`"."t" ("id", "a""b`c]d") VALUES
+SqlServer: INSERT INTO [my "s]]`].[t] ([id], [a"b`c]]d]) VALUES
+INSERT INTO "my ""s]`"."t" ("id", "a""b`c]d") OVERRIDING SYSTEM VALUE VALUES
+SET IDENTITY_INSERT [my "s]]`].[t] ON
+SET IDENTITY_INSERT [my "s]]`].[t] OFF
+SELECT setval(pg_get_serial_sequence('"my ""s]`"."t"', 'id'), greatest(max("id"), 1), coalesce(max("id"), 0) > 0) FROM "my ""s]`"."t"
+SELECT setval(pg_get_serial_sequence('"my ""s]`"."t"', 'it''s'), greatest(max("it's"), 1), coalesce(max("it's"), 0) > 0) FROM "my ""s]`"."t"

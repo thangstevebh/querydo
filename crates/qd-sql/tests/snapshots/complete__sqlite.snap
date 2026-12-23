@@ -1,0 +1,16 @@
+---
+source: crates/qd-sql/tests/complete.rs
+expression: "render(&cases, DbKind::Sqlite)"
+---
+select ‸ from [Order Items] oi
+    → Column [Order Items oi]; typed ""
+select * from main.‸
+    → Relation in main; typed ""
+select * from t indexed by i where ‸
+    → Column [t]; typed ""
+select `Weird`.‸ from `Weird`
+    → Column of Weird [Weird]; typed ""
+select [Ord‸
+    → None; typed ""
+create trigger tr after insert on t begin update u set ‸
+    → Column [u]; typed ""

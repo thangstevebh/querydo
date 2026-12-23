@@ -1,0 +1,90 @@
+---
+source: apps/cli/tests/schema.rs
+expression: render(&runs)
+---
+── qd schema  → Some(0)
+name	default
+main	true
+
+── qd schema main → Some(0)
+name	kind	comment
+Odd.Name s	table	\N
+parent	table	\N
+v	view	\N
+
+── qd schema main."Odd.Name s" → Some(0)
+name	type	nullable	default	comment	length	precision	scale	auto	generated	collation
+id	INTEGER	false	\N	\N	\N	\N	\N	auto-increment	\N	\N
+parent_id	INTEGER	false	\N	\N	\N	\N	\N	\N	\N	\N
+note	TEXT	true	'none'	\N	\N	\N	\N	\N	\N	nocase
+qty	INTEGER	true	\N	\N	\N	\N	\N	\N	\N	\N
+total	INTEGER	true	\N	\N	\N	\N	\N	\N	virtual: qty * 2	\N
+name	columns	unique	primary	method	include	predicate
+odd_note	note	false	false	\N	\N	qty > 10
+name	kind	columns	definition	on_delete	on_update
+\N	primary key	id	\N	\N	\N
+\N	foreign key	parent_id	main.parent (id)	set null	no action
+\N	check	qty	qty > 0	\N	\N
+name	table	columns	referenced_columns	on_delete	on_update
+name	timing	events	level	enabled	definition
+odd_touch	after	delete	row	true	CREATE TRIGGER odd_touch after delete on "Odd.Name s" begin select 1; end
+name	value
+Total bytes
+Data bytes
+Index bytes
+
+── qd schema main.[Odd.Name s] → Some(0)
+name	type	nullable	default	comment	length	precision	scale	auto	generated	collation
+id	INTEGER	false	\N	\N	\N	\N	\N	auto-increment	\N	\N
+parent_id	INTEGER	false	\N	\N	\N	\N	\N	\N	\N	\N
+note	TEXT	true	'none'	\N	\N	\N	\N	\N	\N	nocase
+qty	INTEGER	true	\N	\N	\N	\N	\N	\N	\N	\N
+total	INTEGER	true	\N	\N	\N	\N	\N	\N	virtual: qty * 2	\N
+name	columns	unique	primary	method	include	predicate
+odd_note	note	false	false	\N	\N	qty > 10
+name	kind	columns	definition	on_delete	on_update
+\N	primary key	id	\N	\N	\N
+\N	foreign key	parent_id	main.parent (id)	set null	no action
+\N	check	qty	qty > 0	\N	\N
+name	table	columns	referenced_columns	on_delete	on_update
+name	timing	events	level	enabled	definition
+odd_touch	after	delete	row	true	CREATE TRIGGER odd_touch after delete on "Odd.Name s" begin select 1; end
+name	value
+Total bytes
+Data bytes
+Index bytes
+
+── qd schema main.parent → Some(0)
+name	type	nullable	default	comment	length	precision	scale	auto	generated	collation
+id	INTEGER	false	\N	\N	\N	\N	\N	rowid	\N	\N
+code	TEXT	false	\N	\N	\N	\N	\N	\N	\N	\N
+name	columns	unique	primary	method	include	predicate
+sqlite_autoindex_parent_1	code	true	false	\N	\N	\N
+name	kind	columns	definition	on_delete	on_update
+\N	primary key	id	\N	\N	\N
+\N	unique	code	\N	\N	\N
+name	table	columns	referenced_columns	on_delete	on_update
+\N	main.Odd.Name s	parent_id	id	set null	no action
+name	timing	events	level	enabled	definition
+name	value
+Total bytes
+Data bytes
+Index bytes
+
+── qd schema main."Odd.Name s" --ddl → Some(0)
+CREATE TABLE "Odd.Name s" (
+               id integer primary key autoincrement,
+               parent_id integer not null references parent (id) on delete set null,
+               note text collate nocase default 'none',
+               qty integer check (qty > 0),
+               total integer generated always as (qty * 2) virtual);
+
+CREATE INDEX odd_note on "Odd.Name s" (note) where qty > 10;
+
+CREATE TRIGGER odd_touch after delete on "Odd.Name s" begin select 1; end;
+
+── qd schema main.nope → Some(1)
+stderr: error: no table or view main.nope
+
+── qd schema temp2 → Some(1)
+stderr: error: no database temp2

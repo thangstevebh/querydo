@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>querydo · Third-Party Licenses</title>
+<style>
+  :root { --bg: #FFFFFF; --fg: #141414; --fg2: #555555; --line: #D6D6D6; --panel: #F4F4F4; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1C1C1E; --fg: #EDEDED; --fg2: #A8A8AD; --line: #3A3A3D; --panel: #232325; }
+  }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+  main { max-width: 880px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 32px 0 8px; }
+  h3 { font-size: 15px; margin: 0 0 6px; }
+  p, .used-by { color: var(--fg2); }
+  a { color: inherit; }
+  ul { padding-left: 20px; }
+  .license { border-top: 1px solid var(--line); padding: 20px 0 8px; list-style: none; }
+  .licenses-list { padding: 0; }
+  .used-by { margin: 0 0 10px; }
+  pre { background: var(--panel); border: 1px solid var(--line); padding: 12px; overflow-x: auto; white-space: pre-wrap; font: 12px/1.45 Menlo, monospace; }
+</style>
+</head>
+<body>
+<main>
+<h1>Third-Party Licenses</h1>
+<p>querydo is built with the open-source libraries below. Each license lists the libraries that use it, then its text. The fonts it carries come last, under <a href="#fonts">Fonts</a>.</p>
+<h2>Licenses</h2>
+<ul>
+{{#each overview}}
+<li><a href="#{{id}}">{{name}}</a> ({{count}})</li>
+{{/each}}
+</ul>
+<h2>License texts</h2>
+<ul class="licenses-list">
+{{#each licenses}}
+<li class="license">
+<h3 id="{{id}}">{{name}}</h3>
+<p class="used-by">Used by: {{#each used_by}}<a href="{{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}">{{crate.name}} {{crate.version}}</a>{{#unless @last}}, {{/unless}}{{/each}}</p>
+<pre>{{text}}</pre>
+</li>
+{{/each}}
+</ul>
+</main>
+</body>
+</html>

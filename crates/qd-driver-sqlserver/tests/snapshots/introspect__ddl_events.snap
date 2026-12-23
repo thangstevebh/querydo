@@ -1,0 +1,20 @@
+---
+source: crates/qd-driver-sqlserver/tests/introspect.rs
+expression: events
+---
+-- Rebuilt from the catalog: partitions, filegroups, compression, collations and system versioning are left out.
+create table [qd_meta].[events] (
+    [id] int not null,
+    [at] date not null,
+    [id_twice] as ([id]*(2)) persisted,
+    [id_thrice] as ([id]*(3)) persisted not null,
+    [label] as (CONVERT([varchar](10),[id])),
+    [kind] varchar(10) default ('x') not null,
+    [parent_id] int null,
+    constraint [events_pk] primary key nonclustered ([id], [at] desc),
+    foreign key ([parent_id]) references [qd_meta].[parent] ([id]),
+    check ([kind]<>'')
+);
+create clustered index [events_at] on [qd_meta].[events] ([at]);
+create nonclustered index [events_label] on [qd_meta].[events] ([id]) include ([at]);
+create unique nonclustered index [events_recent] on [qd_meta].[events] ([id]) where ([at]>'2000-01-01');

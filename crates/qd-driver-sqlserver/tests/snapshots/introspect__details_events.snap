@@ -1,0 +1,270 @@
+---
+source: crates/qd-driver-sqlserver/tests/introspect.rs
+expression: "hide_made_up_names(&format!(\"{details:#?}\"))"
+---
+RelationDetails {
+    columns: [
+        ColumnInfo {
+            name: "id",
+            type_name: "int",
+            nullable: false,
+            default: None,
+            comment: None,
+            primary_key: true,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: None,
+        },
+        ColumnInfo {
+            name: "at",
+            type_name: "date",
+            nullable: false,
+            default: None,
+            comment: None,
+            primary_key: true,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: None,
+        },
+        ColumnInfo {
+            name: "id_twice",
+            type_name: "int",
+            nullable: true,
+            default: None,
+            comment: None,
+            primary_key: false,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: Some(
+                Generated {
+                    expression: Some(
+                        "([id]*(2))",
+                    ),
+                    stored: true,
+                },
+            ),
+            collation: None,
+        },
+        ColumnInfo {
+            name: "id_thrice",
+            type_name: "int",
+            nullable: false,
+            default: None,
+            comment: None,
+            primary_key: false,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: Some(
+                Generated {
+                    expression: Some(
+                        "([id]*(3))",
+                    ),
+                    stored: true,
+                },
+            ),
+            collation: None,
+        },
+        ColumnInfo {
+            name: "label",
+            type_name: "varchar(10)",
+            nullable: true,
+            default: None,
+            comment: None,
+            primary_key: false,
+            length: Some(
+                10,
+            ),
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: Some(
+                Generated {
+                    expression: Some(
+                        "(CONVERT([varchar](10),[id]))",
+                    ),
+                    stored: false,
+                },
+            ),
+            collation: Some(
+                "SQL_Latin1_General_CP1_CI_AS",
+            ),
+        },
+        ColumnInfo {
+            name: "kind",
+            type_name: "varchar(10)",
+            nullable: false,
+            default: Some(
+                "('x')",
+            ),
+            comment: None,
+            primary_key: false,
+            length: Some(
+                10,
+            ),
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: Some(
+                "SQL_Latin1_General_CP1_CI_AS",
+            ),
+        },
+        ColumnInfo {
+            name: "parent_id",
+            type_name: "int",
+            nullable: true,
+            default: None,
+            comment: None,
+            primary_key: false,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: None,
+        },
+    ],
+    indexes: [
+        IndexInfo {
+            name: "events_pk",
+            columns: [
+                "id",
+                "at",
+            ],
+            unique: true,
+            primary: true,
+            method: Some(
+                "NONCLUSTERED",
+            ),
+            descending: [
+                false,
+                true,
+            ],
+            include: [],
+            predicate: None,
+            usable: true,
+        },
+        IndexInfo {
+            name: "events_at",
+            columns: [
+                "at",
+            ],
+            unique: false,
+            primary: false,
+            method: Some(
+                "CLUSTERED",
+            ),
+            descending: [
+                false,
+            ],
+            include: [],
+            predicate: None,
+            usable: true,
+        },
+        IndexInfo {
+            name: "events_label",
+            columns: [
+                "id",
+            ],
+            unique: false,
+            primary: false,
+            method: Some(
+                "NONCLUSTERED",
+            ),
+            descending: [
+                false,
+            ],
+            include: [
+                "at",
+            ],
+            predicate: None,
+            usable: true,
+        },
+        IndexInfo {
+            name: "events_recent",
+            columns: [
+                "id",
+            ],
+            unique: true,
+            primary: false,
+            method: Some(
+                "NONCLUSTERED",
+            ),
+            descending: [
+                false,
+            ],
+            include: [],
+            predicate: Some(
+                "([at]>'2000-01-01')",
+            ),
+            usable: true,
+        },
+    ],
+    keys: [
+        KeyInfo {
+            name: Some(
+                "events_pk",
+            ),
+            kind: Primary,
+            columns: [
+                "id",
+                "at",
+            ],
+        },
+        KeyInfo {
+            name: Some(
+                "FK__events__parent_i__<number>",
+            ),
+            kind: Foreign {
+                namespace: "qd_meta",
+                relation: "parent",
+                columns: [
+                    "id",
+                ],
+                on_delete: Some(
+                    NoAction,
+                ),
+                on_update: Some(
+                    NoAction,
+                ),
+                deferrable: None,
+                enforced: Some(
+                    true,
+                ),
+                validated: Some(
+                    true,
+                ),
+            },
+            columns: [
+                "parent_id",
+            ],
+        },
+        KeyInfo {
+            name: Some(
+                "CK__events__kind__<number>",
+            ),
+            kind: Check {
+                expression: "([kind]<>'')",
+                enforced: Some(
+                    true,
+                ),
+                validated: Some(
+                    true,
+                ),
+            },
+            columns: [
+                "kind",
+            ],
+        },
+    ],
+}

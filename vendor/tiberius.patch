@@ -1,0 +1,983 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 2761785..cc58842 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -59,7 +59,7 @@ all = [
+     "serde",
+     "sspi-rs",
+ ]
+-bigdecimal = ["bigdecimal_"]
++bigdecimal = ["bigdecimal_", "dep:num-traits"]
+ default = [
+     "tds80",
+     "winauth",
+@@ -229,6 +229,7 @@ default-features = false
+ 
+ [dependencies.num-traits]
+ version = "0.2"
++optional = true
+ 
+ [dependencies.once_cell]
+ version = "1.3"
+@@ -295,7 +296,13 @@ optional = true
+ 
+ [dependencies.tokio-rustls]
+ version = "0.26.4"
++features = [
++    "logging",
++    "tls12",
++    "ring",
++]
+ optional = true
++default-features = false
+ 
+ [dependencies.tokio-util]
+ version = "0.7"
+diff --git a/src/batch.rs b/src/batch.rs
+new file mode 100644
+index 0000000..7dfe64c
+--- /dev/null
++++ b/src/batch.rs
+@@ -0,0 +1,132 @@
++//! A batch read token by token (querydo patch): each result set with its full column
++//! metadata, its rows, the end of every statement with its row count, and the server's errors
++//! where they come, while the rest of the batch goes on.
++
++use crate::tds::codec::{DoneStatus, TokenColMetaData, TokenDone, TokenError, TokenRow};
++use crate::tds::stream::ReceivedToken;
++use futures_util::{
++    ready,
++    stream::{BoxStream, Stream, StreamExt},
++};
++use std::{
++    pin::Pin,
++    sync::Arc,
++    task::{Context, Poll},
++};
++
++/// What the server sends for a batch, in its order.
++#[derive(Debug)]
++pub enum BatchItem {
++    /// A result set starts.
++    Columns(Arc<TokenColMetaData<'static>>),
++    /// A row of the current result set.
++    Row(TokenRow<'static>),
++    /// A statement ended: `DONE`, or `DONEINPROC` and `DONEPROC` inside a procedure.
++    Done(BatchDone),
++    /// The server refused a statement. Whether the batch goes on depends on the error.
++    Error(TokenError),
++}
++
++/// The end of a statement.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct BatchDone {
++    /// The rows the statement returned or changed, when the server counted them.
++    pub rows: Option<u64>,
++    /// The server's code of the statement (`CurCmd` of MS-TDS).
++    pub command: u16,
++    /// More of the batch follows.
++    pub more: bool,
++    /// The statement failed.
++    pub error: bool,
++    /// The server stopped the batch for an Attention.
++    pub attention: bool,
++    /// `DONEINPROC` or `DONEPROC`.
++    pub in_procedure: bool,
++}
++
++impl BatchDone {
++    fn new(done: &TokenDone, in_procedure: bool) -> Self {
++        let status = done.status();
++        Self {
++            rows: status
++                .contains(DoneStatus::Count)
++                .then(|| done.rows()),
++            command: done.command(),
++            more: status.contains(DoneStatus::More),
++            error: status.intersects(DoneStatus::Error | DoneStatus::SrvError),
++            attention: status.contains(DoneStatus::Attention),
++            in_procedure,
++        }
++    }
++}
++
++/// Ends with the end of the server's answer. A server error comes as [`BatchItem::Error`],
++/// never as an `Err`: an `Err` means the connection failed.
++pub struct BatchStream<'a> {
++    tokens: BoxStream<'a, crate::Result<ReceivedToken>>,
++    errors: bool,
++    ended: bool,
++}
++
++impl std::fmt::Debug for BatchStream<'_> {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("BatchStream")
++            .field("errors", &self.errors)
++            .field("ended", &self.ended)
++            .finish_non_exhaustive()
++    }
++}
++
++impl<'a> BatchStream<'a> {
++    pub(crate) fn new(tokens: BoxStream<'a, crate::Result<ReceivedToken>>) -> Self {
++        Self {
++            tokens,
++            errors: false,
++            ended: false,
++        }
++    }
++}
++
++impl Stream for BatchStream<'_> {
++    type Item = crate::Result<BatchItem>;
++
++    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
++        let this = self.get_mut();
++        loop {
++            if this.ended {
++                return Poll::Ready(None);
++            }
++            let token = match ready!(this.tokens.poll_next_unpin(cx)) {
++                None => {
++                    this.ended = true;
++                    return Poll::Ready(None);
++                }
++                // The token stream ends on the first server error of the answer, which this
++                // stream has already given as an item.
++                Some(Err(crate::Error::Server(_))) if this.errors => {
++                    this.ended = true;
++                    return Poll::Ready(None);
++                }
++                Some(Err(error)) => {
++                    this.ended = true;
++                    return Poll::Ready(Some(Err(error)));
++                }
++                Some(Ok(token)) => token,
++            };
++            let item = match token {
++                ReceivedToken::NewResultset(meta) => BatchItem::Columns(meta),
++                ReceivedToken::Row(row) => BatchItem::Row(row),
++                ReceivedToken::Done(done) => BatchItem::Done(BatchDone::new(&done, false)),
++                ReceivedToken::DoneInProc(done) | ReceivedToken::DoneProc(done) => {
++                    BatchItem::Done(BatchDone::new(&done, true))
++                }
++                ReceivedToken::Error(error) => {
++                    this.errors = true;
++                    BatchItem::Error(error)
++                }
++                _ => continue,
++            };
++            return Poll::Ready(Some(Ok(item)));
++        }
++    }
++}
+diff --git a/src/client.rs b/src/client.rs
+index dd521e1..c4d5e55 100644
+--- a/src/client.rs
++++ b/src/client.rs
+@@ -13,6 +13,8 @@ mod tls_stream;
+ pub use auth::*;
+ pub use config::*;
+ pub(crate) use connection::*;
++#[cfg(feature = "rustls")]
++pub use tls_stream::TlsSession;
+ 
+ use crate::bulk_options::{ColumnOrderHint, SortOrder, SqlBulkCopyOption, SqlBulkCopyOptions};
+ use crate::tds::codec::RpcValue;
+@@ -98,6 +100,37 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
+         })
+     }
+ 
++    /// What the TLS handshake agreed on, while the connection stays encrypted: `None` when TLS
++    /// covered only the login ([`EncryptionLevel::Off`](crate::EncryptionLevel::Off)) or was
++    /// never used.
++    #[cfg(feature = "rustls")]
++    pub fn tls_session(&self) -> Option<TlsSession> {
++        self.connection.tls_session()
++    }
++
++    /// Sends `sql` as one batch and reads the answer token by token, server errors included
++    /// ([`BatchStream`](crate::BatchStream)). Drop the stream and call
++    /// [`cancel_query`](Self::cancel_query) to stop the batch.
++    pub async fn batch(&mut self, sql: &str) -> crate::Result<crate::BatchStream<'_>> {
++        self.connection.flush_stream().await?;
++
++        let req = BatchRequest::new(sql, self.connection.context().transaction_descriptor());
++
++        let id = self.connection.context_mut().next_packet_id();
++        self.connection.send(PacketHeader::batch(id), req).await?;
++
++        let ts = TokenStream::new(&mut self.connection);
++        Ok(crate::BatchStream::new(ts.try_unfold()))
++    }
++
++    /// Whether the server reported an open transaction: the descriptor of its last
++    /// `BeginTransaction` environment change, cleared by `CommitTransaction`,
++    /// `RollbackTransaction` and `DefectTransaction`. Read once the response of the last
++    /// request has been read to its end.
++    pub fn in_transaction(&self) -> bool {
++        self.connection.context().transaction_descriptor() != [0; 8]
++    }
++
+     /// Executes SQL statements in the SQL Server, returning the number rows
+     /// affected. Useful for `INSERT`, `UPDATE` and `DELETE` statements. The
+     /// `query` can define the parameter placement by annotating them with
+diff --git a/src/client/config.rs b/src/client/config.rs
+index bfadf11..77b9a1c 100644
+--- a/src/client/config.rs
++++ b/src/client/config.rs
+@@ -69,6 +69,8 @@ pub struct Config {
+         feature = "vendored-openssl"
+     ))]
+     pub(crate) client_cert: Option<ClientCertificate>,
++    #[cfg(feature = "rustls")]
++    pub(crate) tls_client_config: Option<std::sync::Arc<tokio_rustls::rustls::ClientConfig>>,
+ }
+ 
+ /// How the server certificate is trusted.
+@@ -262,6 +264,8 @@ impl Default for Config {
+                 feature = "vendored-openssl"
+             ))]
+             client_cert: None,
++            #[cfg(feature = "rustls")]
++            tls_client_config: None,
+         }
+     }
+ }
+@@ -508,6 +512,17 @@ impl Config {
+         self.hostname_in_certificate = Some(hostname.to_string());
+     }
+ 
++    /// The rustls settings to use as they are: their certificate verifier and client
++    /// certificate replace the trust settings and the client certificate of this `Config`.
++    /// A failed handshake is then [`Error::Tls`](crate::Error::Tls) with rustls's own words.
++    #[cfg(feature = "rustls")]
++    pub fn tls_client_config(
++        &mut self,
++        config: std::sync::Arc<tokio_rustls::rustls::ClientConfig>,
++    ) {
++        self.tls_client_config = Some(config);
++    }
++
+     /// Sets the client / workstation name reported to the server in the login
+     /// record (queryable with `HOST_NAME()`).
+     ///
+diff --git a/src/client/connection.rs b/src/client/connection.rs
+index 380e489..089e85c 100644
+--- a/src/client/connection.rs
++++ b/src/client/connection.rs
+@@ -83,6 +83,12 @@ where
+     ///
+     /// [`ensure_not_poisoned`]: Self::ensure_not_poisoned
+     command_desync: Arc<AtomicBool>,
++    /// The bytes of the token being read, while one is (querydo patch). A result stream
++    /// dropped part-way through a token leaves them here, so [`cancel_request`] can read the
++    /// token again from its start.
++    ///
++    /// [`cancel_request`]: Self::cancel_request
++    token: Option<BytesMut>,
+ }
+ 
+ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Debug for Connection<S> {
+@@ -175,6 +181,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
+             buf: BytesMut::new(),
+             poisoned: false,
+             command_desync: Arc::new(AtomicBool::new(false)),
++            token: None,
+         };
+ 
+         let fed_auth_required = matches!(config.auth, AuthMethod::AADToken(_));
+@@ -224,6 +231,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
+         Ok(connection)
+     }
+ 
++    #[cfg(feature = "rustls")]
++    pub(crate) fn tls_session(&self) -> Option<crate::client::TlsSession> {
++        match &*self.transport {
++            MaybeTlsStream::Tls(stream) => Some(stream.session()),
++            MaybeTlsStream::Raw(_) => None,
++        }
++    }
++
+     /// Flush the incoming token stream until receiving `DONE` token.
+     async fn flush_done(&mut self) -> crate::Result<TokenDone> {
+         TokenStream::new(self).flush_done().await
+@@ -442,6 +457,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
+         // `send` completed and cleared the flag, so this guard never rejects a
+         // valid cancellation.
+         self.ensure_not_poisoned()?;
++        self.rewind_token();
+ 
+         let id = self.context.next_packet_id();
+         let header = PacketHeader::attention(id);
+@@ -479,6 +495,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
+         // if a previous result stream was dropped part-way through a value
+         // (the lost bytes belonged to a packet we are discarding anyway).
+         self.buf.truncate(0);
++        self.token = None;
+ 
+         if self.flushed {
+             return Ok(());
+@@ -516,6 +533,33 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
+         self.flushed && self.buf.is_empty()
+     }
+ 
++    /// Records the bytes read from here on, until [`end_token`](Self::end_token).
++    pub(crate) fn begin_token(&mut self) {
++        match &mut self.token {
++            Some(token) => token.clear(),
++            None => self.token = Some(BytesMut::new()),
++        }
++    }
++
++    pub(crate) fn end_token(&mut self) {
++        self.token = None;
++    }
++
++    /// Puts back the bytes of a token whose reading stopped part-way.
++    fn rewind_token(&mut self) {
++        if let Some(mut token) = self.token.take() {
++            if !token.is_empty() {
++                token.extend_from_slice(&self.buf);
++                self.buf = token;
++            }
++        }
++    }
++
++    /// The next message of the server follows the one read to its end.
++    pub(crate) fn expect_message(&mut self) {
++        self.flushed = false;
++    }
++
+     /// A message sent by the client to set up context for login. The server
+     /// responds to a client PRELOGIN message with a message of packet header
+     /// type 0x04 and with the packet data containing a PRELOGIN structure.
+@@ -897,6 +941,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
+                     buf: BytesMut::new(),
+                     poisoned: false,
+                     command_desync,
++                    token: None,
+                 })
+             }
+         }
+@@ -943,6 +988,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection<S> {
+             buf: BytesMut::new(),
+             poisoned,
+             command_desync: Arc::new(AtomicBool::new(false)),
++            token: None,
+         }
+     }
+ }
+@@ -1257,7 +1303,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> futures_util::io::AsyncRead for C
+             }
+         }
+ 
+-        buf.copy_from_slice(this.buf.split_to(size).as_ref());
++        let bytes = this.buf.split_to(size);
++        if let Some(token) = &mut this.token {
++            token.extend_from_slice(&bytes);
++        }
++        buf.copy_from_slice(bytes.as_ref());
+         Poll::Ready(Ok(size))
+     }
+ }
+diff --git a/src/client/tls_stream.rs b/src/client/tls_stream.rs
+index 3c379df..57a2384 100644
+--- a/src/client/tls_stream.rs
++++ b/src/client/tls_stream.rs
+@@ -35,6 +35,9 @@ pub(crate) use native_tls_stream::TlsStream;
+ #[cfg(feature = "rustls")]
+ pub(crate) use rustls_tls_stream::TlsStream;
+ 
++#[cfg(feature = "rustls")]
++pub use rustls_tls_stream::TlsSession;
++
+ #[cfg(feature = "vendored-openssl")]
+ pub(crate) use opentls_tls_stream::TlsStream;
+ 
+diff --git a/src/client/tls_stream/rustls_tls_stream.rs b/src/client/tls_stream/rustls_tls_stream.rs
+index 38d1a52..3247caf 100644
+--- a/src/client/tls_stream/rustls_tls_stream.rs
++++ b/src/client/tls_stream/rustls_tls_stream.rs
+@@ -21,10 +21,10 @@ use tokio_rustls::{
+             danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+             WantsClientCert,
+         },
+-        crypto::{aws_lc_rs, CryptoProvider},
++        crypto::{ring, CryptoProvider},
+         pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName, UnixTime},
+-        ClientConfig, ConfigBuilder, DigitallySignedStruct, Error as RustlsError, RootCertStore,
+-        SignatureScheme,
++        ClientConfig, ConfigBuilder, DigitallySignedStruct, Error as RustlsError, ProtocolVersion,
++        RootCertStore, SignatureScheme, SupportedCipherSuite,
+     },
+     TlsConnector,
+ };
+@@ -41,6 +41,15 @@ pub(crate) struct TlsStream<S: AsyncRead + AsyncWrite + Unpin + Send>(
+     Compat<tokio_rustls::client::TlsStream<Compat<S>>>,
+ );
+ 
++/// What the TLS handshake of a connection agreed on.
++#[derive(Debug, Clone, Copy)]
++pub struct TlsSession {
++    /// `TLSv1_2`, `TLSv1_3`.
++    pub protocol_version: Option<ProtocolVersion>,
++    /// The cipher suite in use.
++    pub cipher_suite: Option<SupportedCipherSuite>,
++}
++
+ #[derive(Debug)]
+ struct NoCertVerifier;
+ 
+@@ -164,10 +173,33 @@ fn map_handshake_error(err: io::Error, trust: &TrustConfig) -> crate::Error {
+     Error::from(err)
+ }
+ 
++/// A failed handshake under [`Config::tls_client_config`]: the rustls error as rustls words it,
++/// without the hints about tiberius's own trust settings.
++fn plain_handshake_error(err: io::Error) -> crate::Error {
++    match err.get_ref().and_then(|e| e.downcast_ref::<RustlsError>()) {
++        Some(rustls_err) => Error::Tls(rustls_err.to_string()),
++        None => Error::from(err),
++    }
++}
++
+ impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
+     pub(super) async fn new(config: &Config, stream: S) -> crate::Result<Self> {
+         event!(Level::DEBUG, "Performing a TLS handshake");
+ 
++        if let Some(client_config) = &config.tls_client_config {
++            let mut client_config = client_config.clone();
++            if matches!(config.encryption, crate::EncryptionLevel::Strict) {
++                Arc::make_mut(&mut client_config)
++                    .alpn_protocols
++                    .push(super::TDS_ALPN_PROTOCOL_NAME.as_bytes().to_vec());
++            }
++            let tls_stream = TlsConnector::from(client_config)
++                .connect(get_server_name(config)?, stream.compat())
++                .await
++                .map_err(plain_handshake_error)?;
++            return Ok(TlsStream(tls_stream.compat()));
++        }
++
+         let provider = resolve_crypto_provider(CryptoProvider::get_default().cloned());
+ 
+         // Negotiate the best available protocol version (TLS 1.2 or 1.3), the
+@@ -231,6 +263,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
+     pub(crate) fn get_mut(&mut self) -> &mut S {
+         self.0.get_mut().get_mut().0.get_mut()
+     }
++
++    pub(crate) fn session(&self) -> TlsSession {
++        let connection = self.0.get_ref().get_ref().1;
++        TlsSession {
++            protocol_version: connection.protocol_version(),
++            cipher_suite: connection.negotiated_cipher_suite(),
++        }
++    }
+ }
+ 
+ impl<S: AsyncRead + AsyncWrite + Unpin + Send> AsyncRead for TlsStream<S> {
+@@ -267,7 +307,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> AsyncWrite for TlsStream<S> {
+ 
+ /// Resolve the rustls `CryptoProvider`: honour a process-installed default
+ /// (`CryptoProvider::install_default`) if present, otherwise fall back to
+-/// aws-lc-rs.
++/// ring.
+ fn resolve_crypto_provider(installed: Option<Arc<CryptoProvider>>) -> Arc<CryptoProvider> {
+     match installed {
+         Some(provider) => {
+@@ -280,9 +320,9 @@ fn resolve_crypto_provider(installed: Option<Arc<CryptoProvider>>) -> Arc<Crypto
+         None => {
+             event!(
+                 Level::DEBUG,
+-                "No process-installed CryptoProvider; using the aws-lc-rs default"
++                "No process-installed CryptoProvider; using the ring default"
+             );
+-            Arc::new(aws_lc_rs::default_provider())
++            Arc::new(ring::default_provider())
+         }
+     }
+ }
+@@ -501,7 +541,7 @@ mod tests {
+ 
+     #[test]
+     fn resolve_crypto_provider_honours_installed() {
+-        let installed = Arc::new(aws_lc_rs::default_provider());
++        let installed = Arc::new(ring::default_provider());
+         let got = resolve_crypto_provider(Some(installed.clone()));
+         assert!(
+             Arc::ptr_eq(&got, &installed),
+@@ -510,11 +550,11 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn resolve_crypto_provider_falls_back_to_aws_lc_rs() {
++    fn resolve_crypto_provider_falls_back_to_ring() {
+         let got = resolve_crypto_provider(None);
+         assert!(
+             !got.cipher_suites.is_empty(),
+-            "the aws-lc-rs fallback must provide cipher suites"
++            "the ring fallback must provide cipher suites"
+         );
+     }
+ 
+@@ -938,7 +978,7 @@ mod tests {
+         // deliberately absent, so `leaf` cannot chain to anything trusted.
+         roots.add(leaf.clone()).unwrap();
+ 
+-        let provider = Arc::new(aws_lc_rs::default_provider());
++        let provider = Arc::new(ring::default_provider());
+         let verifier = tokio_rustls::rustls::client::WebPkiServerVerifier::builder_with_provider(
+             Arc::new(roots),
+             provider,
+diff --git a/src/lib.rs b/src/lib.rs
+index b8805fb..8c4913e 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -216,6 +216,8 @@ pub(crate) extern crate bigdecimal_ as bigdecimal;
+ #[macro_use]
+ mod macros;
+ 
++mod batch;
++
+ mod client;
+ mod command;
+ mod from_sql;
+@@ -232,8 +234,11 @@ mod sql_browser;
+ 
+ mod bulk_options;
+ 
++pub use batch::{BatchDone, BatchItem, BatchStream};
+ pub use bulk_options::{ColumnOrderHint, SortOrder, SqlBulkCopyOption, SqlBulkCopyOptions};
+ pub use client::{AuthMethod, Client, Config, ConfigBuilder};
++#[cfg(feature = "rustls")]
++pub use client::TlsSession;
+ pub use command::{Command, SqlTableData, SqlTableDataRow, TableValue, TableValueRow};
+ pub(crate) use error::Error;
+ pub use from_sql::{FromSql, FromSqlOwned};
+@@ -245,7 +250,7 @@ pub use tds::{
+     codec::{
+         AltMetaDataColumn, BaseMetaDataColumn, BulkLoadRequest, ColumnData, ColumnFlag,
+         FixedLenType, IntoRow, IsolationLevel, MetaDataColumn, TokenAltMetaData, TokenAltRow,
+-        TokenRow, TypeInfo, TypeLength, VarLenContext, VarLenType,
++        TokenColMetaData, TokenRow, TypeInfo, TypeLength, VarLenContext, VarLenType,
+     },
+     collation::Collation,
+     numeric,
+diff --git a/src/tds/codec/column_data.rs b/src/tds/codec/column_data.rs
+index e704872..3394236 100644
+--- a/src/tds/codec/column_data.rs
++++ b/src/tds/codec/column_data.rs
+@@ -2067,20 +2067,22 @@ mod tests {
+ 
+     #[tokio::test]
+     async fn f64_with_fixedlen_money() {
+-        test_round_trip(
+-            TypeInfo::FixedLen(FixedLenType::Money),
+-            ColumnData::F64(Some(3.5)),
+-        )
+-        .await;
++        let ti = TypeInfo::FixedLen(FixedLenType::Money);
++        let buf = encode_with_ti(&ti, ColumnData::F64(Some(3.5))).unwrap();
++
++        let reader = &mut buf.into_sql_read_bytes();
++        let nd = ColumnData::decode(reader, &ti).await.unwrap();
++        assert_eq!(nd, ColumnData::Numeric(Some(Numeric::new_with_scale(35000, 4))));
+     }
+ 
+     #[tokio::test]
+     async fn f64_with_fixedlen_smallmoney() {
+-        test_round_trip(
+-            TypeInfo::FixedLen(FixedLenType::Money4),
+-            ColumnData::F64(Some(3.5)),
+-        )
+-        .await;
++        let ti = TypeInfo::FixedLen(FixedLenType::Money4);
++        let buf = encode_with_ti(&ti, ColumnData::F64(Some(3.5))).unwrap();
++
++        let reader = &mut buf.into_sql_read_bytes();
++        let nd = ColumnData::decode(reader, &ti).await.unwrap();
++        assert_eq!(nd, ColumnData::Numeric(Some(Numeric::new_with_scale(35000, 4))));
+     }
+ 
+     #[test]
+@@ -2219,20 +2221,22 @@ mod tests {
+ 
+     #[tokio::test]
+     async fn f64_with_varlen_money() {
+-        test_round_trip(
+-            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 8, None)),
+-            ColumnData::F64(Some(3.5)),
+-        )
+-        .await;
++        let ti = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 8, None));
++        let buf = encode_with_ti(&ti, ColumnData::F64(Some(3.5))).unwrap();
++
++        let reader = &mut buf.into_sql_read_bytes();
++        let nd = ColumnData::decode(reader, &ti).await.unwrap();
++        assert_eq!(nd, ColumnData::Numeric(Some(Numeric::new_with_scale(35000, 4))));
+     }
+ 
+     #[tokio::test]
+     async fn none_f64_with_varlen_money() {
+-        test_round_trip(
+-            TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 8, None)),
+-            ColumnData::F64(None),
+-        )
+-        .await;
++        let ti = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 8, None));
++        let buf = encode_with_ti(&ti, ColumnData::F64(None)).unwrap();
++
++        let reader = &mut buf.into_sql_read_bytes();
++        let nd = ColumnData::decode(reader, &ti).await.unwrap();
++        assert_eq!(nd, ColumnData::Numeric(None));
+     }
+ 
+     // ----- BigChar error paths (lines 426, 430-437) -----
+@@ -2410,7 +2414,7 @@ mod tests {
+ 
+         let reader = &mut buf.into_sql_read_bytes();
+         let nd = ColumnData::decode(reader, &ti).await.unwrap();
+-        assert_eq!(nd, ColumnData::F64(Some(3.5)));
++        assert_eq!(nd, ColumnData::Numeric(Some(Numeric::new_with_scale(35000, 4))));
+     }
+ 
+     #[tokio::test]
+@@ -2420,7 +2424,7 @@ mod tests {
+ 
+         let reader = &mut buf.into_sql_read_bytes();
+         let nd = ColumnData::decode(reader, &ti).await.unwrap();
+-        assert_eq!(nd, ColumnData::F64(None));
++        assert_eq!(nd, ColumnData::Numeric(None));
+     }
+ 
+     // ----- Numeric rescale on encode (lines 859-879) -----
+diff --git a/src/tds/codec/column_data/money.rs b/src/tds/codec/column_data/money.rs
+index 8a11e63..fdde2f3 100644
+--- a/src/tds/codec/column_data/money.rs
++++ b/src/tds/codec/column_data/money.rs
+@@ -217,15 +217,22 @@ pub(crate) async fn decode<R>(src: &mut R, len: u8) -> crate::Result<ColumnData<
+ where
+     R: SqlReadBytes + Unpin,
+ {
++    // querydo patch: an exact `Numeric` of scale 4, where upstream divided into an `f64`
++    // and lost digits past 2^53.
++    let money = |scaled: i64| {
++        ColumnData::Numeric(Some(crate::tds::Numeric::new_with_scale(
++            scaled as i128,
++            MONEY_SCALE as u8,
++        )))
++    };
+     let res = match len {
+-        0 => ColumnData::F64(None),
+-        4 => ColumnData::F64(Some(src.read_i32_le().await? as f64 / 1e4)),
+-        8 => ColumnData::F64(Some({
++        0 => ColumnData::Numeric(None),
++        4 => money(src.read_i32_le().await? as i64),
++        8 => {
+             let high = src.read_i32_le().await? as i64;
+-            let low = src.read_u32_le().await? as f64;
+-
+-            ((high << 32) as f64 + low) / 1e4
+-        })),
++            let low = src.read_u32_le().await? as i64;
++            money((high << 32) | low)
++        }
+         _ => {
+             return Err(Error::Protocol(
+                 format!("money: length of {} is invalid", len).into(),
+@@ -250,8 +257,8 @@ mod tests {
+ 
+         let data = decode(&mut buf.into_sql_read_bytes(), 4).await.unwrap();
+         match data {
+-            ColumnData::F64(Some(v)) => assert!((v - 1.2345).abs() < 1e-9, "v={}", v),
+-            other => panic!("expected F64, got {:?}", other),
++            ColumnData::Numeric(Some(v)) => assert_eq!((v.value(), v.scale()), (12345, 4)),
++            other => panic!("expected Numeric, got {:?}", other),
+         }
+     }
+ 
+@@ -265,8 +272,8 @@ mod tests {
+ 
+         let data = decode(&mut buf.into_sql_read_bytes(), 8).await.unwrap();
+         match data {
+-            ColumnData::F64(Some(v)) => assert!((v - 429499.7296).abs() < 1e-6, "v={}", v),
+-            other => panic!("expected F64, got {:?}", other),
++            ColumnData::Numeric(Some(v)) => assert_eq!((v.value(), v.scale()), (4294997296, 4)),
++            other => panic!("expected Numeric, got {:?}", other),
+         }
+     }
+ 
+diff --git a/src/tds/codec/column_data/var_len.rs b/src/tds/codec/column_data/var_len.rs
+index c91e938..155b1a0 100644
+--- a/src/tds/codec/column_data/var_len.rs
++++ b/src/tds/codec/column_data/var_len.rs
+@@ -110,7 +110,7 @@ mod tests {
+ 
+         let ctx = VarLenContext::new(VarLenType::Money, 8, None);
+         let data = decode(&mut buf.into_sql_read_bytes(), &ctx).await.unwrap();
+-        assert_eq!(data, ColumnData::F64(None));
++        assert_eq!(data, ColumnData::Numeric(None));
+     }
+ 
+     #[tokio::test]
+diff --git a/src/tds/codec/pre_login.rs b/src/tds/codec/pre_login.rs
+index a5e70b1..f83e863 100644
+--- a/src/tds/codec/pre_login.rs
++++ b/src/tds/codec/pre_login.rs
+@@ -105,6 +105,10 @@ impl PreloginMessage {
+                 EncryptionLevel::NotSupported
+             }
+             (EncryptionLevel::Off, EncryptionLevel::Off) => EncryptionLevel::Off,
++            // MS-TDS §2.2.6.5: a client that does not ask for encryption and a server
++            // without it go on in plain text, rather than try a handshake the server
++            // cannot answer.
++            (EncryptionLevel::Off, EncryptionLevel::NotSupported) => EncryptionLevel::NotSupported,
+             (EncryptionLevel::On, EncryptionLevel::Off)
+             | (EncryptionLevel::On, EncryptionLevel::NotSupported) => {
+                 return Err(Error::Protocol(
+@@ -561,6 +565,15 @@ mod tests {
+             EncryptionLevel::Off
+         );
+ 
++        // Off against a server without encryption -> plain text.
++        prelogin.encryption = EncryptionLevel::NotSupported;
++        assert_eq!(
++            prelogin
++                .negotiated_encryption(EncryptionLevel::Off)
++                .unwrap(),
++            EncryptionLevel::NotSupported
++        );
++
+         // Strict is negotiated out-of-band; it stays Strict regardless of the
+         // server's advertised level.
+         assert_eq!(
+diff --git a/src/tds/codec/token/token_col_metadata.rs b/src/tds/codec/token/token_col_metadata.rs
+index f01e2c5..39965eb 100644
+--- a/src/tds/codec/token/token_col_metadata.rs
++++ b/src/tds/codec/token/token_col_metadata.rs
+@@ -8,8 +8,10 @@ use asynchronous_codec::BytesMut;
+ use bytes::BufMut;
+ use enumflags2::{bitflags, BitFlags};
+ 
++/// The columns of a result set (`COLMETADATA`).
+ #[derive(Debug, Clone)]
+ pub struct TokenColMetaData<'a> {
++    /// The columns of the result set, in order.
+     pub columns: Vec<MetaDataColumn<'a>>,
+ }
+ 
+diff --git a/src/tds/codec/token/token_done.rs b/src/tds/codec/token/token_done.rs
+index a7a84cf..a897056 100644
+--- a/src/tds/codec/token/token_done.rs
++++ b/src/tds/codec/token/token_done.rs
+@@ -60,6 +60,14 @@ impl TokenDone {
+         })
+     }
+ 
++    pub(crate) fn status(&self) -> BitFlags<DoneStatus> {
++        self.status
++    }
++
++    pub(crate) fn command(&self) -> u16 {
++        self.cur_cmd
++    }
++
+     pub(crate) fn is_final(&self) -> bool {
+         self.status.is_empty()
+     }
+diff --git a/src/tds/stream/token.rs b/src/tds/stream/token.rs
+index 8896eaf..bbf42cd 100644
+--- a/src/tds/stream/token.rs
++++ b/src/tds/stream/token.rs
+@@ -218,25 +218,32 @@ where
+     /// acknowledging DONE token (with the `DONE_ATTN` status bit set) is
+     /// received, per MS-TDS section 2.2.1.6. Returns that DONE token so the
+     /// connection is left clean and ready for reuse.
++    /// A server that ended its answer before the Attention reached it acknowledges the
++    /// Attention in a message of its own, which this reads too (querydo patch).
+     pub(crate) async fn flush_done_attention(self) -> crate::Result<TokenDone> {
+-        let mut stream = self.try_unfold();
++        let conn = self.conn;
+ 
+         loop {
+-            match stream.try_next().await? {
+-                Some(ReceivedToken::Done(token))
+-                | Some(ReceivedToken::DoneProc(token))
+-                | Some(ReceivedToken::DoneInProc(token))
+-                    if token.is_attention() =>
+-                {
+-                    return Ok(token);
+-                }
+-                Some(_) => (),
+-                None => {
+-                    return Err(crate::Error::Protocol(
+-                        "Never got a DONE token acknowledging the Attention signal.".into(),
+-                    ))
++            let mut stream = TokenStream::new(&mut *conn).try_unfold();
++
++            loop {
++                match stream.try_next().await {
++                    Ok(Some(ReceivedToken::Done(token)))
++                    | Ok(Some(ReceivedToken::DoneProc(token)))
++                    | Ok(Some(ReceivedToken::DoneInProc(token)))
++                        if token.is_attention() =>
++                    {
++                        return Ok(token);
++                    }
++                    Ok(Some(_)) => (),
++                    // The end of the answer, with the server error it held, if any.
++                    Ok(None) | Err(crate::Error::Server(_)) => break,
++                    Err(error) => return Err(error),
+                 }
+             }
++
++            drop(stream);
++            conn.expect_message();
+         }
+     }
+ 
+@@ -475,6 +482,7 @@ where
+                 }
+             }
+ 
++            this.conn.begin_token();
+             let ty_byte = this.conn.read_u8().await?;
+ 
+             let ty = TokenType::try_from(ty_byte)
+@@ -508,6 +516,7 @@ where
+                 // rather than silently falling through. Unknown token *bytes*
+                 // are already rejected by the `TokenType::try_from` above.
+             };
++            this.conn.end_token();
+ 
+             Ok(Some((token, this)))
+         });
+@@ -961,6 +970,126 @@ mod tests {
+             "with no command timeout the read should stay pending on the stalled server"
+         );
+     }
++
++    // --- querydo patch: Attention after a dropped stream ----------------
++
++    // Serves `first`, then stays pending until `open` is set, then serves `rest`:
++    // a server that has sent part of a token and not yet the rest.
++    struct Gated {
++        first: Vec<u8>,
++        rest: Vec<u8>,
++        pos: usize,
++        open: std::sync::Arc<std::sync::atomic::AtomicBool>,
++    }
++
++    impl AsyncRead for Gated {
++        fn poll_read(
++            mut self: Pin<&mut Self>,
++            _: &mut TaskContext<'_>,
++            buf: &mut [u8],
++        ) -> Poll<io::Result<usize>> {
++            let this = &mut *self;
++            let data = if this.pos < this.first.len() {
++                &this.first[this.pos..]
++            } else if this.open.load(std::sync::atomic::Ordering::SeqCst) {
++                &this.rest[this.pos - this.first.len()..]
++            } else {
++                return Poll::Pending;
++            };
++            let n = data.len().min(buf.len());
++            buf[..n].copy_from_slice(&data[..n]);
++            this.pos += n;
++            Poll::Ready(Ok(n))
++        }
++    }
++
++    impl AsyncWrite for Gated {
++        fn poll_write(
++            self: Pin<&mut Self>,
++            _: &mut TaskContext<'_>,
++            buf: &[u8],
++        ) -> Poll<io::Result<usize>> {
++            Poll::Ready(Ok(buf.len()))
++        }
++
++        fn poll_flush(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
++            Poll::Ready(Ok(()))
++        }
++
++        fn poll_close(self: Pin<&mut Self>, _: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
++            Poll::Ready(Ok(()))
++        }
++    }
++
++    fn packet_with(payload: &[u8], status: PacketStatus) -> Vec<u8> {
++        let mut header = PacketHeader::batch(1);
++        header.set_status(status);
++        let packet = Packet::new(header, BytesMut::from(payload));
++        let mut buf = BytesMut::new();
++        packet.encode(&mut buf).unwrap();
++        buf.to_vec()
++    }
++
++    fn attention_done() -> Vec<u8> {
++        done_token(crate::tds::codec::DoneStatus::Attention as u16, 0, 0)
++    }
++
++    #[tokio::test]
++    async fn attention_reads_again_a_token_left_part_way() {
++        use futures_util::{FutureExt, StreamExt};
++
++        let error = error_token(8134, "Divide by zero error encountered.", "srv", "", 1);
++        let (head, tail) = error.split_at(12);
++        let mut rest = tail.to_vec();
++        rest.extend(attention_done());
++        let open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
++        let mut conn = Connection::test_over(
++            Gated {
++                first: packet_with(head, PacketStatus::NormalMessage),
++                rest: packet_with(&rest, PacketStatus::EndOfMessage),
++                pos: 0,
++                open: open.clone(),
++            },
++            false,
++        );
++
++        {
++            let mut stream = TokenStream::new(&mut conn).try_unfold();
++            assert!(
++                stream.next().now_or_never().is_none(),
++                "only part of the ERROR token is on the wire"
++            );
++        }
++        open.store(true, std::sync::atomic::Ordering::SeqCst);
++
++        let done = conn
++            .cancel_request()
++            .await
++            .expect("the ERROR token is read from its start, then the acknowledgement");
++        assert!(done.is_attention());
++        assert!(conn.is_eof());
++    }
++
++    #[tokio::test]
++    async fn attention_acknowledged_in_a_message_of_its_own() {
++        // The server ended its answer, with an error, before the Attention reached it.
++        let mut answer = error_token(8134, "Divide by zero error encountered.", "srv", "", 1);
++        answer.extend(done_token(
++            crate::tds::codec::DoneStatus::Error as u16,
++            193,
++            0,
++        ));
++        let mut script = packet_with(&answer, PacketStatus::EndOfMessage);
++        script.extend(packet_with(&attention_done(), PacketStatus::EndOfMessage));
++        let mut conn = Connection::test_over(MockStream::new(script), false);
++
++        let done = conn
++            .cancel_request()
++            .await
++            .expect("the acknowledgement comes after the end of the answer");
++        assert!(done.is_attention());
++        assert!(conn.is_eof());
++    }
+ }
+ 
+ // Server-free tests for the `RoundTripTimeout` stream combinator that backs

@@ -1,0 +1,10 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/mysql/unterminated_string.sql
+---
+── 1 · bytes 0..8
+select 1
+── 2 · bytes 10..32
+select "abc;
+select 2;

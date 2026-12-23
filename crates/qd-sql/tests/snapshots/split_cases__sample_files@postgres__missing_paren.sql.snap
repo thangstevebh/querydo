@@ -1,0 +1,9 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/postgres/missing_paren.sql
+---
+── 1 · bytes 0..13
+select (1 + 2
+── 2 · bytes 15..23
+select 3

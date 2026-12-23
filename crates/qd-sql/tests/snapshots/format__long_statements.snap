@@ -1,0 +1,196 @@
+---
+source: crates/qd-sql/tests/format.rs
+expression: "render(LONG, DbKind::Postgres)"
+---
+── "select o.id from orders o left join customers c on c.id = o.customer_id and c.created_at > now() - interval '1 year' and c.country = 'VN' where o.status in ('new', 'paid')"
+SELECT o.id
+FROM orders o
+LEFT JOIN customers c
+  ON c.id = o.customer_id
+  AND c.created_at > now() - INTERVAL '1 year'
+  AND c.country = 'VN'
+WHERE o.status IN ('new', 'paid')
+
+── "select o.id from orders o where (o.status = 'paid' and o.total > 100000 or o.status = 'refunded' and o.total > 5000) and o.customer_id is not null"
+SELECT o.id
+FROM orders o
+WHERE (
+    o.status = 'paid'
+    AND o.total > 100000
+    OR o.status = 'refunded'
+    AND o.total > 5000
+  )
+  AND o.customer_id IS NOT NULL
+
+── "select a from t where exists (select 1 from a_long_table_name v where v.id = t.id and v.kind in (select kind from kinds where active and created_at > '2026-01-01'))"
+SELECT a
+FROM t
+WHERE EXISTS (
+  SELECT 1
+  FROM a_long_table_name v
+  WHERE v.id = t.id
+    AND v.kind IN (
+      SELECT kind
+      FROM kinds
+      WHERE active
+        AND created_at > '2026-01-01'
+    )
+)
+
+── "select id from (select id, row_number() over (partition by customer_id order by created_at desc) as rn from orders where status = 'paid') ranked where rn = 1"
+SELECT id
+FROM (
+  SELECT
+    id,
+    row_number() OVER (PARTITION BY customer_id ORDER BY created_at DESC) AS rn
+  FROM orders
+  WHERE status = 'paid'
+) ranked
+WHERE rn = 1
+
+── "select sum(total) over (partition by customer_id, region order by created_at desc, id rows between 2 preceding and current row) as moving from orders"
+SELECT sum(total) OVER (
+  PARTITION BY customer_id, region
+  ORDER BY created_at DESC, id
+  ROWS BETWEEN 2 PRECEDING AND CURRENT ROW
+) AS moving
+FROM orders
+
+── "select id, case when total > 1000 then 'big' when total > 100 then 'medium' else 'small' end as size from orders"
+SELECT
+  id,
+  CASE
+    WHEN total > 1000 THEN 'big'
+    WHEN total > 100 THEN 'medium'
+    ELSE 'small'
+  END AS size
+FROM orders
+
+── "select sum(case when status = 'paid' then total when status = 'refunded' then -total else 0 end) as net, count(*) from orders"
+SELECT
+  sum(
+    CASE
+      WHEN status = 'paid' THEN total
+      WHEN status = 'refunded' THEN -total
+      ELSE 0
+    END
+  ) AS net,
+  count(*)
+FROM orders
+
+── "update customers set first_name = 'a rather long first name', last_name = 'a rather long last name', email = null where id = 1"
+UPDATE customers
+SET
+  first_name = 'a rather long first name',
+  last_name = 'a rather long last name',
+  email = NULL
+WHERE id = 1
+
+── "insert into customers (id, first_name, last_name, email, phone, address_line_1, address_line_2, city) values (1, 'Ann', 'Lee', 'ann@example.com', '555-0100', '1 Main Street', null, 'Springfield')"
+INSERT INTO customers (
+  id, first_name, last_name, email, phone, address_line_1, address_line_2, city
+)
+VALUES (
+  1, 'Ann', 'Lee', 'ann@example.com', '555-0100', '1 Main Street', NULL,
+  'Springfield'
+)
+
+── "select * from t where id in (100001, 100002, 100003, 100004, 100005, 100006, 100007, 100008, 100009, 100010, -100011)"
+SELECT *
+FROM t
+WHERE id IN (
+  100001, 100002, 100003, 100004, 100005, 100006, 100007, 100008, 100009,
+  100010, -100011
+)
+
+── "select 'a long piece of text that does not fit on one line, since a string has no place to break' as note from t"
+SELECT 'a long piece of text that does not fit on one line, since a string has no place to break' AS note
+FROM t
+
+── "select coalesce(first_name, '') || ' ' || coalesce(last_name, '') || ' <' || coalesce(email, 'no email') || '>' as display_name from customers"
+SELECT COALESCE(first_name, '') || ' ' || COALESCE(last_name, '') || ' <'
+  || COALESCE(email, 'no email') || '>' AS display_name
+FROM customers
+
+── "select price * quantity * (1 - discount) + shipping_cost + handling_cost - loyalty_credit - gift_card_amount as due from orders"
+SELECT price * quantity * (1 - discount) + shipping_cost + handling_cost
+  - loyalty_credit - gift_card_amount AS due
+FROM orders
+
+── "select distinct on (customer_id) customer_id, total, status, created_at, updated_at, note from orders"
+SELECT DISTINCT ON (customer_id)
+  customer_id,
+  total,
+  status,
+  created_at,
+  updated_at,
+  note
+FROM orders
+
+── "create table orders (id bigint primary key, note text, -- free text\n status text not null default 'new' check (status in ('new', 'paid', 'shipped', 'refunded', 'cancelled')))"
+CREATE TABLE orders (
+  id BIGINT PRIMARY KEY,
+  note TEXT, -- free text
+  status TEXT NOT NULL DEFAULT 'new' CHECK (
+    status IN ('new', 'paid', 'shipped', 'refunded', 'cancelled')
+  )
+)
+
+── "create table paid as select * from orders where status = 'paid'"
+CREATE TABLE paid AS
+SELECT *
+FROM orders
+WHERE status = 'paid'
+
+── "with recursive tree (id, parent_id) as (select id, parent_id from nodes where parent_id is null union all select n.id, n.parent_id from nodes n join tree t on t.id = n.parent_id) select * from tree"
+WITH RECURSIVE tree (id, parent_id) AS (
+  SELECT id, parent_id
+  FROM nodes
+  WHERE parent_id IS NULL
+  UNION ALL
+  SELECT n.id, n.parent_id
+  FROM nodes n
+  JOIN tree t ON t.id = n.parent_id
+)
+SELECT *
+FROM tree
+
+── "(select 1) union all (select 2) order by 1"
+(SELECT 1)
+UNION ALL
+(SELECT 2)
+ORDER BY 1
+
+── "select a from (x join y on x.id = y.id) left join lateral (select max(b) from z where z.id = x.id) w on true"
+SELECT a
+FROM (x JOIN y ON x.id = y.id)
+LEFT JOIN LATERAL (SELECT max(b) FROM z WHERE z.id = x.id) w ON TRUE
+
+── "delete from orders using customers c where c.id = orders.customer_id returning orders.id"
+DELETE FROM orders
+USING customers c
+WHERE c.id = orders.customer_id
+RETURNING orders.id
+
+── "select\n  -- the id\n  a\n     , b -- the second\n     , /* third */ c\nfrom t\n-- only paid\nwhere a = 1\n-- and recent\nand b = 2\n-- end"
+SELECT
+  -- the id
+  a,
+  b -- the second
+  , /* third */ c
+FROM t
+-- only paid
+WHERE a = 1
+  -- and recent
+  AND b = 2
+-- end
+
+── "select a from t where ( a = 1 ) and b in ( 1 , 2 ) and c=-1 and d>=-2 and e - 1 = 0 and f -1 = 0"
+SELECT a
+FROM t
+WHERE (a = 1)
+  AND b IN (1, 2)
+  AND c = -1
+  AND d >= -2
+  AND e - 1 = 0
+  AND f -1 = 0

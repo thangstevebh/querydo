@@ -1,0 +1,52 @@
+---
+source: apps/desktop/src/table_parts.rs
+expression: said
+---
+Postgres
+  Identity { always: true }: Some("identity, always")
+  Identity { always: false }: Some("identity, by default")
+  Serial: Some("serial")
+  AutoIncrement: Some("auto_increment")
+  RowId: Some("rowid")
+  None None: 
+  Some(false) None: not enforced
+  Some(true) Some(false): not validated
+  Some(false) Some(false): not enforced, not validated
+  No row estimate · Size not available
+  None
+MySql
+  Identity { always: true }: Some("identity, always")
+  Identity { always: false }: Some("identity, by default")
+  Serial: Some("serial")
+  AutoIncrement: Some("auto_increment")
+  RowId: Some("rowid")
+  None None: 
+  Some(false) None: not enforced
+  Some(true) Some(false): not validated
+  Some(false) Some(false): not enforced, not validated
+  No row estimate · Size not available
+  None
+Sqlite
+  Identity { always: true }: Some("identity, always")
+  Identity { always: false }: Some("identity, by default")
+  Serial: Some("serial")
+  AutoIncrement: Some("autoincrement")
+  RowId: Some("rowid")
+  None None: 
+  Some(false) None: not enforced
+  Some(true) Some(false): not validated
+  Some(false) Some(false): not enforced, not validated
+  No row estimate · Size not available
+  Some("SQLite keeps a row estimate only after ANALYZE. SQLite reports sizes only when it is built with the dbstat table.")
+SqlServer
+  Identity { always: true }: Some("identity, always")
+  Identity { always: false }: Some("identity")
+  Serial: Some("serial")
+  AutoIncrement: Some("auto_increment")
+  RowId: Some("rowid")
+  None None: 
+  Some(false) None: disabled
+  Some(true) Some(false): not validated
+  Some(false) Some(false): disabled, not validated
+  No row estimate · Size not available
+  None

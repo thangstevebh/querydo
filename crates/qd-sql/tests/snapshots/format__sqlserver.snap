@@ -1,0 +1,101 @@
+---
+source: crates/qd-sql/tests/format.rs
+expression: "render(SQLSERVER, DbKind::SqlServer)"
+---
+── "select top (10) with ties o.id, o.total from dbo.orders o with (nolock) where o.total > 0 order by o.total desc"
+SELECT TOP (10) WITH ties o.id, o.total
+FROM dbo.orders o WITH (nolock)
+WHERE o.total > 0
+ORDER BY o.total DESC
+
+── "select o.id, x.note from orders o cross apply (select top 1 note from notes n where n.order_id = o.id order by n.created_at desc) x outer apply (select 1 as n) y"
+SELECT o.id, x.note
+FROM orders o
+CROSS apply (
+  SELECT TOP 1 note
+  FROM notes n
+  WHERE n.order_id = o.id
+  ORDER BY n.created_at DESC
+) x
+OUTER apply (SELECT 1 AS n) y
+
+── "select id, [Order Total] from orders order by id offset 10 rows fetch next 20 rows only"
+SELECT id, [Order Total]
+FROM orders
+ORDER BY id
+offset 10 rows FETCH next 20 rows only
+
+── "insert into orders (id, total) output inserted.id values (1, 2), (3, 4)"
+INSERT INTO orders (id, total)
+output inserted.id
+VALUES
+  (1, 2),
+  (3, 4)
+
+── "update o set o.total = s.total output deleted.total from orders o inner join sums s on s.id = o.id where o.id > 5"
+UPDATE o
+SET o.total = s.total
+output deleted.total
+FROM orders o
+INNER JOIN sums s ON s.id = o.id
+WHERE o.id > 5
+
+── "delete from o from orders o join customers c on c.id = o.customer_id where c.active = 0"
+DELETE FROM o
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+WHERE c.active = 0
+
+── "delete top (5) from orders where total=0 option (maxdop 1)"
+DELETE TOP (5) FROM orders
+WHERE total = 0
+OPTION (maxdop 1)
+
+── "select * into #big from orders where total > 100"
+SELECT *
+INTO #big
+FROM orders
+WHERE total > 100
+
+── "select id, total from orders for json path"
+SELECT id, total
+FROM orders
+FOR json path
+
+── "select a from t\nupdate t set a = 1 where b=2"
+SELECT a FROM t
+UPDATE t SET a = 1 WHERE b = 2
+
+── "select 1\n\nselect 2"
+SELECT 1
+
+SELECT 2
+
+── "declare @x int = 1\nif @x=1\nbegin\n  select   1\nend"
+DECLARE @x int = 1
+IF @x = 1
+BEGIN
+  SELECT 1
+END
+
+── "merge into t using s on t.id=s.id\nwhen matched then update set a=s.a;"
+MERGE INTO t using s ON t.id = s.id
+WHEN matched THEN UPDATE SET a = s.a;
+
+── "with a as (select 1 as n) update t set n=a.n from a"
+WITH a AS (SELECT 1 AS n)
+UPDATE t
+SET n = a.n
+FROM a
+
+── "create or alter view v as select a from t where b = 1;"
+CREATE OR ALTER VIEW v AS
+SELECT a
+FROM t
+WHERE b = 1;
+
+── "create table dbo.orders (id int identity(1,1) not null, note nvarchar(max) null)"
+CREATE TABLE dbo.orders (
+  id int IDENTITY(1, 1) NOT NULL,
+  note nvarchar(max) NULL
+)

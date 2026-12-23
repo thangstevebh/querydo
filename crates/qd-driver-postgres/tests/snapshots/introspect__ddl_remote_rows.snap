@@ -1,0 +1,13 @@
+---
+source: crates/qd-driver-postgres/tests/introspect.rs
+expression: remote_rows
+---
+-- Built by querydo from the PostgreSQL catalog.
+-- Not included: triggers, privileges, owner, partitions, inheritance, WITH options, tablespace.
+
+CREATE FOREIGN TABLE qd_meta.remote_rows (
+    id integer NOT NULL,
+    label text
+)
+SERVER qd_meta_server
+OPTIONS (source 'rows', note 'it''s');

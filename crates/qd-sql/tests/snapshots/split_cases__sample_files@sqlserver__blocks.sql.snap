@@ -1,0 +1,33 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/sqlserver/blocks.sql
+---
+── 1 · bytes 0..131
+BEGIN TRY
+  BEGIN TRAN;
+  UPDATE items SET qty = qty - 1 WHERE id = 1;
+  COMMIT;
+END TRY
+BEGIN CATCH
+  ROLLBACK;
+  THROW;
+END CATCH
+── 2 · bytes 133..211
+IF @@ROWCOUNT = 0 BEGIN PRINT 'none'; RETURN; END ELSE BEGIN PRINT 'some'; END
+── 3 · bytes 213..248
+WHILE @i < 3 BEGIN SET @i += 1; END
+── 4 · bytes 250..299
+SELECT CASE WHEN qty > 0 THEN 'in' ELSE 'out' END
+── 5 · bytes 301..309
+SELECT 2
+── 6 · bytes 311..351
+BEGIN END CONVERSATION @h; SELECT 3; END
+── 7 · bytes 353..370
+BEGIN TRANSACTION
+── 8 · bytes 372..384
+SAVE TRAN s1
+── 9 · bytes 386..408
+BEGIN DISTRIBUTED TRAN
+── 10 · bytes 410..418
+select 4

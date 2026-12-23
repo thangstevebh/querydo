@@ -1,0 +1,5 @@
+---
+source: crates/qd-driver-sqlite/tests/introspect.rs
+expression: parent
+---
+CREATE TABLE parent (id integer primary key, code varchar(20) not null constraint parent_code_key unique);

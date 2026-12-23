@@ -1,0 +1,24 @@
+---
+source: apps/desktop/src/visual/words.rs
+expression: said
+---
+Postgres
+  **orders o**: PostgreSQL has no Full join. Pick another.
+  **orders o**: List needs SQL Server 2017 or later.
+  **orders o**: o is a word of PostgreSQL. Pick another.
+MySql
+  **orders o**: MySQL has no Full join. Pick another.
+  **orders o**: List needs SQL Server 2017 or later.
+  **orders o**: o is a word of MySQL. Pick another.
+MariaDb
+  **orders o**: MariaDB has no Full join. Pick another.
+  **orders o**: List needs SQL Server 2017 or later.
+  **orders o**: o is a word of MariaDB. Pick another.
+Sqlite
+  **orders o**: SQLite has no Full join. Pick another.
+  **orders o**: List needs SQL Server 2017 or later.
+  **orders o**: o is a word of SQLite. Pick another.
+SqlServer
+  **orders o**: SQL Server has no Full join. Pick another.
+  **orders o**: List needs SQL Server 2017 or later.
+  **orders o**: o is a word of SQL Server. Pick another.

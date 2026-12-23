@@ -1,0 +1,28 @@
+[package]
+name = "qd-driver-qdrant"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-util.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+percent-encoding.workspace = true
+qd-core.workspace = true
+qd-driver = { workspace = true, features = ["tls"] }
+rustls.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+# `RawValue` keeps each number as the server wrote it; it changes no other crate's JSON.
+serde_json = { workspace = true, features = ["raw_value"] }
+tokio = { workspace = true, features = ["net", "sync", "time"] }
+tokio-rustls.workspace = true
+
+[dev-dependencies]
+qd-driver = { workspace = true, features = ["testing", "tls"] }
+qd-tunnel = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }

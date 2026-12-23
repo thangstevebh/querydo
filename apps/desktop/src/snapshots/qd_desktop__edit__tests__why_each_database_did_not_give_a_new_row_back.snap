@@ -1,0 +1,40 @@
+---
+source: apps/desktop/src/edit.rs
+expression: said
+---
+Postgres
+  numbered key, nothing typed: Other
+  numbered key, the key typed: Other
+  numbered key, null typed: Other
+  numbered key, another column typed: Other
+  default key, nothing typed: Other
+  default key, the key typed: Other
+  default key, null typed: Other
+  default key, another column typed: Other
+MySql
+  numbered key, nothing typed: Other
+  numbered key, the key typed: Other
+  numbered key, null typed: NullKey
+  numbered key, another column typed: Other
+  default key, nothing typed: Default
+  default key, the key typed: Other
+  default key, null typed: NullKey
+  default key, another column typed: Default
+Sqlite
+  numbered key, nothing typed: Other
+  numbered key, the key typed: Other
+  numbered key, null typed: NullKey
+  numbered key, another column typed: Other
+  default key, nothing typed: Other
+  default key, the key typed: Other
+  default key, null typed: NullKey
+  default key, another column typed: Other
+SqlServer
+  numbered key, nothing typed: Other
+  numbered key, the key typed: Other
+  numbered key, null typed: Other
+  numbered key, another column typed: Other
+  default key, nothing typed: Other
+  default key, the key typed: Other
+  default key, null typed: Other
+  default key, another column typed: Other

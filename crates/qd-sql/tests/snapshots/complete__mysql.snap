@@ -1,0 +1,33 @@
+---
+source: crates/qd-sql/tests/complete.rs
+expression: "render(&cases, DbKind::MySql)"
+---
+select * from `order` o where o.‸
+    → Column of o [order o]; typed ""
+select * from shop.‸
+    → Relation in shop; typed ""
+select ‸ from Orders O
+    → Column [Orders O]; typed ""
+select * from t where a = 1 # note ‸
+    → None; typed ""
+select "text ‸
+    → None; typed ""
+desc ‸
+    → Relation; typed ""
+describe ‸
+    → Relation; typed ""
+update t set a = 1, ‸
+    → Column [t]; typed ""
+insert into t set ‸
+    → Column [t]; typed ""
+select * from t1 straight_join ‸
+    → Relation; typed ""
+delimiter $$
+create procedure p() begin select * from ‸
+    → Relation; typed ""
+select * from t;
+delimiter $$
+select ‸ from u$$
+    → Column [u]; typed ""
+select ‸ from t partition (p1) x
+    → Column [t]; typed ""

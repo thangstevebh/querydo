@@ -1,0 +1,5 @@
+---
+source: crates/qd-driver-mysql/tests/introspect.rs
+expression: child_names
+---
+CREATE ALGORITHM=UNDEFINED DEFINER=`root`@`%` SQL SECURITY DEFINER VIEW `qd_meta`.`child_names` AS select `qd_meta`.`child`.`id` AS `id`,`qd_meta`.`child`.`name` AS `name` from `qd_meta`.`child`;

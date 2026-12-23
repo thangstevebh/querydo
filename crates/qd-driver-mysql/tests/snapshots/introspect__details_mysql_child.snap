@@ -1,0 +1,230 @@
+---
+source: crates/qd-driver-mysql/tests/introspect.rs
+expression: details
+---
+RelationDetails {
+    columns: [
+        ColumnInfo {
+            name: "id",
+            type_name: "int",
+            nullable: false,
+            default: None,
+            comment: None,
+            primary_key: true,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: Some(
+                AutoIncrement,
+            ),
+            generated: None,
+            collation: None,
+        },
+        ColumnInfo {
+            name: "parent_id",
+            type_name: "int",
+            nullable: false,
+            default: None,
+            comment: None,
+            primary_key: false,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: None,
+        },
+        ColumnInfo {
+            name: "name",
+            type_name: "varchar(40)",
+            nullable: false,
+            default: Some(
+                "none",
+            ),
+            comment: None,
+            primary_key: false,
+            length: Some(
+                40,
+            ),
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: Some(
+                "utf8mb4_0900_ai_ci",
+            ),
+        },
+        ColumnInfo {
+            name: "amount",
+            type_name: "decimal(10,2)",
+            nullable: true,
+            default: None,
+            comment: None,
+            primary_key: false,
+            length: None,
+            precision: Some(
+                10,
+            ),
+            scale: Some(
+                2,
+            ),
+            auto: None,
+            generated: None,
+            collation: None,
+        },
+        ColumnInfo {
+            name: "mood",
+            type_name: "enum('ok','bad')",
+            nullable: true,
+            default: None,
+            comment: None,
+            primary_key: false,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: Some(
+                "utf8mb4_0900_ai_ci",
+            ),
+        },
+        ColumnInfo {
+            name: "note",
+            type_name: "text",
+            nullable: true,
+            default: None,
+            comment: Some(
+                "free text",
+            ),
+            primary_key: false,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: Some(
+                "utf8mb4_0900_ai_ci",
+            ),
+        },
+    ],
+    indexes: [
+        IndexInfo {
+            name: "PRIMARY",
+            columns: [
+                "id",
+            ],
+            unique: true,
+            primary: true,
+            method: Some(
+                "BTREE",
+            ),
+            descending: [
+                false,
+            ],
+            include: [],
+            predicate: None,
+            usable: true,
+        },
+        IndexInfo {
+            name: "child_lower_name",
+            columns: [
+                "lower(`name`)",
+                "amount",
+            ],
+            unique: false,
+            primary: false,
+            method: Some(
+                "BTREE",
+            ),
+            descending: [
+                false,
+                true,
+            ],
+            include: [],
+            predicate: None,
+            usable: true,
+        },
+        IndexInfo {
+            name: "child_name_idx",
+            columns: [
+                "name",
+            ],
+            unique: false,
+            primary: false,
+            method: Some(
+                "BTREE",
+            ),
+            descending: [
+                false,
+            ],
+            include: [],
+            predicate: None,
+            usable: true,
+        },
+        IndexInfo {
+            name: "child_parent_fk",
+            columns: [
+                "parent_id",
+            ],
+            unique: false,
+            primary: false,
+            method: Some(
+                "BTREE",
+            ),
+            descending: [
+                false,
+            ],
+            include: [],
+            predicate: None,
+            usable: true,
+        },
+    ],
+    keys: [
+        KeyInfo {
+            name: Some(
+                "PRIMARY",
+            ),
+            kind: Primary,
+            columns: [
+                "id",
+            ],
+        },
+        KeyInfo {
+            name: Some(
+                "child_parent_fk",
+            ),
+            kind: Foreign {
+                namespace: "qd_meta",
+                relation: "parent",
+                columns: [
+                    "id",
+                ],
+                on_delete: Some(
+                    Cascade,
+                ),
+                on_update: Some(
+                    NoAction,
+                ),
+                deferrable: None,
+                enforced: None,
+                validated: None,
+            },
+            columns: [
+                "parent_id",
+            ],
+        },
+        KeyInfo {
+            name: Some(
+                "child_amount_check",
+            ),
+            kind: Check {
+                expression: "(`amount` >= 0)",
+                enforced: Some(
+                    true,
+                ),
+                validated: None,
+            },
+            columns: [],
+        },
+    ],
+}

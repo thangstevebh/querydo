@@ -1,0 +1,12 @@
+---
+source: crates/qd-driver-postgres/tests/introspect.rs
+expression: Order
+---
+-- Built by querydo from the PostgreSQL catalog.
+-- Not included: triggers, privileges, owner, partitions, inheritance, WITH options, tablespace.
+
+CREATE TABLE qd_meta."Order" (
+    id integer NOT NULL,
+    "select" integer,
+    CONSTRAINT "Order_pkey" PRIMARY KEY (id)
+);

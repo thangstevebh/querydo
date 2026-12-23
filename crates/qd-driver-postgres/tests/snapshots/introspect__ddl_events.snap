@@ -1,0 +1,13 @@
+---
+source: crates/qd-driver-postgres/tests/introspect.rs
+expression: events
+---
+-- Built by querydo from the PostgreSQL catalog.
+-- Not included: triggers, privileges, owner, partitions, inheritance, WITH options, tablespace.
+
+CREATE TABLE qd_meta.events (
+    id integer NOT NULL,
+    at date NOT NULL,
+    id_twice integer GENERATED ALWAYS AS ((id * 2)) STORED,
+    CONSTRAINT events_pk PRIMARY KEY (id, at)
+) PARTITION BY RANGE (at);

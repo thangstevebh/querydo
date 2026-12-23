@@ -1,0 +1,34 @@
+---
+source: crates/qd-sql/tests/edit.rs
+expression: "render_rows(DbKind::Sqlite, Some(\"main\"))"
+---
+── delete one row
+delete from "main"."orders"
+where "id" = 10426
+── delete rows by a key of one column
+delete from "main"."orders"
+where "id" in (10425, 10426)
+── delete rows by a key of two columns
+delete from "main"."order_lines"
+where ("order_id" = 10481 and "line" = 2)
+or ("order_id" = 10481 and "line" = 3)
+── delete rows by a text key
+delete from "main"."codes"
+where "code" in ('ab''c', 'ẁ')
+── read rows back by key
+select "id", "status" from "main"."orders"
+where "order_id" = 10481 and "line" = 2
+── read a new row back with the WHERE of a table tab
+select "id", "status", case when (status = 'paid' -- only paid
+) then 1 else 0 end from "main"."orders"
+where "id" = 7
+── insert the cells set
+insert into "main"."orders" ("customer_id", "subtotal", "note")
+values ('4', '120', null)
+── insert with RETURNING the key
+insert into "main"."orders" ("customer_id", "subtotal", "note")
+values ('4', '120', null)
+returning "id"
+── insert every default
+insert into "main"."orders" default values
+returning "id"

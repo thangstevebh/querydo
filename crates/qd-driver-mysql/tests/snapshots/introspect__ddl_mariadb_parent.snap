@@ -1,0 +1,10 @@
+---
+source: crates/qd-driver-mysql/tests/introspect.rs
+expression: parent
+---
+CREATE TABLE `parent` (
+  `id` int(11) NOT NULL,
+  `code` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `parent_code_key` (`code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;

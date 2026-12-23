@@ -1,0 +1,13 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/mysql/strings_and_comments.sql
+---
+── 1 · bytes 0..51
+select 'a;b', "c;d", `e;f`, 'it\'s;', "say \"hi;\""
+── 2 · bytes 53..131
+# hash comment; with a semicolon
+-- dash comment; with a semicolon
+select 5--1
+── 3 · bytes 133..141
+select 2

@@ -1,0 +1,176 @@
+---
+source: crates/qd-sql/tests/dump.rs
+expression: out
+---
+── Postgres
+null: NULL
+true: true
+false: false
+least integer: -9223372036854775808
+largest unsigned: 18446744073709551615
+year 0: 0
+year 0, unsigned: 0
+year 2024: 2024
+decimal: -12.50
+decimal NaN: 'NaN'
+whole float: 5
+float: 0.1
+small float: 1e-05
+large float: 1.7976931348623157e+308
+zero: 0
+minus zero: '-0'
+single float: 0.1
+largest single float: 3.4028235e+38
+least single float: -3.4028235e+38
+infinity: 'Infinity'
+minus infinity: '-Infinity'
+not a number: 'NaN'
+text: 'it''s'
+empty text: ''
+the word NULL: 'NULL'
+a backslash: E'c:\\x\\
+y'
+CR LF: 'it''s
+'
+LF and a lone CR: 'a
+b'
+CR LF of another type: '<a>
+</a>'
+bytes: E'\\x00FF'::bytea
+no bytes: E'\\x'::bytea
+date: '2024-01-02'
+datetime: '2024-01-02 10:00:00.123'
+array: '{1,NULL,"a b"}'
+json: E'{"a": "x\\"y"}'
+CLR type: '0x58'
+odd hex: '0x5'
+variant: '0x58'
+vector: E'\\x0000803f'
+── MySql
+null: NULL
+true: 1
+false: 0
+least integer: -9223372036854775808
+largest unsigned: 18446744073709551615
+year 0: 0
+year 0, unsigned: 0
+year 2024: 2024
+decimal: -12.50
+decimal NaN: 'NaN'
+whole float: 5
+float: 0.1
+small float: 1e-05
+large float: 1.7976931348623157e+308
+zero: 0
+minus zero: -0e0
+single float: 0.1
+largest single float: 3.4028234e+38
+least single float: -3.4028234e+38
+infinity: 'Infinity'
+minus infinity: '-Infinity'
+not a number: 'NaN'
+text: 'it''s'
+empty text: ''
+the word NULL: 'NULL'
+a backslash: _utf8mb4 X'633A5C785C0A79'
+CR LF: _utf8mb4 X'697427730D0A'
+LF and a lone CR: 'a
+b'
+CR LF of another type: _utf8mb4 X'3C613E0D0A3C2F613E'
+bytes: X'00FF'
+no bytes: X''
+date: '2024-01-02'
+datetime: '2024-01-02 10:00:00.123'
+array: '{1,NULL,"a b"}'
+json: _utf8mb4 X'7B2261223A2022785C2279227D'
+CLR type: '0x58'
+odd hex: '0x5'
+variant: '0x58'
+vector: X'0000803f'
+── Sqlite
+null: NULL
+true: 1
+false: 0
+least integer: -9223372036854775808
+largest unsigned: 18446744073709551615
+year 0: 0
+year 0, unsigned: 0
+year 2024: 2024
+decimal: -12.50
+decimal NaN: 'NaN'
+whole float: 5.0
+float: 0.1
+small float: 1e-05
+large float: 1.7976931348623157e+308
+zero: 0.0
+minus zero: -0.0
+single float: 0.1
+largest single float: 3.4028235e+38
+least single float: -3.4028235e+38
+infinity: 9e999
+minus infinity: -9e999
+not a number: NULL
+text: 'it''s'
+empty text: ''
+the word NULL: 'NULL'
+a backslash: 'c:\x\
+y'
+CR LF: CAST(X'697427730D0A' AS TEXT)
+LF and a lone CR: 'a
+b'
+CR LF of another type: CAST(X'3C613E0D0A3C2F613E' AS TEXT)
+bytes: X'00FF'
+no bytes: X''
+date: '2024-01-02'
+datetime: '2024-01-02 10:00:00.123'
+array: '{1,NULL,"a b"}'
+json: '{"a": "x\"y"}'
+CLR type: '0x58'
+odd hex: '0x5'
+variant: '0x58'
+vector: '\x0000803f'
+── SqlServer
+null: NULL
+true: 1
+false: 0
+least integer: -9223372036854775808
+largest unsigned: 18446744073709551615
+year 0: 0
+year 0, unsigned: 0
+year 2024: 2024
+decimal: -12.50
+decimal NaN: N'NaN'
+whole float: 5e0
+float: 0.1e0
+small float: 1e-05
+large float: 1.7976931348623157e+308
+zero: 0e0
+minus zero: -0e0
+single float: 0.1e0
+largest single float: 3.4028235e+38
+least single float: -3.4028235e+38
+infinity: N'Infinity'
+minus infinity: N'-Infinity'
+not a number: N'NaN'
+text: N'it''s'
+empty text: N''
+the word NULL: N'NULL'
+a backslash: N'c:\x\\
+
+y'
+CR LF: N'it''s
+'
+LF and a lone CR: N'a
+b'
+CR LF of another type: N'<a>
+</a>'
+bytes: 0x00FF
+no bytes: 0x
+date: N'2024-01-02'
+datetime: N'2024-01-02T10:00:00.123'
+array: N'{1,NULL,"a b"}'
+json: N'{"a": "x\"y"}'
+CLR type: 0x58
+odd hex: N'0x5'
+variant: N'0x58'
+vector: N'\x0000803f'

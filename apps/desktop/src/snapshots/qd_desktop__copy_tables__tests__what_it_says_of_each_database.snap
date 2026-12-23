@@ -1,0 +1,20 @@
+---
+source: apps/desktop/src/copy_tables.rs
+expression: said
+---
+Postgres
+  Only PostgreSQL connections are listed.
+  There is no other PostgreSQL connection to copy to. Add one in the sidebar.
+  Each table is read on its own, up to 4 at a time. Rows written while the copy runs can make the tables disagree: one may refer to rows another does not have.
+MySql
+  Only MySQL and MariaDB connections are listed.
+  There is no other MySQL connection to copy to. Add one in the sidebar.
+  Each table is read on its own, up to 4 at a time. Rows written while the copy runs can make the tables disagree: one may refer to rows another does not have.
+Sqlite
+  Only SQLite connections are listed.
+  There is no other SQLite connection to copy to. Add one in the sidebar.
+  Each table is read on its own, one at a time. Rows written while the copy runs can make the tables disagree: one may refer to rows another does not have.
+SqlServer
+  Only SQL Server connections are listed.
+  There is no other SQL Server connection to copy to. Add one in the sidebar.
+  Each table is read on its own, up to 4 at a time. Rows written while the copy runs can make the tables disagree: one may refer to rows another does not have.

@@ -1,0 +1,223 @@
+---
+source: crates/qd-driver-sqlserver/tests/introspect.rs
+expression: "hide_made_up_names(&format!(\"{details:#?}\"))"
+---
+RelationDetails {
+    columns: [
+        ColumnInfo {
+            name: "id",
+            type_name: "int",
+            nullable: false,
+            default: None,
+            comment: None,
+            primary_key: true,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: Some(
+                Identity {
+                    always: false,
+                },
+            ),
+            generated: None,
+            collation: None,
+        },
+        ColumnInfo {
+            name: "parent_id",
+            type_name: "int",
+            nullable: false,
+            default: None,
+            comment: None,
+            primary_key: false,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: None,
+        },
+        ColumnInfo {
+            name: "name",
+            type_name: "varchar(40)",
+            nullable: false,
+            default: Some(
+                "('none')",
+            ),
+            comment: None,
+            primary_key: false,
+            length: Some(
+                40,
+            ),
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: Some(
+                "SQL_Latin1_General_CP1_CI_AS",
+            ),
+        },
+        ColumnInfo {
+            name: "amount",
+            type_name: "decimal(10,2)",
+            nullable: true,
+            default: None,
+            comment: None,
+            primary_key: false,
+            length: None,
+            precision: Some(
+                10,
+            ),
+            scale: Some(
+                2,
+            ),
+            auto: None,
+            generated: None,
+            collation: None,
+        },
+        ColumnInfo {
+            name: "mood",
+            type_name: "varchar(3)",
+            nullable: true,
+            default: None,
+            comment: None,
+            primary_key: false,
+            length: Some(
+                3,
+            ),
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: Some(
+                "SQL_Latin1_General_CP1_CI_AS",
+            ),
+        },
+        ColumnInfo {
+            name: "note",
+            type_name: "nvarchar(max)",
+            nullable: true,
+            default: None,
+            comment: Some(
+                "free text",
+            ),
+            primary_key: false,
+            length: None,
+            precision: None,
+            scale: None,
+            auto: None,
+            generated: None,
+            collation: Some(
+                "SQL_Latin1_General_CP1_CI_AS",
+            ),
+        },
+    ],
+    indexes: [
+        IndexInfo {
+            name: "child_pk",
+            columns: [
+                "id",
+            ],
+            unique: true,
+            primary: true,
+            method: Some(
+                "CLUSTERED",
+            ),
+            descending: [
+                false,
+            ],
+            include: [],
+            predicate: None,
+            usable: true,
+        },
+        IndexInfo {
+            name: "child_name_idx",
+            columns: [
+                "name",
+            ],
+            unique: false,
+            primary: false,
+            method: Some(
+                "NONCLUSTERED",
+            ),
+            descending: [
+                false,
+            ],
+            include: [],
+            predicate: None,
+            usable: true,
+        },
+    ],
+    keys: [
+        KeyInfo {
+            name: Some(
+                "child_pk",
+            ),
+            kind: Primary,
+            columns: [
+                "id",
+            ],
+        },
+        KeyInfo {
+            name: Some(
+                "child_parent_fk",
+            ),
+            kind: Foreign {
+                namespace: "qd_meta",
+                relation: "parent",
+                columns: [
+                    "id",
+                ],
+                on_delete: Some(
+                    Cascade,
+                ),
+                on_update: Some(
+                    NoAction,
+                ),
+                deferrable: None,
+                enforced: Some(
+                    true,
+                ),
+                validated: Some(
+                    true,
+                ),
+            },
+            columns: [
+                "parent_id",
+            ],
+        },
+        KeyInfo {
+            name: Some(
+                "child_amount_check",
+            ),
+            kind: Check {
+                expression: "([amount]>=(0))",
+                enforced: Some(
+                    true,
+                ),
+                validated: Some(
+                    true,
+                ),
+            },
+            columns: [
+                "amount",
+            ],
+        },
+        KeyInfo {
+            name: Some(
+                "child_mood_check",
+            ),
+            kind: Check {
+                expression: "([mood]='bad' OR [mood]='ok')",
+                enforced: Some(
+                    true,
+                ),
+                validated: Some(
+                    true,
+                ),
+            },
+            columns: [
+                "mood",
+            ],
+        },
+    ],
+}

@@ -1,0 +1,24 @@
+---
+source: crates/qd-driver-postgres/tests/introspect.rs
+expression: child
+---
+-- Built by querydo from the PostgreSQL catalog.
+-- Not included: triggers, privileges, owner, partitions, inheritance, WITH options, tablespace.
+
+CREATE TABLE qd_meta.child (
+    id integer GENERATED ALWAYS AS IDENTITY NOT NULL,
+    parent_id integer NOT NULL,
+    name character varying(40) DEFAULT 'none'::character varying NOT NULL,
+    amount numeric(10,2),
+    mood qd_meta.mood,
+    note text,
+    CONSTRAINT child_pk PRIMARY KEY (id),
+    CONSTRAINT child_parent_fk FOREIGN KEY (parent_id) REFERENCES qd_meta.parent(id) ON DELETE CASCADE,
+    CONSTRAINT child_amount_check CHECK (amount >= 0::numeric)
+);
+
+CREATE INDEX child_lower_name ON qd_meta.child USING btree (lower((name)::text), amount DESC) WHERE (note IS NOT NULL);
+CREATE INDEX child_name_idx ON qd_meta.child USING btree (name);
+
+COMMENT ON TABLE qd_meta.child IS 'rows under a parent';
+COMMENT ON COLUMN qd_meta.child.note IS 'free text';

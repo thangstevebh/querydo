@@ -1,0 +1,28 @@
+---
+source: crates/qd-driver-mysql/tests/values.rs
+expression: "(columns, rows)"
+---
+(
+    [
+        "u char",
+        "a char",
+        "b char",
+        "j text",
+    ],
+    [
+        [
+            Text(
+                "123e4567-e89b-12d3-a456-426614174000",
+            ),
+            Text(
+                "::1",
+            ),
+            Text(
+                "10.0.0.1",
+            ),
+            Text(
+                "[1]",
+            ),
+        ],
+    ],
+)

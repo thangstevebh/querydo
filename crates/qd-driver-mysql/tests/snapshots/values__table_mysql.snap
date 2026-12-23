@@ -1,0 +1,199 @@
+---
+source: crates/qd-driver-mysql/tests/values.rs
+expression: "(columns, rows)"
+---
+(
+    [
+        "i_tiny tinyint nullable=Some(true)",
+        "i_bool tinyint nullable=Some(true)",
+        "i_small smallint nullable=Some(true)",
+        "i_medium mediumint nullable=Some(true)",
+        "i_int int nullable=Some(true)",
+        "i_big bigint nullable=Some(true)",
+        "u_big bigint unsigned nullable=Some(true)",
+        "d_money decimal nullable=Some(true)",
+        "d_wide decimal nullable=Some(true)",
+        "f_float float nullable=Some(true)",
+        "f_double double nullable=Some(true)",
+        "t_date date nullable=Some(true)",
+        "t_datetime datetime nullable=Some(true)",
+        "t_stamp timestamp nullable=Some(true)",
+        "t_time time nullable=Some(true)",
+        "t_year year nullable=Some(true)",
+        "b_one bit nullable=Some(true)",
+        "b_ten bit nullable=Some(true)",
+        "s_char char nullable=Some(true)",
+        "s_varchar varchar nullable=Some(false)",
+        "s_text text nullable=Some(true)",
+        "s_latin1 varchar nullable=Some(true)",
+        "e_enum enum nullable=Some(true)",
+        "e_set set nullable=Some(true)",
+        "y_binary binary nullable=Some(true)",
+        "y_varbinary varbinary nullable=Some(true)",
+        "y_blob blob nullable=Some(true)",
+        "j_json json nullable=Some(true)",
+        "g_point geometry nullable=Some(true)",
+    ],
+    [
+        [
+            Int(
+                -128,
+            ),
+            Int(
+                1,
+            ),
+            Int(
+                -32768,
+            ),
+            Int(
+                -8388608,
+            ),
+            Int(
+                -2147483648,
+            ),
+            Int(
+                -9223372036854775808,
+            ),
+            UInt(
+                18446744073709551615,
+            ),
+            Decimal(
+                "12.50",
+            ),
+            Decimal(
+                "-12345678901234567890.0123456789",
+            ),
+            Float32(
+                0.1,
+            ),
+            Float64(
+                0.30000000000000004,
+            ),
+            Date(
+                "0000-00-00",
+            ),
+            Timestamp(
+                "2026-11-25 10:00:00.123456",
+            ),
+            Timestamp(
+                "2026-11-25 10:00:00.123",
+            ),
+            Time(
+                "-838:59:59",
+            ),
+            Int(
+                2026,
+            ),
+            UInt(
+                1,
+            ),
+            UInt(
+                682,
+            ),
+            Text(
+                "ẅ",
+            ),
+            Text(
+                "Café 漢字 😀",
+            ),
+            Text(
+                "line\nbreak",
+            ),
+            Text(
+                "café",
+            ),
+            Text(
+                "b",
+            ),
+            Text(
+                "x,y",
+            ),
+            Bytes(
+                [
+                    0,
+                    255,
+                ],
+            ),
+            Bytes(
+                [
+                    97,
+                    255,
+                    98,
+                ],
+            ),
+            Bytes(
+                [
+                    240,
+                    159,
+                    152,
+                    128,
+                ],
+            ),
+            Json(
+                "{\"k\": [1, 2.5, null]}",
+            ),
+            Bytes(
+                [
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    240,
+                    63,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    64,
+                ],
+            ),
+        ],
+        [
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Text(
+                "",
+            ),
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+            Null,
+        ],
+    ],
+)

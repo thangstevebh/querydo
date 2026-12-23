@@ -1,0 +1,27 @@
+[package]
+name = "qd-tunnel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The test SSH server of docker/compose.yml, for the tests of the crates that open tunnels.
+testing = []
+
+[dependencies]
+data-encoding.workspace = true
+glob.workspace = true
+hmac.workspace = true
+libc.workspace = true
+qd-core.workspace = true
+russh.workspace = true
+secrecy.workspace = true
+sha1.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync", "time", "io-util", "process"] }
+tracing.workspace = true
+
+[dev-dependencies]
+qd-tunnel = { path = ".", features = ["testing"] }
+tokio = { workspace = true, features = ["net", "rt", "sync", "time", "io-util", "process", "macros"] }

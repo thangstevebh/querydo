@@ -1,0 +1,18 @@
+---
+source: crates/qd-driver-sqlserver/tests/introspect.rs
+expression: child
+---
+-- Rebuilt from the catalog: partitions, filegroups, compression, collations and system versioning are left out.
+create table [qd_meta].[child] (
+    [id] int identity(1,1) not null,
+    [parent_id] int not null,
+    [name] varchar(40) constraint [child_name_default] default ('none') not null,
+    [amount] decimal(10,2) null,
+    [mood] varchar(3) null,
+    [note] nvarchar(max) null,
+    constraint [child_pk] primary key clustered ([id]),
+    constraint [child_parent_fk] foreign key ([parent_id]) references [qd_meta].[parent] ([id]) on delete cascade,
+    constraint [child_amount_check] check ([amount]>=(0)),
+    constraint [child_mood_check] check ([mood]='bad' OR [mood]='ok')
+);
+create nonclustered index [child_name_idx] on [qd_meta].[child] ([name]);

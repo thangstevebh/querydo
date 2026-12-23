@@ -1,0 +1,63 @@
+---
+source: apps/cli/tests/texts.rs
+expression: runs.said()
+---
+$ qd copy --from pg --to my --tables t
+error: pg is PostgreSQL and my is MySQL or MariaDB: tables are copied only between connections of the same kind of database
+exit 2
+
+$ qd copy --from ma --to lite --tables t
+error: ma is MySQL or MariaDB and lite is SQLite: tables are copied only between connections of the same kind of database
+exit 2
+
+$ qd copy --from lite --to ms --tables t
+error: lite is SQLite and ms is SQL Server: tables are copied only between connections of the same kind of database
+exit 2
+
+$ qd copy --from ms --to pg --tables t
+error: ms is SQL Server and pg is PostgreSQL: tables are copied only between connections of the same kind of database
+exit 2
+
+$ qd copy --from my --to ms --tables t
+error: my is MySQL or MariaDB and ms is SQL Server: tables are copied only between connections of the same kind of database
+exit 2
+
+$ qd copy --from pg --to pg --schema a.b
+error: cannot read --schema "a.b": give the name of one schema, quoted when it has a dot, a space or other special characters
+exit 2
+
+$ qd copy --from pg --to pg --tables a b
+error: cannot read --table "a b": give TABLE or SCHEMA.TABLE, and quote a name with a dot, a space or other special characters, e.g. "my.schema"."my table"
+exit 2
+
+$ qd copy --from my --to my --schema a.b
+error: cannot read --schema "a.b": give the name of one database, quoted when it has a dot, a space or other special characters
+exit 2
+
+$ qd copy --from my --to my --tables a b
+error: cannot read --table "a b": give TABLE or DATABASE.TABLE, and quote a name with a dot, a space or other special characters, e.g. `my.db`.`my table`
+exit 2
+
+$ qd copy --from ma --to ma --schema a.b
+error: cannot read --schema "a.b": give the name of one database, quoted when it has a dot, a space or other special characters
+exit 2
+
+$ qd copy --from ma --to ma --tables a b
+error: cannot read --table "a b": give TABLE or DATABASE.TABLE, and quote a name with a dot, a space or other special characters, e.g. `my.db`.`my table`
+exit 2
+
+$ qd copy --from ms --to ms --schema a.b
+error: cannot read --schema "a.b": give the name of one schema, quoted when it has a dot, a space or other special characters
+exit 2
+
+$ qd copy --from ms --to ms --tables a b
+error: cannot read --table "a b": give TABLE or SCHEMA.TABLE, and quote a name with a dot, a space or other special characters, e.g. [my.schema].[my table]
+exit 2
+
+$ qd copy --from lite --to lite --schema a.b
+error: cannot read --schema "a.b": give the name of one database, quoted when it has a dot, a space or other special characters
+exit 2
+
+$ qd copy --from lite --to lite --tables a b
+error: cannot read --table "a b": give TABLE or DATABASE.TABLE, and quote a name with a dot, a space or other special characters, e.g. "my.schema"."my table"
+exit 2

@@ -1,0 +1,875 @@
+# Manual commit, on from the start
+sent:
+  BEGIN
+  select 1
+  COMMIT
+  BEGIN
+  set transaction isolation level repeatable read
+  ROLLBACK
+  savepoint a
+  BEGIN
+  update 1
+  ROLLBACK
+
+# Manual commit, turned on, then off
+sent:
+  update 1
+  BEGIN
+  update 2
+  COMMIT
+  update 3
+
+# Rolled back after ten idle minutes
+sent:
+  BEGIN
+  update 1
+  ROLLBACK
+Some(IdleRollback { statements: 1, after: 600s })
+
+# Table data, auto commit
+sent:
+  select * from "app"."orders" where (status = 'new') order by id desc
+Done
+
+# Table data, manual commit
+sent:
+  BEGIN
+  select * from "app"."orders" where (status = 'new') order by id desc
+Done
+
+# Table data, a transaction open
+sent:
+  begin
+  update 1
+  select * from "app"."orders" where (status = 'new') order by id desc
+Done
+
+# Two edited rows, auto commit
+preview:
+  begin;
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new';
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 2 and "status" is 'new';
+  commit;
+sent:
+  BEGIN
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new'
+  select "status" from "app"."orders"
+    where "id" = 1
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 2 and "status" is 'new'
+  select "status" from "app"."orders"
+    where "id" = 2
+  COMMIT
+saved: Saved { rows: [SavedRow { row: 0, values: [(1, Text("paid"))] }, SavedRow { row: 1, values: [(1, Text("paid"))] }], inserted: [], deleted: 0, elapsed: 0ns, committed: true }
+
+# An edited row that changed, auto commit
+preview:
+  begin;
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new';
+  commit;
+sent:
+  BEGIN
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new'
+  ROLLBACK
+saved: Nothing was saved. Row 1 (id 1) changed since it was read: its UPDATE matched 0 rows. Your edits are kept.
+
+# Two deleted rows, auto commit
+preview:
+  begin;
+  delete from "app"."orders"
+    where "id" in (1, 2);
+  commit;
+sent:
+  BEGIN
+  select "id", "status" from "app"."orders"
+    where "id" in (1, 2)
+  delete from "app"."orders"
+    where "id" in (1, 2)
+  COMMIT
+saved: Saved { rows: [], inserted: [], deleted: 2, elapsed: 0ns, committed: true }
+
+# Four deleted rows the server refuses, auto commit
+preview:
+  begin;
+  delete from "app"."orders"
+    where "id" in (1, 2, 3, 4);
+  commit;
+sent:
+  BEGIN
+  select "id", "status" from "app"."orders"
+    where "id" in (1, 2, 3, 4)
+  delete from "app"."orders"
+    where "id" in (1, 2, 3, 4)
+  ROLLBACK
+  BEGIN
+  SAVEPOINT qd_probe
+  delete from "app"."orders"
+    where "id" in (1, 2)
+  ROLLBACK TO SAVEPOINT qd_probe
+  SAVEPOINT qd_probe
+  delete from "app"."orders"
+    where "id" = 1
+  ROLLBACK
+saved: Nothing was saved. Row 1 (id 1): ERROR 23503: refused with 23503. Your edits are kept.
+
+# Three new rows, auto commit
+preview:
+  begin;
+  insert into "app"."orders" ("status")
+    values ('new')
+    returning "id";
+  insert into "app"."orders" ("id", "status")
+    values ('7', null)
+    returning "id";
+  insert into "app"."orders" default values
+    returning "id";
+  commit;
+sent:
+  BEGIN
+  insert into "app"."orders" ("status")
+    values ('new')
+    returning "id"
+  select "id", "status", case when (status = 'new'
+    ) then 1 else 0 end from "app"."orders"
+    where "id" = 7
+  insert into "app"."orders" ("id", "status")
+    values ('7', null)
+    returning "id"
+  select "id", "status", case when (status = 'new'
+    ) then 1 else 0 end from "app"."orders"
+    where "id" = 7
+  insert into "app"."orders" default values
+    returning "id"
+  select "id", "status", case when (status = 'new'
+    ) then 1 else 0 end from "app"."orders"
+    where "id" = 7
+  COMMIT
+saved: Saved { rows: [], inserted: [InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }], deleted: 0, elapsed: 0ns, committed: true }
+
+# Two edited rows, manual commit
+preview:
+  begin;
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new';
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 2 and "status" is 'new';
+sent:
+  BEGIN
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new'
+  select "status" from "app"."orders"
+    where "id" = 1
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 2 and "status" is 'new'
+  select "status" from "app"."orders"
+    where "id" = 2
+saved: Saved { rows: [SavedRow { row: 0, values: [(1, Text("paid"))] }, SavedRow { row: 1, values: [(1, Text("paid"))] }], inserted: [], deleted: 0, elapsed: 0ns, committed: false }
+
+# An edited row that changed, manual commit
+preview:
+  begin;
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new';
+sent:
+  BEGIN
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new'
+  ROLLBACK
+saved: Nothing was saved. Row 1 (id 1) changed since it was read: its UPDATE matched 0 rows. Your edits are kept.
+
+# Two deleted rows, manual commit
+preview:
+  begin;
+  delete from "app"."orders"
+    where "id" in (1, 2);
+sent:
+  BEGIN
+  select "id", "status" from "app"."orders"
+    where "id" in (1, 2)
+  delete from "app"."orders"
+    where "id" in (1, 2)
+saved: Saved { rows: [], inserted: [], deleted: 2, elapsed: 0ns, committed: false }
+
+# Four deleted rows the server refuses, manual commit
+preview:
+  begin;
+  delete from "app"."orders"
+    where "id" in (1, 2, 3, 4);
+sent:
+  BEGIN
+  select "id", "status" from "app"."orders"
+    where "id" in (1, 2, 3, 4)
+  delete from "app"."orders"
+    where "id" in (1, 2, 3, 4)
+  ROLLBACK
+  BEGIN
+  SAVEPOINT qd_probe
+  delete from "app"."orders"
+    where "id" in (1, 2)
+  ROLLBACK TO SAVEPOINT qd_probe
+  SAVEPOINT qd_probe
+  delete from "app"."orders"
+    where "id" = 1
+  ROLLBACK
+saved: Nothing was saved. Row 1 (id 1): ERROR 23503: refused with 23503. Your edits are kept.
+
+# Three new rows, manual commit
+preview:
+  begin;
+  insert into "app"."orders" ("status")
+    values ('new')
+    returning "id";
+  insert into "app"."orders" ("id", "status")
+    values ('7', null)
+    returning "id";
+  insert into "app"."orders" default values
+    returning "id";
+sent:
+  BEGIN
+  insert into "app"."orders" ("status")
+    values ('new')
+    returning "id"
+  select "id", "status", case when (status = 'new'
+    ) then 1 else 0 end from "app"."orders"
+    where "id" = 7
+  insert into "app"."orders" ("id", "status")
+    values ('7', null)
+    returning "id"
+  select "id", "status", case when (status = 'new'
+    ) then 1 else 0 end from "app"."orders"
+    where "id" = 7
+  insert into "app"."orders" default values
+    returning "id"
+  select "id", "status", case when (status = 'new'
+    ) then 1 else 0 end from "app"."orders"
+    where "id" = 7
+saved: Saved { rows: [], inserted: [InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }], deleted: 0, elapsed: 0ns, committed: false }
+
+# Two edited rows, a transaction open
+preview:
+  savepoint qd_edit;
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new';
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 2 and "status" is 'new';
+  release savepoint qd_edit;
+sent:
+  SAVEPOINT qd_edit
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new'
+  select "status" from "app"."orders"
+    where "id" = 1
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 2 and "status" is 'new'
+  select "status" from "app"."orders"
+    where "id" = 2
+  RELEASE SAVEPOINT qd_edit
+saved: Saved { rows: [SavedRow { row: 0, values: [(1, Text("paid"))] }, SavedRow { row: 1, values: [(1, Text("paid"))] }], inserted: [], deleted: 0, elapsed: 0ns, committed: false }
+
+# An edited row that changed, a transaction open
+preview:
+  savepoint qd_edit;
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new';
+  release savepoint qd_edit;
+sent:
+  SAVEPOINT qd_edit
+  update "app"."orders" set "status" = 'paid'
+    where "id" = 1 and "status" is 'new'
+  ROLLBACK TO SAVEPOINT qd_edit
+  RELEASE SAVEPOINT qd_edit
+saved: Nothing was saved. Row 1 (id 1) changed since it was read: its UPDATE matched 0 rows. Your edits are kept.
+
+# Two deleted rows, a transaction open
+preview:
+  savepoint qd_edit;
+  delete from "app"."orders"
+    where "id" in (1, 2);
+  release savepoint qd_edit;
+sent:
+  SAVEPOINT qd_edit
+  select "id", "status" from "app"."orders"
+    where "id" in (1, 2)
+  delete from "app"."orders"
+    where "id" in (1, 2)
+  RELEASE SAVEPOINT qd_edit
+saved: Saved { rows: [], inserted: [], deleted: 2, elapsed: 0ns, committed: false }
+
+# Four deleted rows the server refuses, a transaction open
+preview:
+  savepoint qd_edit;
+  delete from "app"."orders"
+    where "id" in (1, 2, 3, 4);
+  release savepoint qd_edit;
+sent:
+  SAVEPOINT qd_edit
+  select "id", "status" from "app"."orders"
+    where "id" in (1, 2, 3, 4)
+  delete from "app"."orders"
+    where "id" in (1, 2, 3, 4)
+  ROLLBACK TO SAVEPOINT qd_edit
+  RELEASE SAVEPOINT qd_edit
+  SAVEPOINT qd_edit
+  SAVEPOINT qd_probe
+  delete from "app"."orders"
+    where "id" in (1, 2)
+  ROLLBACK TO SAVEPOINT qd_probe
+  SAVEPOINT qd_probe
+  delete from "app"."orders"
+    where "id" = 1
+  ROLLBACK TO SAVEPOINT qd_edit
+  RELEASE SAVEPOINT qd_edit
+saved: Nothing was saved. Row 1 (id 1): ERROR 23503: refused with 23503. Your edits are kept.
+
+# Three new rows, a transaction open
+preview:
+  savepoint qd_edit;
+  insert into "app"."orders" ("status")
+    values ('new')
+    returning "id";
+  insert into "app"."orders" ("id", "status")
+    values ('7', null)
+    returning "id";
+  insert into "app"."orders" default values
+    returning "id";
+  release savepoint qd_edit;
+sent:
+  SAVEPOINT qd_edit
+  insert into "app"."orders" ("status")
+    values ('new')
+    returning "id"
+  select "id", "status", case when (status = 'new'
+    ) then 1 else 0 end from "app"."orders"
+    where "id" = 7
+  insert into "app"."orders" ("id", "status")
+    values ('7', null)
+    returning "id"
+  select "id", "status", case when (status = 'new'
+    ) then 1 else 0 end from "app"."orders"
+    where "id" = 7
+  insert into "app"."orders" default values
+    returning "id"
+  select "id", "status", case when (status = 'new'
+    ) then 1 else 0 end from "app"."orders"
+    where "id" = 7
+  RELEASE SAVEPOINT qd_edit
+saved: Saved { rows: [], inserted: [InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }], deleted: 0, elapsed: 0ns, committed: false }
+
+# Values by type
+"int8":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '6'
+    where "key" = 5 and "cell" is 5;
+  insert into "app"."orders" ("cell")
+    values ('6')
+    returning "key";
+  commit;
+"int8":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '6'
+    where "key" is null and "cell" is null;
+  insert into "app"."orders" ("cell")
+    values ('6')
+    returning "key";
+  commit;
+"bigint unsigned":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = null
+    where "key" = 18446744073709551615 and "cell" is 18446744073709551615;
+  insert into "app"."orders" ("cell")
+    values (null)
+    returning "key";
+  commit;
+"numeric":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '1.5'
+    where "key" = 1.50 and "cell" is 1.50;
+  insert into "app"."orders" ("cell")
+    values ('1.5')
+    returning "key";
+  commit;
+"text":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = 'c:\new
+    '
+    where "key" = 'it''s a \ path' and "cell" is 'it''s a \ path';
+  insert into "app"."orders" ("cell")
+    values ('c:\new
+    ')
+    returning "key";
+  commit;
+"text":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = 'false'
+    where "key" = 'true' and "cell" is 'true';
+  insert into "app"."orders" ("cell")
+    values ('false')
+    returning "key";
+  commit;
+"json":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '[]'
+    where "key" = '{"a": 1}' and "cell" is '{"a": 1}';
+  insert into "app"."orders" ("cell")
+    values ('[]')
+    returning "key";
+  commit;
+"uuid":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '80'
+    where "key" = '7f' and "cell" is '7f';
+  insert into "app"."orders" ("cell")
+    values ('80')
+    returning "key";
+  commit;
+"float":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '0.2'
+    where "key" = 0.1 and "cell" is 0.1;
+  insert into "app"."orders" ("cell")
+    values ('0.2')
+    returning "key";
+  commit;
+"float":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '1e+30'
+    where "key" = 3.4e+38 and "cell" is 3.4e+38;
+  insert into "app"."orders" ("cell")
+    values ('1e+30')
+    returning "key";
+  commit;
+"float(7,4)":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '0'
+    where "key" = -0 and "cell" is -0;
+  insert into "app"."orders" ("cell")
+    values ('0')
+    returning "key";
+  commit;
+"FLOAT":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = 9e999
+    where "key" = 1e+300 and "cell" is 1e+300;
+  insert into "app"."orders" ("cell")
+    values (9e999)
+    returning "key";
+  commit;
+"real":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = -9e999
+    where "key" = 9e999 and "cell" is 9e999;
+  insert into "app"."orders" ("cell")
+    values (-9e999)
+    returning "key";
+  commit;
+"REAL":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = 9e999
+    where "key" = -9e999 and "cell" is -9e999;
+  insert into "app"."orders" ("cell")
+    values (9e999)
+    returning "key";
+  commit;
+"double":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = 'NaN'
+    where "key" = 'NaN' and "cell" is 'NaN';
+  insert into "app"."orders" ("cell")
+    values ('NaN')
+    returning "key";
+  commit;
+"INTEGER":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = 'Infinity'
+    where "key" = 1 and "cell" is 1;
+  insert into "app"."orders" ("cell")
+    values (9e999)
+    returning "key";
+  commit;
+"VARCHAR(40)":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '-Infinity'
+    where "key" = 'Infinity' and "cell" is 'Infinity';
+  insert into "app"."orders" ("cell")
+    values ('-Infinity')
+    returning "key";
+  commit;
+"":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = 9e999
+    where "key" = 1.5 and "cell" is 1.5;
+  insert into "app"."orders" ("cell")
+    values ('Infinity')
+    returning "key";
+  commit;
+"year":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '0'
+    where "key" = 0 and "cell" is 0;
+  insert into "app"."orders" ("cell")
+    values ('0')
+    returning "key";
+  commit;
+"YEAR":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '00'
+    where "key" = 70 and "cell" is 70;
+  insert into "app"."orders" ("cell")
+    values ('00')
+    returning "key";
+  commit;
+"year":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '0000'
+    where "key" = 2026 and "cell" is 2026;
+  insert into "app"."orders" ("cell")
+    values ('0000')
+    returning "key";
+  commit;
+"bytea":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = 'x'
+    where "key" = X'00AB' and "cell" is X'00AB';
+  insert into "app"."orders" ("cell")
+    values ('x')
+    returning "key";
+  commit;
+"hierarchyid":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '/1/'
+    where "key" = '0x5AC0' and "cell" is '0x5AC0';
+  insert into "app"."orders" ("cell")
+    values ('/1/')
+    returning "key";
+  commit;
+"dbo.point":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = 'x'
+    where "key" = '0x5A' and "cell" is '0x5A';
+  insert into "app"."orders" ("cell")
+    values ('x')
+    returning "key";
+  commit;
+"geography":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = 'x'
+    where "key" = 'no hex' and "cell" is 'no hex';
+  insert into "app"."orders" ("cell")
+    values ('x')
+    returning "key";
+  commit;
+"inet":
+  begin;
+  delete from "app"."orders"
+    where "key" = 'other';
+  update "app"."orders" set "cell" = '::1'
+    where "key" = '0x10' and "cell" is '0x10';
+  insert into "app"."orders" ("cell")
+    values ('::1')
+    returning "key";
+  commit;
+
+# Columns that can be edited
+id "bigint": Editable { column: "id" }, new row Auto { column: "id", typed: false }
+c0 "int8": Editable { column: "c0" }, new row Value { column: "c0" }
+c1 "text": Editable { column: "c1" }, new row Value { column: "c1" }
+c2 "bytea": Editable { column: "c2" }, new row Value { column: "c2" }
+c3 "bit": Editable { column: "c3" }, new row Value { column: "c3" }
+c4 "geometry": Editable { column: "c4" }, new row Value { column: "c4" }
+c5 "binary": Editable { column: "c5" }, new row Value { column: "c5" }
+c6 "varbinary": Editable { column: "c6" }, new row Value { column: "c6" }
+c7 "tinyblob": ReadOnly(Binary), new row ReadOnly { column: Some("c7"), reason: Binary }
+c8 "blob": ReadOnly(Binary), new row ReadOnly { column: Some("c8"), reason: Binary }
+c9 "mediumblob": ReadOnly(Binary), new row ReadOnly { column: Some("c9"), reason: Binary }
+c10 "longblob": ReadOnly(Binary), new row ReadOnly { column: Some("c10"), reason: Binary }
+c11 "vector": Editable { column: "c11" }, new row Value { column: "c11" }
+c12 "BLOB": ReadOnly(Binary), new row ReadOnly { column: Some("c12"), reason: Binary }
+c13 "MyBlob": ReadOnly(Binary), new row ReadOnly { column: Some("c13"), reason: Binary }
+c14 "image": Editable { column: "c14" }, new row Value { column: "c14" }
+c15 "binary(8)": Editable { column: "c15" }, new row Value { column: "c15" }
+c16 "varbinary(max)": Editable { column: "c16" }, new row Value { column: "c16" }
+c17 "varbinary(16)": Editable { column: "c17" }, new row Value { column: "c17" }
+c18 "hierarchyid": Editable { column: "c18" }, new row Value { column: "c18" }
+c19 "geography": Editable { column: "c19" }, new row Value { column: "c19" }
+c20 "dbo.point": Editable { column: "c20" }, new row Value { column: "c20" }
+c21 "sql_variant": Editable { column: "c21" }, new row Value { column: "c21" }
+c22 "timestamp": Editable { column: "c22" }, new row Value { column: "c22" }
+c23 "rowversion": Editable { column: "c23" }, new row Value { column: "c23" }
+c24 "year": Editable { column: "c24" }, new row Value { column: "c24" }
+c25 "xml": Editable { column: "c25" }, new row Value { column: "c25" }
+c26 "json": Editable { column: "c26" }, new row Value { column: "c26" }
+c27 "nvarchar(40)": Editable { column: "c27" }, new row Value { column: "c27" }
+by_default "bigint": Editable { column: "by_default" }, new row Auto { column: "by_default", typed: true }
+serial "bigint": Editable { column: "serial" }, new row Auto { column: "serial", typed: true }
+auto_increment "bigint": Editable { column: "auto_increment" }, new row Auto { column: "auto_increment", typed: true }
+rowid "bigint": Editable { column: "rowid" }, new row Auto { column: "rowid", typed: true }
+generated "bigint": Editable { column: "generated" }, new row Generated { column: "generated" }
+required: ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c19", "c20", "c21", "c22", "c23", "c24", "c25", "c26", "c27"]
+key: [KeyColumn { index: 0, column: "id" }] [KeyType { type_name: "bigint", collation: Some("C") }]
+
+# Results that can be edited
+select id, c1 from orders
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "id" }, Editable { column: "c1" }]
+select ID, C1, c1 from ORDERS
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "ID" }, Editable { column: "C1" }, ReadOnly(Repeated)]
+select id from App.Orders
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "id" }]
+select id from order_view
+      no: columns come from orders, which the statement does not name
+select id from orders union all select 1
+      no: UNION result
+select id from orders where id in (select 1 except select 2)
+      no: EXCEPT result
+with c as (select * from orders) select id from c
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "id" }]
+select id from (select * from orders) d
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "id" }]
+update orders set id = 1
+      no: not a SELECT
+reads: ["relations app", "columns app orders"]
+
+# An import of three rows, two a batch
+sent:
+  BEGIN
+  SAVEPOINT qd_import
+  insert into "app"."t" ("n")
+    values ('1'),
+    ('2')
+  RELEASE SAVEPOINT qd_import
+  SAVEPOINT qd_import
+  insert into "app"."t" ("n")
+    values ('3')
+  RELEASE SAVEPOINT qd_import
+  COMMIT
+3 rows
+
+# An import with a row the server refuses
+sent:
+  BEGIN
+  SAVEPOINT qd_import
+  insert into "app"."t" ("n")
+    values ('1'),
+    ('2')
+  RELEASE SAVEPOINT qd_import
+  SAVEPOINT qd_import
+  insert into "app"."t" ("n")
+    values ('3'),
+    ('4')
+  ROLLBACK TO SAVEPOINT qd_import
+  insert into "app"."t" ("n")
+    values ('3')
+  insert into "app"."t" ("n")
+    values ('4')
+  ROLLBACK
+line 5, column n, value "4": invalid input syntax for type integer: "4" (22P02)
+
+# Rows a batch
+1 rows, asked for [1000, 1000]
+
+# A copy into a new table
+checked:
+sent:
+  PRAGMA foreign_keys = OFF
+  PRAGMA foreign_keys = OFF
+  set for the script
+  select shared
+  create shared
+  BEGIN IMMEDIATE
+  create table app2.t
+  alter table app2.t once more
+  select "id", "code", "ratio" from "app"."t"
+  insert into "app2"."t" ("id", "code", "ratio")
+    values (1, 't1', 0.5),
+    (2, 't2', 0.5)
+  SAVEPOINT qd_copy
+  late t_good
+  RELEASE SAVEPOINT qd_copy
+  SAVEPOINT qd_copy
+  late t_bad
+  ROLLBACK TO SAVEPOINT qd_copy
+  RELEASE SAVEPOINT qd_copy
+  SAVEPOINT qd_copy
+  late t_check
+  RELEASE SAVEPOINT qd_copy
+  COMMIT
+  alter table add t_key
+end: Finished
+t: Done, 2 rows, missing [MissingPart { kind: Index, name: "t_bad", reason: "refused with 23505 (23505)" }]
+
+# A copy into a new table that fails
+checked:
+sent:
+  PRAGMA foreign_keys = OFF
+  PRAGMA foreign_keys = OFF
+  set for the script
+  select shared
+  create shared
+  BEGIN IMMEDIATE
+  create table app2.t
+  alter table app2.t once more
+  select "id", "code", "ratio" from "app"."t"
+  insert into "app2"."t" ("id", "code", "ratio")
+    values (1, 't1', 0.5),
+    (2, 't2', 0.5)
+  ROLLBACK
+end: Finished
+t: Failed(Query(Database(DbError { code: Some("22P02"), message: "invalid input syntax for type integer: \"t2\"", detail: None, hint: None, position: None }))), 0 rows, missing []
+
+# A copy into an empty table
+checked:
+  select 0, case when exists (select 1 from "app2"."t") then 1 else 0 end
+sent:
+  PRAGMA foreign_keys = OFF
+  PRAGMA foreign_keys = OFF
+  BEGIN IMMEDIATE
+  select 0, case when exists (select 1 from "app2"."t") then 1 else 0 end
+  select "id", "code", "ratio" from "app"."t"
+  insert into "app2"."t" ("id", "code", "ratio")
+    values (1, 't1', 0.5),
+    (2, 't2', 0.5)
+  COMMIT
+end: Finished
+t: Done, 2 rows, missing []
+
+# Connections of a copy of six tables
+1 pairs
+
+# The same place
+nothing: the tables would be copied onto themselves: choose another schema to copy into
+the default port: the tables would be copied onto themselves: choose another schema to copy into
+another port: there is no schema app
+another database: the tables would be copied onto themselves: choose another schema to copy into
+another file: there is no schema app
+SQLite MAJOR.MINOR to Another MAJOR.MINOR: some types or collations may not exist there. A table the server refuses fails alone.
+
+# A write the server refuses on a read-only connection
+25006: Failed(Database(DbError { code: Some("25006"), message: "refused with 25006", detail: None, hint: None, position: None }))
+1792: Failed(Database(DbError { code: Some("1792"), message: "refused with 1792", detail: None, hint: None, position: None }))
+8: Failed(ReadOnlyRefused(DbError { code: Some("8"), message: "refused with 8", detail: None, hint: None, position: None }))
+264: Failed(ReadOnlyRefused(DbError { code: Some("264"), message: "refused with 264", detail: None, hint: None, position: None }))
+1032: Failed(ReadOnlyRefused(DbError { code: Some("1032"), message: "refused with 1032", detail: None, hint: None, position: None }))
+3906: Failed(Database(DbError { code: Some("3906"), message: "refused with 3906", detail: None, hint: None, position: None }))
+19: Failed(Database(DbError { code: Some("19"), message: "refused with 19", detail: None, hint: None, position: None }))
+SQLITE_READONLY: Failed(Database(DbError { code: Some("SQLITE_READONLY"), message: "refused with SQLITE_READONLY", detail: None, hint: None, position: None }))
+
+# Texts read before they are sent
+select 1
+  asks: None
+  read-only: None
+  run: Done, names true
+  checked: Fine
+-- a note
+    
+  asks: None
+  read-only: None
+  run: Done, names true
+  checked: Unchecked(Empty)
+;
+  asks: None
+  read-only: None
+  run: Done, names true
+  checked: Unchecked(Empty)
+/* why */
+    update t set a = 1
+  asks: Some(NeedsConfirm { line: 2, verb: "UPDATE" })
+  read-only: Some(ReadOnly { line: 2, verb: "UPDATE", turns_off: false })
+  run: Done, names true
+  checked: Fine
+select $$a;b$$; delete from t
+  asks: Some(NeedsConfirm { line: 1, verb: "DELETE" })
+  read-only: Some(ReadOnly { line: 1, verb: "B$$", turns_off: false })
+  run: Done, names true
+  checked: Fine
+select 1
+    go 5
+    select 2
+  asks: None
+  read-only: None
+  run: Done, names true
+  checked: Fine
+delimiter //
+    select 1//
+  asks: None
+  read-only: Some(ReadOnly { line: 1, verb: "DELIMITER", turns_off: false })
+  run: Done, names true
+  checked: Fine
+create user a identified by 'x'
+  asks: None
+  read-only: Some(ReadOnly { line: 1, verb: "CREATE", turns_off: false })
+  run: Done, names true
+  checked: Unchecked(Password)
+alter role a password 'x'
+  asks: None
+  read-only: Some(ReadOnly { line: 1, verb: "ALTER", turns_off: false })
+  run: Done, names true
+  checked: Unchecked(Password)
+set search_path = a
+  asks: None
+  read-only: Some(ReadOnly { line: 1, verb: "SET", turns_off: false })
+  run: Done, names true
+  checked: Fine
+use other
+  asks: None
+  read-only: Some(ReadOnly { line: 1, verb: "USE", turns_off: false })
+  run: Done, names true
+  checked: Fine
+create temporary table a (b int)
+  asks: None
+  read-only: Some(ReadOnly { line: 1, verb: "CREATE", turns_off: false })
+  run: Done, names false
+  checked: Fine

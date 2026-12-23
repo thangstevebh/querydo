@@ -1,0 +1,18 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/mysql/mysqldump_header.sql
+---
+── 1 · bytes 0..84
+-- MySQL dump 10.13
+/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */
+── 2 · bytes 86..115
+/*!50503 SET NAMES utf8mb4 */
+── 3 · bytes 117..189
+/*M!100616 SET @OLD_NOTE_VERBOSITY=@@NOTE_VERBOSITY, NOTE_VERBOSITY=0 */
+── 4 · bytes 212..238
+DROP TABLE IF EXISTS `t;1`
+── 5 · bytes 253..359
+/*!50003 CREATE*/ /*!50003 TRIGGER `trg` BEFORE INSERT ON `t;1` FOR EACH ROW BEGIN
+  SET NEW.a = 1;
+END */

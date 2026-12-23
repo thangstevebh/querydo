@@ -1,0 +1,35 @@
+---
+source: crates/qd-sql/tests/insert.rs
+expression: out
+---
+-- Postgres
+insert into "public"."orders" ("id", "status", "note")
+values ('1', 'paid', '64.50'),
+('2', NULL, ''),
+('3', 'it''s', E'a\\b'),
+('4', 'line
+next', '😀 ẁ')
+
+-- MySql
+insert into `public`.`orders` (`id`, `status`, `note`)
+values ('1', 'paid', '64.50'),
+('2', NULL, ''),
+('3', 'it''s', _utf8mb4 X'615C62'),
+('4', 'line
+next', '😀 ẁ')
+
+-- Sqlite
+insert into "public"."orders" ("id", "status", "note")
+values ('1', 'paid', '64.50'),
+('2', NULL, ''),
+('3', 'it''s', 'a\b'),
+('4', 'line
+next', '😀 ẁ')
+
+-- SqlServer
+insert into [public].[orders] ([id], [status], [note])
+values (N'1', N'paid', N'64.50'),
+(N'2', NULL, N''),
+(N'3', N'it''s', N'a\b'),
+(N'4', N'line
+next', N'😀 ẁ')

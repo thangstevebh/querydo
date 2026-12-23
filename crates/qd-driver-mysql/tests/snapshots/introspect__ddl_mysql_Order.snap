@@ -1,0 +1,9 @@
+---
+source: crates/qd-driver-mysql/tests/introspect.rs
+expression: Order
+---
+CREATE TABLE `Order` (
+  `id` int NOT NULL,
+  `select` int DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

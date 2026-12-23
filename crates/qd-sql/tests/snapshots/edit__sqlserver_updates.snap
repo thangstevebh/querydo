@@ -1,0 +1,83 @@
+---
+source: crates/qd-sql/tests/edit.rs
+expression: "render(&cases, DbKind::SqlServer)"
+---
+── two cells, one was NULL
+update [dbo].[orders] set [status] = N'shipped', [note] = N'left at reception'
+where [id] = N'10481' and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'paid' and [note] is null
+-- read back
+select [status], [note] from [dbo].[orders]
+where [id] = N'10481'
+── a number
+update [dbo].[orders] set [amount] = N'2075.40'
+where [id] = N'10478' and [amount] = 2057.40
+-- read back
+select [amount] from [dbo].[orders]
+where [id] = N'10478'
+── set to NULL; empty text is not NULL
+update [dbo].[orders] set [note] = null, [tag] = N''
+where [id] = N'1' and cast([note] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'x' and [tag] is null
+-- read back
+select [note], [tag] from [dbo].[orders]
+where [id] = N'1'
+── text that needs escaping
+update [dbo].[orders] set [note] = N'line 1
+line 2 😀'
+where [id] = N'2' and cast([note] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'it''s C:\temp'
+-- read back
+select [note] from [dbo].[orders]
+where [id] = N'2'
+── the key edited: the WHERE has the old key, read back by the new
+update [dbo].[orders] set [id] = N'8'
+where [id] = N'7'
+-- read back
+select [id] from [dbo].[orders]
+where [id] = N'8'
+── two key columns, one edited
+update [dbo].[order_lines] set [line] = N'3', [qty] = N'4'
+where [order_id] = N'10481' and [line] = N'2' and [qty] = N'1'
+-- read back
+select [line], [qty] from [dbo].[order_lines]
+where [order_id] = N'10481' and [line] = N'3'
+── names with quotes in them
+update [dbo].[we"ird`name] set [co"l`] = N'b'
+where [i"d`] = N'1' and cast([co"l`] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'a'
+-- read back
+select [co"l`] from [dbo].[we"ird`name]
+where [i"d`] = N'1'
+── no key: matches no row
+update [dbo].[log] set [note] = N'x'
+where 1 = 0
+-- read back
+select [note] from [dbo].[log]
+where 1 = 0
+── text compares in a binary collation; text, ntext, xml, image through a cast
+update [dbo].[docs] set [title] = N'hello', [body] = N'y', [old_body] = N'y', [meta] = N'<b/>', [scan] = null, [owner] = N'qd', [letter] = N'Ä'
+where [code] = N'A-1' and cast([title] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'Hello' and cast([body] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'x' and cast([old_body] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'x' and cast([meta] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'<a/>' and cast([scan] as varbinary(max)) = 0xCAFE and cast([owner] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'dbo' and cast([letter] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'ä'
+-- read back
+select [title], [body], [old_body], [meta], [scan], [owner], [letter] from [dbo].[docs]
+where [code] = N'A-1'
+── datetime and smalldatetime written as every language reads them
+update [dbo].[events] set [day] = N'20240201', [slot] = N'2024-01-02T11:30:00', [precise] = N'2024-01-03', [d] = N'2024-01-03', [odd] = N'Jan 2 2024'
+where [at] = N'2024-01-02T10:00:00.123' and [day] = N'20240102' and [slot] = N'2024-01-02T10:00:00' and [precise] = N'2024-01-02 10:00:00.1234567' and [d] = N'2024-01-02' and [odd] = N'02/01/2024'
+-- read back
+select [day], [slot], [precise], [d], [odd] from [dbo].[events]
+where [at] = N'2024-01-02T10:00:00.123'
+── numbers bare, binary as 0x…, bit and uniqueidentifier
+update [dbo].[items] set [price] = N'13', [ratio] = N'0.5', [hash] = null, [on] = N'0', [uid] = null
+where [id] = -9223372036854775808 and [price] = 12.50 and [ratio] = 1e-05 and [hash] = 0x00FF and [on] = 1 and [uid] = N'6F9619FF-8B86-D011-B42D-00C04FC964FF'
+-- read back
+select [price], [ratio], [hash], [on], [uid] from [dbo].[items]
+where [id] = -9223372036854775808
+── a real compares as a real; a UTF-8 varchar as nvarchar; sql_variant as text
+update [dbo].[readings] set [small] = N'2', [plain] = N'1.5e-07', [name] = N'x', [letter] = N'e'
+where [score] = cast(-3.4028235e+38 as real) and cast([tag] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'1.50' and [code] = N'é   ' and [small] = cast(1e-05 as real) and [plain] = cast(0.5 as real) and cast([name] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'漢字 😀' and cast([letter] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'é'
+-- read back
+select [small], [plain], [name], [letter] from [dbo].[readings]
+where [score] = cast(-3.4028235e+38 as real) and cast([tag] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'1.50' and [code] = N'é   '
+── names with ] in them
+update [my]]schema].[[t]]] set [c]]] = N'3'
+where [i]]d] = 1 and [c]]] = 2
+-- read back
+select [c]]] from [my]]schema].[[t]]]
+where [i]]d] = 1

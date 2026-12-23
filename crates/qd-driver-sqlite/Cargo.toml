@@ -1,0 +1,21 @@
+[package]
+name = "qd-driver-sqlite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+qd-core.workspace = true
+qd-driver.workspace = true
+qd-sql.workspace = true
+# `hooks` for the authorizer that tells INSERT, UPDATE and DELETE apart.
+rusqlite = { workspace = true, features = ["column_metadata", "hooks"] }
+secrecy.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+insta.workspace = true
+qd-driver = { workspace = true, features = ["conformance"] }
+tokio.workspace = true

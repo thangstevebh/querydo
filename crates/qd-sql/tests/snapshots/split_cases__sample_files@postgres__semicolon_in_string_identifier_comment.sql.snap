@@ -1,0 +1,12 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/postgres/semicolon_in_string_identifier_comment.sql
+---
+── 1 · bytes 0..40
+select 'a;b', 'it''s; fine' as "col;umn"
+── 2 · bytes 42..106
+-- a comment; with a semicolon
+select 2 /* block; comment */ + 3
+── 3 · bytes 108..133
+select "weird "";" from t

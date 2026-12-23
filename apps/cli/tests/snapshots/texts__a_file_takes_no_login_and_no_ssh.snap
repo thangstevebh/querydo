@@ -1,0 +1,70 @@
+---
+source: apps/cli/tests/texts.rs
+expression: runs.said()
+---
+$ qd -q --url sqlite://DIR/lite.db?mode=rwc -e create table t (n integer)
+exit 0
+
+$ qd --url sqlite://DIR/lite.db?mode=rwc -e select 1 --ssh me@127.0.0.1:1 --ssh-agent
+error: SQLite connections do not go through SSH
+exit 2
+
+$ qd check --url sqlite://DIR/lite.db?mode=rwc -e select 1 --ssh me@127.0.0.1:1 --ssh-agent
+error: SQLite connections do not go through SSH
+exit 2
+
+$ qd schema --url sqlite://DIR/lite.db?mode=rwc --ssh me@127.0.0.1:1 --ssh-agent
+error: SQLite connections do not go through SSH
+exit 2
+
+$ qd export --url sqlite://DIR/lite.db?mode=rwc --table t --dir DIR/out --ssh me@127.0.0.1:1 --ssh-agent
+error: SQLite connections do not go through SSH
+exit 2
+
+$ qd import --url sqlite://DIR/lite.db?mode=rwc --table t DIR/rows.csv --ssh me@127.0.0.1:1 --ssh-agent
+error: SQLite connections do not go through SSH
+exit 2
+
+$ qd conn add far --url sqlite://DIR/lite.db?mode=rwc --no-test --ssh me@127.0.0.1:1 --ssh-agent
+error: SQLite connections do not go through SSH
+exit 2
+
+$ qd conn add lite --url sqlite://DIR/lite.db?mode=rwc
+Saved lite (sqlite://DIR/lite.db?mode=rwc); no password saved.
+exit 0
+
+$ qd conn add again --url sqlite://DIR/lite.db?mode=rwc --no-test
+Saved again (sqlite://DIR/lite.db?mode=rwc); no password saved.
+exit 0
+
+$ qd conn edit lite --password
+warning: SQLite takes no password; --password is ignored
+Saved lite (sqlite://DIR/lite.db?mode=rwc); no password saved.
+exit 0
+
+$ qd conn edit lite --ssh me@127.0.0.1:1 --ssh-agent
+error: SQLite connections do not go through SSH
+exit 2
+
+$ qd copy --from lite --to lite --tables t
+error: the tables would be copied onto themselves; give --into-schema another database of lite
+exit 2
+
+$ qd copy --from lite --to again --tables t
+error: the tables would be copied onto themselves: lite and again reach the same file; give --into-schema another database of again
+exit 2
+
+$ qd copy --from lite --to lite --schema nope
+error: no database nope
+exit 1
+
+$ qd -q --url sqlite://DIR/lite.db?mode=rwc --format insert --table T -e select * from t
+-- T from lite.db, written by qd at TIME
+-- 0 rows
+exit 0
+
+$ qd conn list --format tsv
+name	url	password	environment	read_only	id	ssh	folder
+lite	sqlite://DIR/lite.db?mode=rwc				ID		
+again	sqlite://DIR/lite.db?mode=rwc				ID		
+exit 0

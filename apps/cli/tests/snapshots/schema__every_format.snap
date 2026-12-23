@@ -1,0 +1,98 @@
+---
+source: apps/cli/tests/schema.rs
+expression: render(&runs)
+---
+── qd schema main.parent --format table → Some(0)
+ name |  type   | nullable | default | comment | length | precision | scale | auto  | generated | collation 
+------+---------+----------+---------+---------+--------+-----------+-------+-------+-----------+-----------
+ id   | INTEGER | false    | NULL    | NULL    | NULL   | NULL      | NULL  | rowid | NULL      | NULL
+ code | TEXT    | false    | NULL    | NULL    | NULL   | NULL      | NULL  | NULL  | NULL      | NULL
+
+           name            | columns | unique | primary | method | include | predicate 
+---------------------------+---------+--------+---------+--------+---------+-----------
+ sqlite_autoindex_parent_1 | code    | true   | false   | NULL   | NULL    | NULL
+
+ name |    kind     | columns | definition | on_delete | on_update 
+------+-------------+---------+------------+-----------+-----------
+ NULL | primary key | id      | NULL       | NULL      | NULL
+ NULL | unique      | code    | NULL       | NULL      | NULL
+
+ name |      table      |  columns  | referenced_columns | on_delete | on_update 
+------+-----------------+-----------+--------------------+-----------+-----------
+ NULL | main.Odd.Name s | parent_id | id                 | set null  | no action
+
+ name | timing | events | level | enabled | definition 
+------+--------+--------+-------+---------+------------
+
+    name     | value 
+-------------+-------
+ Total bytes | 8192
+ Data bytes  | 4096
+ Index bytes | 4096
+
+── qd schema main.parent --format tsv → Some(0)
+name	type	nullable	default	comment	length	precision	scale	auto	generated	collation
+id	INTEGER	false	\N	\N	\N	\N	\N	rowid	\N	\N
+code	TEXT	false	\N	\N	\N	\N	\N	\N	\N	\N
+name	columns	unique	primary	method	include	predicate
+sqlite_autoindex_parent_1	code	true	false	\N	\N	\N
+name	kind	columns	definition	on_delete	on_update
+\N	primary key	id	\N	\N	\N
+\N	unique	code	\N	\N	\N
+name	table	columns	referenced_columns	on_delete	on_update
+\N	main.Odd.Name s	parent_id	id	set null	no action
+name	timing	events	level	enabled	definition
+name	value
+Total bytes
+Data bytes
+Index bytes
+
+── qd schema main.parent --format csv → Some(0)
+name,type,nullable,default,comment,length,precision,scale,auto,generated,collation
+id,INTEGER,false,,,,,,rowid,,
+code,TEXT,false,,,,,,,,
+name,columns,unique,primary,method,include,predicate
+sqlite_autoindex_parent_1,code,true,false,,,
+name,kind,columns,definition,on_delete,on_update
+,primary key,id,,,
+,unique,code,,,
+name,table,columns,referenced_columns,on_delete,on_update
+,main.Odd.Name s,parent_id,id,set null,no action
+name,timing,events,level,enabled,definition
+name,value
+Total bytes,8192
+Data bytes,4096
+Index bytes,4096
+
+── qd schema main.parent --format json → Some(0)
+[
+{"name":"id","type":"INTEGER","nullable":false,"default":null,"comment":null,"length":null,"precision":null,"scale":null,"auto":"rowid","generated":null,"collation":null},
+{"name":"code","type":"TEXT","nullable":false,"default":null,"comment":null,"length":null,"precision":null,"scale":null,"auto":null,"generated":null,"collation":null}
+]
+[
+{"name":"sqlite_autoindex_parent_1","columns":"code","unique":true,"primary":false,"method":null,"include":null,"predicate":null}
+]
+[
+{"name":null,"kind":"primary key","columns":"id","definition":null,"on_delete":null,"on_update":null},
+{"name":null,"kind":"unique","columns":"code","definition":null,"on_delete":null,"on_update":null}
+]
+[
+{"name":null,"table":"main.Odd.Name s","columns":"parent_id","referenced_columns":"id","on_delete":"set null","on_update":"no action"}
+]
+[]
+[
+{"name":"Total bytes","value":"8192"},
+{"name":"Data bytes","value":"4096"},
+{"name":"Index bytes","value":"4096"}
+]
+
+── qd schema main.parent --format jsonl → Some(0)
+{"name":"id","type":"INTEGER","nullable":false,"default":null,"comment":null,"length":null,"precision":null,"scale":null,"auto":"rowid","generated":null,"collation":null}
+{"name":"code","type":"TEXT","nullable":false,"default":null,"comment":null,"length":null,"precision":null,"scale":null,"auto":null,"generated":null,"collation":null}
+{"name":"sqlite_autoindex_parent_1","columns":"code","unique":true,"primary":false,"method":null,"include":null,"predicate":null}
+{"name":null,"kind":"primary key","columns":"id","definition":null,"on_delete":null,"on_update":null}
+{"name":null,"kind":"unique","columns":"code","definition":null,"on_delete":null,"on_update":null}
+{"name":null,"table":"main.Odd.Name s","columns":"parent_id","referenced_columns":"id","on_delete":"set null","on_update":"no action"}
+{"name":"Total bytes","value":"8192"}
+{"name":"Data bytes","value":"4096"}
+{"name":"Index bytes","value":"4096"}

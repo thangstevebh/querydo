@@ -1,0 +1,65 @@
+---
+source: crates/qd-sql/tests/edit.rs
+expression: "render(&cases, DbKind::MySql)"
+---
+── two cells, one was NULL
+update `shop`.`orders` set `status` = 'shipped', `note` = 'left at reception'
+where `id` = '10481' and cast(`status` as char) collate utf8mb4_bin = 'paid' and `note` is null
+-- read back
+select `status`, `note` from `shop`.`orders`
+where `id` = '10481'
+── a number
+update `shop`.`orders` set `amount` = '2075.40'
+where `id` = '10478' and cast(`amount` as char) collate utf8mb4_bin = '2057.40'
+-- read back
+select `amount` from `shop`.`orders`
+where `id` = '10478'
+── set to NULL; empty text is not NULL
+update `shop`.`orders` set `note` = null, `tag` = ''
+where `id` = '1' and cast(`note` as char) collate utf8mb4_bin = 'x' and `tag` is null
+-- read back
+select `note`, `tag` from `shop`.`orders`
+where `id` = '1'
+── text that needs escaping
+update `shop`.`orders` set `note` = 'line 1
+line 2 😀'
+where `id` = '2' and cast(`note` as char) collate utf8mb4_bin = _utf8mb4 X'6974277320433A5C74656D70'
+-- read back
+select `note` from `shop`.`orders`
+where `id` = '2'
+── the key edited: the WHERE has the old key, read back by the new
+update `shop`.`orders` set `id` = '8'
+where `id` = '7' and cast(`id` as char) collate utf8mb4_bin = '7'
+-- read back
+select `id` from `shop`.`orders`
+where `id` = '8'
+── two key columns, one edited
+update `shop`.`order_lines` set `line` = '3', `qty` = '4'
+where `order_id` = '10481' and `line` = '2' and cast(`line` as char) collate utf8mb4_bin = '2' and cast(`qty` as char) collate utf8mb4_bin = '1'
+-- read back
+select `line`, `qty` from `shop`.`order_lines`
+where `order_id` = '10481' and `line` = '3'
+── names with quotes in them
+update `shop`.`we"ird``name` set `co"l``` = 'b'
+where `i"d``` = '1' and cast(`co"l``` as char) collate utf8mb4_bin = 'a'
+-- read back
+select `co"l``` from `shop`.`we"ird``name`
+where `i"d``` = '1'
+── no key: matches no row
+update `shop`.`log` set `note` = 'x'
+where 1 = 0
+-- read back
+select `note` from `shop`.`log`
+where 1 = 0
+── a varbinary key
+update `files` set `data` = 'x'
+where `hash` = X'01AB' and `data` = X'00FF'
+-- read back
+select `data` from `files`
+where `hash` = X'01AB'
+── a FLOAT key and a DOUBLE: the server writes the FLOAT, the DOUBLE is a number
+update `readings` set `at` = '16777300', `value` = '2e-05'
+where cast(`at` as char) collate utf8mb4_bin = cast(cast('1.67772e07' as float) as char) and `value` = '1e-05'
+-- read back
+select `at`, `value` from `readings`
+where `at` = cast('16777300' as float)

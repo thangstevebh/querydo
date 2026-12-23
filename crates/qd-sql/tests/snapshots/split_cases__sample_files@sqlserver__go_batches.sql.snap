@@ -1,0 +1,20 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/sqlserver/go_batches.sql
+---
+── 1 · bytes 0..11
+USE qd_test
+── 2 · bytes 15..29
+select 1 as go
+── 3 · bytes 53..100
+SELECT 'GO
+' AS text, N'go' AS unicode
+/*
+GO
+*/
+── 4 · bytes 107..133
+SELECT 2 AS goal
+GOTO done
+── 5 · bytes 139..144
+done:

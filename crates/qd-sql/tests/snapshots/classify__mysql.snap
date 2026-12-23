@@ -1,0 +1,252 @@
+---
+source: crates/qd-sql/tests/classify.rs
+expression: "render(&all, kind)"
+---
+select 1
+  SELECT · Reads · Other
+select * from t into @x
+  SELECT · Reads · Other
+show tables
+  SHOW · Reads · Other
+describe t
+  DESCRIBE · Reads · Other
+desc t
+  DESC · Reads · Other
+explain select 1
+  EXPLAIN · Reads · Other
+explain format=json delete from t
+  EXPLAIN · Reads · Other
+use shop
+  USE · Reads · Other
+set names utf8mb4
+  SET · Reads · Other
+set @a = 1
+  SET · Reads · Other
+set autocommit = 0
+  SET · Reads · Other
+set session sql_mode = ''
+  SET · Reads · Other
+set @@session.sql_mode = 'ANSI'
+  SET · Reads · Other
+set session transaction read only
+  SET · Reads · Other
+set session transaction isolation level read committed
+  SET · Reads · Other
+set transaction isolation level serializable
+  SET · Reads · SetsNextTransaction
+set transaction_read_only = 1
+  SET · Reads · Other
+begin
+  BEGIN · Reads · Begins
+begin work
+  BEGIN · Reads · Begins
+start transaction
+  START · Reads · Begins
+start transaction read only, with consistent snapshot
+  START · Reads · Begins
+commit
+  COMMIT · Reads · Ends
+rollback work to savepoint a
+  ROLLBACK · Reads · Savepoint
+savepoint a
+  SAVEPOINT · Reads · Savepoint
+release savepoint a
+  RELEASE · Reads · Savepoint
+table t
+  TABLE · Reads · Other
+with x as (select 1) select * from x
+  SELECT · Reads · Other
+/*!40101 SET NAMES utf8mb4 */
+  SET · Reads · Other
+/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */
+  SET · Reads · Other
+analyze format=json select 1
+  ANALYZE · Reads · Other
+SET SESSION TRANSACTION READ WRITE
+  SET · TurnsOffReadOnly · Other
+set transaction read write
+  SET · TurnsOffReadOnly · SetsNextTransaction
+SET transaction_read_only = off
+  SET · TurnsOffReadOnly · Other
+set @@session.transaction_read_only = 0
+  SET · TurnsOffReadOnly · Other
+set @@transaction_read_only = DEFAULT
+  SET · TurnsOffReadOnly · Other
+SET SESSION tx_read_only = 0
+  SET · TurnsOffReadOnly · Other
+set tx_read_only = OFF
+  SET · TurnsOffReadOnly · Other
+set @@tx_read_only := 0
+  SET · TurnsOffReadOnly · Other
+START TRANSACTION READ WRITE
+  START · TurnsOffReadOnly · Begins
+/*! set session transaction read write */
+  SET · TurnsOffReadOnly · Other
+/*!80000 SET transaction_read_only = 0 */
+  SET · TurnsOffReadOnly · Other
+/*M!100100 set tx_read_only=0 */
+  SET · TurnsOffReadOnly · Other
+SET STATEMENT tx_read_only = 0 FOR INSERT INTO t VALUES (1)
+  INSERT · TurnsOffReadOnly · Other
+set statement transaction_read_only=0 for select 1
+  SELECT · TurnsOffReadOnly · Other
+set sql_mode = '', transaction_read_only = 0
+  SET · TurnsOffReadOnly · Other
+set statement max_statement_time=1, tx_read_only=OFF for update t set a = 1
+  UPDATE · TurnsOffReadOnly · Other · UpdateWithoutWhere { table: Some("t") }
+set session_track_system_variables = ''
+  SET · TurnsOffReadOnly · Other
+SET SESSION session_track_system_variables = 'autocommit'
+  SET · TurnsOffReadOnly · Other
+set @@session.session_track_system_variables = ''
+  SET · TurnsOffReadOnly · Other
+set local session_track_transaction_info = OFF
+  SET · TurnsOffReadOnly · Other
+set @@session_track_state_change = 1
+  SET · TurnsOffReadOnly · Other
+set `session_track_system_variables` = ''
+  SET · TurnsOffReadOnly · Other
+set names utf8mb4, session_track_system_variables = ''
+  SET · TurnsOffReadOnly · Other
+/*!80000 set session_track_system_variables = '' */
+  SET · TurnsOffReadOnly · Other
+SET STATEMENT session_track_system_variables = '' FOR SELECT 1
+  SELECT · TurnsOffReadOnly · Other
+insert into t values (1)
+  INSERT · NotARead · Other
+replace into t values (1)
+  REPLACE · NotARead · Other
+update t set a = 1 where id = 1
+  UPDATE · NotARead · Other
+delete from t where id = 1
+  DELETE · NotARead · Other
+insert into t select * from u
+  INSERT · NotARead · Other
+create table t (a int)
+  CREATE · NotARead · ImplicitCommit
+create temporary table t (a int)
+  CREATE · NotARead · Other
+alter table t add c int
+  ALTER · NotARead · ImplicitCommit
+create index i on t (a)
+  CREATE · NotARead · ImplicitCommit
+rename table a to b
+  RENAME · NotARead · ImplicitCommit
+truncate t
+  TRUNCATE · NotARead · ImplicitCommit · Truncate { table: Some("t") }
+drop table t
+  DROP · NotARead · ImplicitCommit · Drop { object: "TABLE", name: Some("t") }
+call p()
+  CALL · NotARead · Other
+lock tables t write
+  LOCK · NotARead · ImplicitCommit
+optimize table t
+  OPTIMIZE · NotARead · ImplicitCommit
+select * from t into outfile '/tmp/x'
+  SELECT · NotARead · Other
+select * into dumpfile '/tmp/x' from t
+  SELECT · NotARead · Other
+prepare s from 'set session transaction read write'
+  PREPARE · NotARead · Other
+execute s
+  EXECUTE · NotARead · Other
+do 0
+  DO · NotARead · Other
+set global max_connections = 10
+  SET · NotARead · Other
+set persist sql_mode = ''
+  SET · NotARead · Other
+set @@global.sql_mode = ''
+  SET · NotARead · Other
+set password = 'x'
+  SET · NotARead · ImplicitCommit
+analyze table t
+  ANALYZE · NotARead · ImplicitCommit
+explain analyze delete from t
+  EXPLAIN · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+analyze delete from t
+  ANALYZE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+set statement max_statement_time = 1 for delete from t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+handler t open
+  HANDLER · NotARead · Other
+kill 5
+  KILL · NotARead · Other
+load data infile 'x' into table t
+  LOAD · NotARead · Other
+xa start 'x'
+  XA · NotARead · Other
+grant select on shop.* to u
+  GRANT · NotARead · ImplicitCommit
+set default role all to u
+  SET · NotARead · ImplicitCommit
+delete from cart_items
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("cart_items") }
+DELETE LOW_PRIORITY QUICK FROM t LIMIT 10
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+delete t1, t2 from t1 join t2 on t1.id = t2.id
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: None }
+delete from t1 using t1 join t2 on t1.id = t2.id
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t1") }
+update t1 join t2 on t1.id = t2.id set t1.a = t2.a
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: None }
+update low_priority ignore t set a = 1 order by id limit 1
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("t") }
+update `orders` set a = 1
+  UPDATE · NotARead · Other · UpdateWithoutWhere { table: Some("orders") }
+with x as (select 1) delete from t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+drop temporary table if exists t
+  DROP · NotARead · Other · Drop { object: "TABLE", name: Some("t") }
+drop database d
+  DROP · NotARead · ImplicitCommit · Drop { object: "DATABASE", name: Some("d") }
+drop prepare s
+  DROP · NotARead · Other · Drop { object: "PREPARE", name: Some("s") }
+alter table orders drop column legacy_code
+  ALTER · NotARead · ImplicitCommit · AlterDrop { object: "TABLE", name: Some("orders"), dropped: "COLUMN" }
+alter table t drop primary key
+  ALTER · NotARead · ImplicitCommit · AlterDrop { object: "TABLE", name: Some("t"), dropped: "PRIMARY KEY" }
+alter table t drop foreign key fk
+  ALTER · NotARead · ImplicitCommit · AlterDrop { object: "TABLE", name: Some("t"), dropped: "FOREIGN KEY" }
+alter table t drop index i
+  ALTER · NotARead · ImplicitCommit · AlterDrop { object: "TABLE", name: Some("t"), dropped: "INDEX" }
+alter table t drop partition p1
+  ALTER · NotARead · ImplicitCommit · AlterDrop { object: "TABLE", name: Some("t"), dropped: "PARTITION" }
+truncate table audit_log
+  TRUNCATE · NotARead · ImplicitCommit · Truncate { table: Some("audit_log") }
+/*! delete from t */
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+set statement max_statement_time = 1 for delete from t
+  DELETE · NotARead · Other · DeleteWithoutWhere { table: Some("t") }
+create procedure p() begin delete from t; end
+  CREATE · NotARead · ImplicitCommit
+create table t (a int)
+  CREATE · NotARead · ImplicitCommit
+create temporary table t (a int)
+  CREATE · NotARead · Other
+drop temporary table t
+  DROP · NotARead · Other · Drop { object: "TABLE", name: Some("t") }
+lock tables t read
+  LOCK · NotARead · ImplicitCommit
+unlock tables
+  UNLOCK · NotARead · ImplicitCommit
+set autocommit = 1
+  SET · Reads · ImplicitCommit
+set autocommit = 0
+  SET · Reads · Other
+set autocommit=ON
+  SET · Reads · ImplicitCommit
+begin
+  BEGIN · Reads · Begins
+start transaction
+  START · Reads · Begins
+start replica
+  START · NotARead · ImplicitCommit
+load data infile 'x' into table t
+  LOAD · NotARead · Other
+grant select on shop.* to u
+  GRANT · NotARead · ImplicitCommit
+analyze table t
+  ANALYZE · NotARead · ImplicitCommit
+rename table a to b
+  RENAME · NotARead · ImplicitCommit

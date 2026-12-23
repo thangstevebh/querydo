@@ -1,0 +1,124 @@
+---
+source: apps/cli/tests/texts.rs
+expression: runs.said()
+---
+$ qd format --help
+Print SQL formatted: whitespace and keyword case only; never connects
+
+Usage: qd format [OPTIONS]
+
+Options:
+  -f, --file <FILE>
+          File of SQL to format; `-` or no file reads standard input
+
+      --dialect <DIALECT>
+          The SQL dialect [default: the kind of --conn or --url]
+
+          Possible values:
+          - postgres
+          - mysql:     MySQL and MariaDB
+          - mariadb:   The same as mysql
+          - sqlite
+          - sqlserver
+
+      --url <URL>
+          Take the dialect from this URL, without connecting
+
+      --conn <NAME>
+          Take the dialect from this saved connection, without connecting
+
+  -h, --help
+          Print help (see a summary with '-h')
+exit 0
+
+$ qd format -h
+Print SQL formatted: whitespace and keyword case only; never connects
+
+Usage: qd format [OPTIONS]
+
+Options:
+  -f, --file <FILE>        File of SQL to format; `-` or no file reads standard input
+      --dialect <DIALECT>  The SQL dialect [default: the kind of --conn or --url] [possible values: postgres, mysql, mariadb, sqlite, sqlserver]
+      --url <URL>          Take the dialect from this URL, without connecting
+      --conn <NAME>        Take the dialect from this saved connection, without connecting
+  -h, --help               Print help (see more with '--help')
+exit 0
+
+$ qd format
+error: give --dialect postgres|mysql|sqlite|sqlserver, or --conn or --url to take it from
+exit 2
+
+$ qd format --dialect oracle
+error: invalid value 'oracle' for '--dialect <DIALECT>'
+  [possible values: postgres, mysql, mariadb, sqlite, sqlserver]
+
+For more information, try '--help'.
+exit 2
+
+$ qd format --dialect postgresql
+error: invalid value 'postgresql' for '--dialect <DIALECT>'
+  [possible values: postgres, mysql, mariadb, sqlite, sqlserver]
+
+  tip: a similar value exists: 'postgres'
+
+For more information, try '--help'.
+exit 2
+
+$ qd format --dialect mssql
+error: invalid value 'mssql' for '--dialect <DIALECT>'
+  [possible values: postgres, mysql, mariadb, sqlite, sqlserver]
+
+  tip: a similar value exists: 'mysql'
+
+For more information, try '--help'.
+exit 2
+
+$ qd format --dialect Postgres
+error: invalid value 'Postgres' for '--dialect <DIALECT>'
+  [possible values: postgres, mysql, mariadb, sqlite, sqlserver]
+
+  tip: a similar value exists: 'postgres'
+
+For more information, try '--help'.
+exit 2
+
+$ qd format --dialect mariad
+error: invalid value 'mariad' for '--dialect <DIALECT>'
+  [possible values: postgres, mysql, mariadb, sqlite, sqlserver]
+
+  tip: a similar value exists: 'mariadb'
+
+For more information, try '--help'.
+exit 2
+
+$ qd format --dialect 
+error: a value is required for '--dialect <DIALECT>' but none was supplied
+  [possible values: postgres, mysql, mariadb, sqlite, sqlserver]
+
+For more information, try '--help'.
+exit 2
+
+$ qd format --dialect postgres -f DIR/a.sql
+SELECT `a`, [b], "c"
+FROM t -- x
+exit 0
+
+$ qd format --dialect mysql -f DIR/a.sql
+SELECT `a`, [b], "c"
+FROM t -- x
+exit 0
+
+$ qd format --dialect mariadb -f DIR/a.sql
+SELECT `a`, [b], "c"
+FROM t -- x
+exit 0
+
+$ qd format --dialect sqlite -f DIR/a.sql
+SELECT `a`, [b], "c"
+FROM t -- x
+exit 0
+
+$ qd format --dialect sqlserver -f DIR/a.sql
+SELECT `a`, [b], "c"
+FROM t -- x
+exit 0

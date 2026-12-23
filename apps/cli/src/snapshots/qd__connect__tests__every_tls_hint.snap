@@ -1,0 +1,64 @@
+---
+source: apps/cli/src/connect.rs
+expression: said
+---
+postgres://db/app None UnknownCa
+  Some("hint: macOS does not trust the CA that signed the server's certificate; add the CA file from the server's provider to the URL: sslrootcert=FILE")
+postgres://db/app None WrongName
+  Some("hint: connect by the host name the certificate is for, or check the CA only: sslmode=verify-ca")
+postgres://db/app None NoTls
+  Some("hint: sslmode=disable connects without TLS; use it only on a network you trust")
+postgres://db/app None OldCertificate
+  Some("hint: connect without checking the certificate (sslmode=require), or give the server a version 3 certificate")
+postgres://db/app None Other
+  None
+postgres://db/app Some("/c/ca.pem") UnknownCa
+  Some("hint: /c/ca.pem did not sign the server's certificate; give the CA file from the server's provider: sslrootcert=FILE")
+postgres://db/app Some("/c/ca.pem") WrongName
+  Some("hint: connect by the host name the certificate is for, or check the CA only: sslmode=verify-ca")
+postgres://db/app Some("/c/ca.pem") NoTls
+  Some("hint: sslmode=disable connects without TLS; use it only on a network you trust")
+postgres://db/app Some("/c/ca.pem") OldCertificate
+  Some("hint: connect without checking the certificate (sslmode=require), or give the server a version 3 certificate")
+postgres://db/app Some("/c/ca.pem") Other
+  None
+mysql://db/app None UnknownCa
+  Some("hint: macOS does not trust the CA that signed the server's certificate; add the CA file from the server's provider to the URL: ssl_ca=FILE")
+mysql://db/app None WrongName
+  Some("hint: connect by the host name the certificate is for, or check the CA only: ssl_mode=VERIFY_CA")
+mysql://db/app None NoTls
+  Some("hint: ssl_mode=DISABLED connects without TLS; use it only on a network you trust")
+mysql://db/app None OldCertificate
+  Some("hint: connect without checking the certificate (ssl_mode=REQUIRED), or give the server a version 3 certificate")
+mysql://db/app None Other
+  None
+mysql://db/app Some("/c/ca.pem") UnknownCa
+  Some("hint: /c/ca.pem did not sign the server's certificate; give the CA file from the server's provider: ssl_ca=FILE")
+mysql://db/app Some("/c/ca.pem") WrongName
+  Some("hint: connect by the host name the certificate is for, or check the CA only: ssl_mode=VERIFY_CA")
+mysql://db/app Some("/c/ca.pem") NoTls
+  Some("hint: ssl_mode=DISABLED connects without TLS; use it only on a network you trust")
+mysql://db/app Some("/c/ca.pem") OldCertificate
+  Some("hint: connect without checking the certificate (ssl_mode=REQUIRED), or give the server a version 3 certificate")
+mysql://db/app Some("/c/ca.pem") Other
+  None
+sqlserver://db/app None UnknownCa
+  Some("hint: macOS does not trust the CA that signed the server's certificate; add the CA file from the server's provider to the URL: trustServerCertificateCA=FILE")
+sqlserver://db/app None WrongName
+  Some("hint: connect by the host name the certificate is for")
+sqlserver://db/app None NoTls
+  Some("hint: encrypt=false connects without TLS; use it only on a network you trust")
+sqlserver://db/app None OldCertificate
+  Some("hint: connect without checking the certificate (encrypt=true&trustServerCertificate=true), or give the server a version 3 certificate")
+sqlserver://db/app None Other
+  None
+sqlserver://db/app Some("/c/ca.pem") UnknownCa
+  Some("hint: /c/ca.pem did not sign the server's certificate; give the CA file from the server's provider: trustServerCertificateCA=FILE")
+sqlserver://db/app Some("/c/ca.pem") WrongName
+  Some("hint: connect by the host name the certificate is for")
+sqlserver://db/app Some("/c/ca.pem") NoTls
+  Some("hint: encrypt=false connects without TLS; use it only on a network you trust")
+sqlserver://db/app Some("/c/ca.pem") OldCertificate
+  Some("hint: connect without checking the certificate (encrypt=true&trustServerCertificate=true), or give the server a version 3 certificate")
+sqlserver://db/app Some("/c/ca.pem") Other
+  None

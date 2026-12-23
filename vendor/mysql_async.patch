@@ -1,0 +1,164 @@
+diff --git a/src/conn/mod.rs b/src/conn/mod.rs
+index a7c7685..3265cce 100644
+--- a/src/conn/mod.rs
++++ b/src/conn/mod.rs
+@@ -104,6 +104,7 @@ struct ConnInner {
+     mariadb_capabilities: MariadbCapabilities,
+     status: StatusFlags,
+     last_ok_packet: Option<OkPacket<'static>>,
++    session_changes: Vec<Vec<u8>>,
+     last_err_packet: Option<mysql_common::packets::ServerError<'static>>,
+     handshake_complete: bool,
+     pool: Option<Pool>,
+@@ -154,6 +155,7 @@ impl ConnInner {
+             mariadb_capabilities: MariadbCapabilities::empty(),
+             status: StatusFlags::empty(),
+             last_ok_packet: None,
++            session_changes: Vec::new(),
+             last_err_packet: None,
+             handshake_complete: false,
+             stream: None,
+@@ -306,9 +308,20 @@ impl Conn {
+     pub(crate) fn handle_ok(&mut self, ok_packet: OkPacket<'static>) {
+         self.inner.status = ok_packet.status_flags();
+         self.inner.last_err_packet = None;
++        if let Some(raw) = ok_packet.session_state_info_ref() {
++            if !raw.is_empty() {
++                self.inner.session_changes.push(raw.to_vec());
++            }
++        }
+         self.inner.last_ok_packet = Some(ok_packet);
+     }
+ 
++    /// The session state changes (`CLIENT_SESSION_TRACK`) of every OK packet since the last
++    /// call, one entry per packet, in the wire format: a type byte, then length-encoded data.
++    pub fn take_session_changes(&mut self) -> Vec<Vec<u8>> {
++        std::mem::take(&mut self.inner.session_changes)
++    }
++
+     /// Handles ERR packet.
+     pub(crate) fn handle_err(&mut self, err_packet: ErrPacket<'_>) -> Result<()> {
+         match err_packet {
+@@ -394,7 +407,7 @@ impl Conn {
+     }
+ 
+     /// Returns current status flags.
+-    pub(crate) fn status(&self) -> StatusFlags {
++    pub fn status(&self) -> StatusFlags {
+         self.inner.status
+     }
+ 
+@@ -812,6 +825,9 @@ impl Conn {
+                     if self.is_secure() || self.is_socket() {
+                         self.write_packet(pass).await?;
+                     } else {
++                        if !self.inner.opts.get_server_public_key() {
++                            return Err(DriverError::ServerPublicKeyRefused.into());
++                        }
+                         if self.inner.server_key.is_none() {
+                             self.write_bytes(&[0x02][..]).await?;
+                             let packet = self.read_packet().await?;
+diff --git a/src/error/mod.rs b/src/error/mod.rs
+index 468e470..5c69b30 100644
+--- a/src/error/mod.rs
++++ b/src/error/mod.rs
+@@ -178,6 +178,12 @@ pub enum DriverError {
+ 
+     #[error("mysql_clear_password must be enabled on the client side")]
+     CleartextPluginDisabled,
++
++    #[error(
++        "the server asks for the full password over an unencrypted connection and \
++         get_server_public_key is off"
++    )]
++    ServerPublicKeyRefused,
+     #[error("Invalid parsec ext-salt packet received from server")]
+     InvalidParsecSalt,
+ 
+diff --git a/src/io/tls/rustls_io.rs b/src/io/tls/rustls_io.rs
+index 7d4557e..510ffac 100644
+--- a/src/io/tls/rustls_io.rs
++++ b/src/io/tls/rustls_io.rs
+@@ -170,11 +170,12 @@ impl ServerCertVerifier for DangerousVerifier {
+                 now,
+             ) {
+                 Ok(assertion) => Ok(assertion),
+-                Err(ref e)
+-                    if e.to_string().contains("NotValidForName") && self.skip_domain_validation =>
+-                {
+-                    Ok(ServerCertVerified::assertion())
+-                }
++                // querydo patch: rustls 0.23 words this error `certificate not valid for
++                // name …`, so looking for `NotValidForName` in the text never matched.
++                Err(rustls::Error::InvalidCertificate(
++                    rustls::CertificateError::NotValidForName
++                    | rustls::CertificateError::NotValidForNameContext { .. },
++                )) if self.skip_domain_validation => Ok(ServerCertVerified::assertion()),
+                 Err(e) => Err(e),
+             }
+         }
+diff --git a/src/opts/mod.rs b/src/opts/mod.rs
+index 2c7f80f..608119c 100644
+--- a/src/opts/mod.rs
++++ b/src/opts/mod.rs
+@@ -694,6 +694,13 @@ pub(crate) struct MysqlOpts {
+     /// consider using TLS or encrypted tunnels for server connection.
+     enable_cleartext_plugin: bool,
+ 
++    /// Lets `caching_sha2_password` ask the server for its RSA public key when it needs the full
++    /// password over a connection that is neither TLS nor a socket (defaults to `true`).
++    ///
++    /// The key is not verified, so a man in the middle can hand over its own key and read the
++    /// password.
++    get_server_public_key: bool,
++
+     /// Connection attributes to send in handshake and COM_CHANGE_USER (defaults to `None`).
+     ///
+     /// When set, the client will advertise `CLIENT_CONNECT_ATTRS` and send the provided
+@@ -1144,6 +1151,11 @@ impl Opts {
+         self.inner.mysql_opts.enable_cleartext_plugin
+     }
+ 
++    /// See [`OptsBuilder::get_server_public_key`].
++    pub fn get_server_public_key(&self) -> bool {
++        self.inner.mysql_opts.get_server_public_key
++    }
++
+     /// Connection attributes to send to the server, if any.
+     pub fn connect_attributes(&self) -> Option<&std::collections::HashMap<String, String>> {
+         self.inner.mysql_opts.connect_attributes.as_ref()
+@@ -1154,8 +1166,7 @@ impl Opts {
+             | CapabilityFlags::CLIENT_SECURE_CONNECTION
+             | CapabilityFlags::CLIENT_LONG_PASSWORD
+             | CapabilityFlags::CLIENT_TRANSACTIONS
+-            | CapabilityFlags::CLIENT_LOCAL_FILES
+-            | CapabilityFlags::CLIENT_MULTI_STATEMENTS
++            | CapabilityFlags::CLIENT_SESSION_TRACK
+             | CapabilityFlags::CLIENT_MULTI_RESULTS
+             | CapabilityFlags::CLIENT_PS_MULTI_RESULTS
+             | CapabilityFlags::CLIENT_DEPRECATE_EOF
+@@ -1212,6 +1223,7 @@ impl Default for MysqlOpts {
+             secure_auth: true,
+             client_found_rows: false,
+             enable_cleartext_plugin: false,
++            get_server_public_key: true,
+             connect_attributes: None,
+         }
+     }
+@@ -1562,6 +1574,16 @@ impl OptsBuilder {
+         self
+     }
+ 
++    /// Whether `caching_sha2_password` may ask the server for its RSA public key when it needs
++    /// the full password over a connection that is neither TLS nor a socket (defaults to `true`).
++    /// With `false` such a login fails with [`DriverError::ServerPublicKeyRefused`].
++    ///
++    /// [`DriverError::ServerPublicKeyRefused`]: crate::DriverError::ServerPublicKeyRefused
++    pub fn get_server_public_key(mut self, get_server_public_key: bool) -> Self {
++        self.opts.get_server_public_key = get_server_public_key;
++        self
++    }
++
+     /// Replaces connection attributes with the given map. See [`Opts::connect_attributes`].
+     pub fn connect_attributes(mut self, attrs: std::collections::HashMap<String, String>) -> Self {
+         self.opts.connect_attributes = Some(attrs);

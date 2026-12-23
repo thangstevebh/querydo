@@ -1,0 +1,15 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/sqlite/trigger.sql
+---
+── 1 · bytes 0..165
+create trigger audit after insert on items
+begin
+  insert into log values (new.id, case when new.qty > 0 then 'in' else 'out' end);
+  update stats set n = n + 1;
+end
+── 2 · bytes 167..232
+CREATE TEMP TRIGGER t2 BEFORE DELETE ON items BEGIN SELECT 1; END
+── 3 · bytes 234..242
+select 3

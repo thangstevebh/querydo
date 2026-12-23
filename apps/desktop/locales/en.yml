@@ -1,0 +1,2312 @@
+_version: 1
+
+menu_bar:
+  app: querydo
+  about: About querydo
+  settings: Settings…
+  services: Services
+  hide: Hide querydo
+  hide_others: Hide Others
+  show_all: Show All
+  quit: Quit querydo
+  file: File
+  new_tab: New Query Tab
+  new_connection: New Connection…
+  new_folder: New Folder
+  open_file: Open File…
+  save: Save
+  save_to_file: Save to File…
+  save_as: Save As…
+  export: Export Result…
+  export_tables: Export Tables…
+  copy_tables: Copy Tables To…
+  close_tab: Close Tab
+  edit: Edit
+  undo: Undo
+  redo: Redo
+  cut: Cut
+  copy: Copy
+  paste: Paste
+  select_all: Select All
+  add_row: Add Row
+  duplicate_row: Duplicate Row
+  delete_row: Delete Row
+  restore_row: Restore Row
+  find: Find…
+  find_next: Find Next
+  find_previous: Find Previous
+  replace: Replace…
+  format_sql: Format SQL
+  view: View
+  hide_sidebar: Hide Sidebar
+  show_sidebar: Show Sidebar
+  hide_results: Hide Results
+  show_results: Show Results
+  maximize_results: Maximize Results
+  restore_results: Restore Results
+  show_value_panel: Show Value Panel
+  hide_value_panel: Hide Value Panel
+  history: History
+  query: Query
+  run: Run
+  run_script: Run Script
+  cancel: Cancel
+  show_suggestions: Show Suggestions
+  auto_commit: Auto-commit
+  manual_commit: Manual Commit
+  commit: Commit
+  rollback: Rollback
+  connection: Connection
+  no_connection: No Connection
+  test: Test Connection
+  refresh: Refresh
+  disconnect: Disconnect
+  edit_connection: Edit Connection…
+  duplicate: Duplicate
+  move_to_folder: Move to Folder…
+  delete_connection: Delete Connection…
+  window: Window
+  minimize: Minimize
+  zoom: Zoom
+  maximize: Maximize
+  restore: Restore
+  next_tab: Next Tab
+  previous_tab: Previous Tab
+  help: Help
+  shortcuts: Keyboard Shortcuts
+
+settings:
+  title: Settings
+  page:
+    appearance: Appearance
+    editor: Editor
+    shortcuts: Keyboard Shortcuts
+  theme: Theme
+  theme_system: System
+  theme_light: Light
+  theme_dark: Dark
+  hint_theme: System follows the macOS appearance.
+  hint_theme_linux: System follows the light or dark style of the desktop.
+  hint_ui_font: For menus, buttons and lists. SQL and results use the Editor font.
+  pinned: QD_APPEARANCE=%{value} pins the theme while it is set.
+  font: Font
+  hint_font: The same fonts on every Mac.
+  default: Default
+  size: Size
+  hint_size: For SQL and results. Menus and buttons keep their size.
+  check_statements: Check statements
+  check_statements_lines: "Check\nstatements"
+  hint_check_statements: About a second after you stop typing, the server checks the statement at the cursor without running it. It sees the statement, and may write those with errors to its log.
+  preview: Preview
+  search_keys: Search commands or keys
+  hint_keys: Text fields also take the usual macOS editing keys. Shortcuts can't be changed in this version.
+  hint_keys_linux: Text fields also take the usual editing keys. Shortcuts can't be changed in this version.
+  no_match: No shortcuts match.
+  or: or
+  to: to
+  done: Done
+  not_saved: "Could not save the settings: %{reason}."
+
+shortcuts:
+  group:
+    general: General
+    tabs: Tabs
+    editor: Editor
+    results: Results
+    visual: Visual
+    schema_tree: Schema Tree
+    history: History
+    dialogs: Dialogs
+    lists: Lists and Menus
+  new_connection: New Connection…
+  open_file: Open File…
+  save: Save
+  save_as: Save to File…
+  history: History
+  settings: Settings…
+  quit: Quit querydo
+  hide_sidebar: Hide Sidebar
+  hide_app: Hide querydo
+  hide_others: Hide Others
+  minimize: Minimize
+  new_tab: New Query Tab
+  close_tab: Close Tab
+  next_tab: Next Tab
+  previous_tab: Previous Tab
+  go_to_tab: Go to Tab 1–8
+  last_tab: Go to Last Tab
+  run: Run
+  run_script: Run Script
+  cancel: Cancel
+  show_suggestions: Show Suggestions
+  format_sql: Format SQL
+  expand_field: Expand or Collapse WHERE, ORDER BY
+  find: Find
+  find_next: Find Next
+  find_previous: Find Previous
+  replace: Replace
+  replace_all: Replace All
+  copy_cells: Copy Cells
+  edit_cell: Edit Cell
+  set_null: Set to NULL
+  undo_edit: Undo Cell Edit
+  add_row: Add Row
+  duplicate_row: Duplicate Row
+  delete_row: Delete Row, Restore Row
+  export: Export…
+  hide_results: Hide Results
+  maximize_results: Maximize Results
+  find_in_results: Find in Results
+  value_panel: Value Panel
+  follow_foreign_key: Follow Foreign Key
+  back: Back
+  select_all_rows: Select All Rows
+  clear_selection: Clear Selection
+  extend_selection: Extend Selection
+  undo: Undo
+  redo: Redo
+  zoom_in: Zoom In
+  zoom_out: Zoom Out
+  zoom_actual: Actual Size
+  edit_picked: Edit Short Name, Join or Cell, Open Subquery
+  remove_picked: Remove Table, Join or Row
+  leave_picked: Cancel Drag, Clear Selection
+  next_cell: Next Cell
+  previous_cell: Previous Cell
+  outer_canvas: Back to Outer Canvas
+  move_up: Move Up
+  move_down: Move Down
+  expand: Expand
+  collapse: Collapse
+  open: Open
+  refresh: Refresh
+  copy_name: Copy Name
+  filter: Filter
+  delete: Delete
+  open_in_new_tab: Open in New Tab
+  default_button: Default Button
+  open_menu: Open Menu
+  first_item: First Item
+  last_item: Last Item
+  choose: Choose
+  close_menu: Close Menu
+  open_submenu: Open Submenu
+  close_submenu: Close Submenu
+  previous_choice: Previous Choice
+  next_choice: Next Choice
+  show_calendar: Show Calendar
+  previous_day: Previous Day
+  next_day: Next Day
+  previous_week: Previous Week
+  next_week: Next Week
+
+about:
+  version: Version %{version} (%{commit})
+  version_debug: Version %{version} (%{commit}, debug build)
+  built: Built %{date} for %{machine}
+  intel: Intel Macs
+  apple_silicon: Apple silicon Macs
+  linux_arm64: Linux on arm64
+  linux_x86_64: Linux on x86_64
+  licenses: Third-Party Licenses
+  licenses_off: In the packaged app only.
+  ok: OK
+
+toolbar:
+  show_sidebar: Show Sidebar
+  hide_sidebar: Hide Sidebar
+  choose_connection: Choose a connection
+  run: Run
+  run_script: Run Script
+  cancel: Cancel
+  new_connection: New Connection…
+  history: History
+
+connection:
+  title: Connections
+  none_yet: No connections yet.
+  new: New Connection
+  edit: Edit Connection
+  page:
+    general: General
+    ssh: SSH
+    tls: TLS
+  field:
+    type: Type
+    name: Name
+    host: Host
+    database: Database
+    user: User
+    password: Password
+    api_key: API key
+    file: File
+    folder: Folder
+    environment: Environment
+    read_only: Read-only
+    exact_floats: Exact FLOAT values
+    exact_floats_lines: "Exact FLOAT\nvalues"
+    ssh_host: SSH host
+    log_in_with: Log in with
+    key_file: Key file
+    passphrase: Passphrase
+    server: Server
+    jump_host: Jump host
+    path: Path
+    through: Through
+  way:
+    fields: Enter Details
+    config: Use ~/.ssh/config
+  auth:
+    password: Password
+    key: Private Key
+    agent: SSH Agent
+  placeholder:
+    default_database: The login's default database
+    key_file: ~/.ssh/id_ed25519
+    ca_file: macOS certificates
+    ca_file_linux: System certificates
+  hint:
+    keychain: Saved in the macOS Keychain.
+    keep_password: Leave empty to keep the password in the Keychain.
+    api_key: Saved in the macOS Keychain. Leave empty if the server needs none.
+    keep_api_key: Leave empty to keep the API key in the Keychain.
+    keychain_linux: Saved in the keyring.
+    api_key_linux: Saved in the keyring. Leave empty if the server needs none.
+    keep_api_key_linux: Leave empty to keep the API key in the keyring.
+    keep_password_linux: Leave empty to keep the password in the keyring.
+    file_exists: The file must already exist.
+    environment: Shown on tabs and in the toolbar.
+    read_only: Blocks writes from querydo. A read-only database account is still safer.
+    read_only_not_told: "querydo blocks statements that write. %{database} is not told, so a read-only login is the real guard."
+    only_reads: "querydo only reads from %{database}. It has no command that writes."
+    exact_floats: "Each new query that returns rows takes one more round trip to the server. Off: FLOAT columns show 6 digits, as the server sends them."
+    seen_from: As seen from %{ssh}.
+    seen_from_ssh: As seen from the SSH server.
+    ssh: Connect to the database through an SSH server.
+    agent: Uses the keys loaded in ssh-agent.
+    jump: Connect through another SSH server first.
+    ssh_name: A Host in ~/.ssh/config. querydo reads it again on every connect.
+    name_secret: Only when the server or the key asks for one. Saved in the macOS Keychain.
+    keep_name_secret: Leave empty to keep the password or passphrase in the Keychain.
+    passphrase: Saved in the macOS Keychain. Leave empty if the key has none.
+    keep_passphrase: Leave empty to keep the passphrase in the Keychain.
+    name_secret_linux: Only when the server or the key asks for one. Saved in the keyring.
+    keep_name_secret_linux: Leave empty to keep the password or passphrase in the keyring.
+    passphrase_linux: Saved in the keyring. Leave empty if the key has none.
+    keep_passphrase_linux: Leave empty to keep the passphrase in the keyring.
+    known_hosts: querydo checks the server's key against ~/.ssh/known_hosts and its own list, and asks before trusting a new server.
+  read_only_always: Always
+  no_environment: None
+  manage: Manage…
+  manage_environments: Manage Environments…
+  unchanged: Unchanged
+  "off": "Off"
+  via: "%{ssh} via %{jump}"
+  this_mac: This Mac
+  ssh_names: Names in ~/.ssh/config
+  no_ssh_config: No ~/.ssh/config on this Mac.
+  not_in_ssh_config: "%{name} is not in ~/.ssh/config. SSH uses it as the host name."
+  no_file: None
+  choose: Choose…
+  test: Test Connection
+  save: Save
+  save_untested: Save Without Testing
+  connecting: Connecting…
+  saving: Saving…
+  connected: Connected to %{product} %{version} in %{ms} ms.
+  connected_through: Connected to %{product} %{version} through %{ssh} in %{ms} ms.
+  tls_verified: "%{version}, certificate verified."
+  tls_not_checked: "%{version}, certificate not checked."
+  not_connected: "Could not connect: %{reason}."
+  not_saved: "Could not connect: %{reason}. Nothing was saved."
+  save_failed: "Could not save: %{reason}."
+  need_name: Enter a name.
+  need_file: Choose a file.
+  bad_port: The port is a number from 1 to 65535.
+  need_ssh_host: Enter the SSH host.
+  need_ssh_user: Enter the SSH user.
+  need_jump_host: Enter the jump host.
+  need_jump_user: Enter the user of the jump host.
+  need_ssh_name: Enter a name from ~/.ssh/config.
+  bad_ssh_name: "A name in ~/.ssh/config has no spaces, quotes, wildcards or shell characters, and does not start with -."
+  need_key_file: Choose the key file.
+  need_client_key: Choose the client key too.
+  need_client_cert: Choose the client certificate too.
+  no_store: "querydo has no folder for connections: set QD_CONFIG_DIR."
+  password_unreadable: "cannot read the saved password: %{error}"
+  ssh_secret_unreadable: "cannot read the saved SSH password or passphrase: %{error}"
+  ssh_secret_not_saved: "%{error}, and none is saved for %{name}"
+  key_changed: "ssh: the key of %{place} changed. The saved key is on line %{line} of %{file}"
+  key_revoked: "ssh: the key of %{place} is revoked on line %{line} of %{file}"
+  key_not_trusted: the SSH server's key was not trusted
+  engine_stopped: querydo is quitting
+
+tls:
+  mode: Mode
+  "off": "Off"
+  prefer: Prefer
+  require: Require
+  verify_ca: Verify CA
+  verify_full: Verify CA and host name
+  off_does: Not encrypted.
+  off_does_login: Only the sign-in is encrypted.
+  off_does_key: Not encrypted. The API key is sent as it is.
+  prefer_does: Encrypted when the server allows it. Certificate not checked.
+  require_does: Always encrypted. Certificate not checked.
+  verify_ca_does: Checks that a trusted CA signed the certificate.
+  verify_full_does: Also checks that the certificate is for this host.
+  saved_before: Saved before TLS was available. Choose a mode to turn it on.
+  default_local: Off by default for localhost.
+  default_remote: The default for hosts other than localhost.
+  unchecked: The server's certificate is not checked. Someone on the network could read or change what you send.
+  ca_file: CA file
+  ca_hint: Choose a file when the server uses its own CA, for example rds-global-bundle.pem.
+  client_cert: Client cert
+  client_key: Client key
+  client_hint: Only when the server asks for a client certificate.
+  no_client: Not available for %{database}.
+
+fix:
+  ssh_connect: Check the SSH host and port.
+  ssh_connect_through: The jump host is fine. Check the SSH host and port as seen from %{jump}.
+  jump_connect: Check the jump host and its port.
+  jump_fine: The jump host is fine. %{fix}
+  ssh_agent_through: The jump host is fine. Check the user and key of the SSH host.
+  check_ssh_config: Check this server in ~/.ssh/config.
+  certificate_file: Use a key without a certificate, or connect with ssh -L and use localhost.
+  pkcs11_provider: Use a key file, or connect with ssh -L and use localhost.
+  no_ssh_command: "~/.ssh/config needs the ssh command. Enter the details instead."
+  ssh_password: The server did not accept the password.
+  ssh_agent: The server accepted none of the keys loaded in ssh-agent.
+  passphrase_wrong: Type the passphrase of the key again.
+  key_unreadable: Choose the private key file.
+  key_refused: The server did not accept the key, or the passphrase is wrong.
+  ssh_channel: The SSH server may not allow port forwarding (AllowTcpForwarding).
+  database_through: Check the database host and port as seen from %{ssh}.
+  key_changed: Someone may be intercepting the connection, or the server was reinstalled. Ask the server's admin. If the new key is expected, delete line %{line} and connect again.
+  key_revoked: Someone may be intercepting the connection. Ask the server's admin.
+  type_passphrase: Type the passphrase of the key.
+  type_ssh_password: Type the password of the SSH login.
+  unknown_ca: macOS does not trust the CA that signed the server's certificate. Choose the CA file from the server's provider.
+  unknown_ca_linux: The system does not trust the CA that signed the server's certificate. Choose the CA file from the server's provider.
+  ca_not_signer: "%{file} did not sign the server's certificate. Choose the CA file from the server's provider."
+  use_name: Use %{name} as Host.
+  use_certificate_name: Use the host name the certificate is for as Host.
+  use_name_or_verify_ca: Use %{name} as Host, or choose Verify CA to skip the name check.
+  use_certificate_name_or_verify_ca: Use the host name the certificate is for, or choose Verify CA to skip the name check.
+  no_tls: Choose Off only on a network you trust.
+  old_certificate: Use Require, or give the server a version 3 certificate.
+  open_general: Open General Tab
+  open_ssh: Open SSH Tab
+  open_tls: Open TLS Tab
+  edit_jump_host: Edit Jump Host
+  edit_ssh_host: Edit SSH Host
+  enter_details: Enter Details
+  choose_ca: Choose CA File…
+  use_verify_ca: Use Verify CA
+  use_port: Use %{port}
+
+host_key:
+  title: Trust %{host}?
+  explanation: querydo has not connected to this SSH server before.
+  server: Server
+  through: Through
+  key: Key
+  fingerprint: Fingerprint
+  compare: Compare the fingerprint with the one from the server's admin. Trusting saves the key in querydo's known_hosts file.
+  trust: Trust and Connect
+
+menu:
+  new_tab: New Query Tab
+  edit: Edit…
+  test: Test Connection
+  disconnect: Disconnect
+  delete: Delete…
+  refresh: Refresh
+  sort_by_name: Sort by Name
+  sort_by_size: Sort by Size
+  open_table: Open Table
+  open_collection: Open Collection
+  no_sql: "%{database} has no SQL. Open a collection to read it."
+  open_properties: Open Properties
+  open_relation: Open %{relation}
+  select_rows: Select Rows
+  view_ddl: View DDL
+  copy_name: Copy Name
+  import_csv: Import CSV…
+  export_table: Export Table…
+  export_tables: Export Tables…
+  copy_table: Copy Table To…
+  copy_tables: Copy Tables To…
+  open: Open
+  rename: Rename…
+  save_to_file: Save to File…
+  delete_query: Delete Query…
+  new_connection: New Connection…
+  new_folder: New Folder
+  duplicate: Duplicate
+  move_to_folder: Move to Folder…
+  delete_folder: Delete Folder…
+  no_match: Nothing matches "%{text}".
+  no_connections: No connections match "%{text}".
+  no_columns: No columns match "%{text}".
+
+tree:
+  filter: Filter
+  loading: Loading…
+  empty: No tables or views.
+  retry: Retry
+  default: default
+  tables: Tables
+  views: Views
+  columns: Columns
+  constraints: Constraints
+  foreign_keys: Foreign Keys
+  references: References
+  indexes: Indexes
+  triggers: Triggers
+  unnamed: (unnamed)
+  primary: "primary · %{columns}"
+  unique: "unique · %{columns}"
+  check: check
+  points_to: "→ %{relation}"
+  not_validated: not validated
+  not_enforced: not enforced
+  disabled: disabled
+  unusable: not used by the server
+  vectors: Vectors
+  payload_indexes: Payload Indexes
+  vector_sparse: sparse
+  vector_many: "many × %{size}"
+  no_collections: No collections.
+  no_vectors: No vectors.
+  no_payload_indexes: No payload indexes.
+  collection_gone: "%{name} no longer exists. Refresh the connection to read the list again."
+  locked: Hidden from this account
+  triggers_hidden: "%{product} lists triggers only to accounts with the TRIGGER privilege on %{relation}. This account does not have it."
+  references_failed: "Could not read the references to %{relation}: %{reason}"
+  triggers_failed: "Could not read the triggers of %{relation}: %{reason}"
+  timed_out: Timed out after %{seconds} s.
+  lock_wait: "%{product} may be waiting for a lock held by a running ALTER TABLE."
+  gone: This table or view no longer exists. Refresh its schema to read the list again.
+  searching_loaded: Searching loaded schemas only.
+  queries: Queries
+  no_queries: No saved queries.
+  no_connection: No Connection
+  yesterday: Yesterday
+  query_changed: Changed %{time}
+  queries_in_use: The saved queries are open in another querydo window.
+  queries_unreadable: "Could not read the saved queries: %{reason}"
+  searching_loaded_one: Searching loaded schemas only. 1 schema is not loaded yet.
+  searching_loaded_some: Searching loaded schemas only. %{count} schemas are not loaded yet.
+  no_match: No loaded table, view or column matches.
+  no_connections: No connections.
+  new_folder: New Folder
+
+folder:
+  new: New Folder
+  new_numbered: New Folder %{number}
+  slash: A folder name cannot contain /.
+  dash: A folder name cannot start with -.
+  taken: "%{parent} already has a folder named %{name}."
+  taken_top: There is already a folder named %{name}.
+  connected: "%{count} connected: %{names}"
+  more: and %{count} more
+  one_connection: 1 connection
+  connections: "%{count} connections"
+  one_folder: 1 folder
+  folders: "%{count} folders"
+  and: "%{first} and %{second}"
+  failed: "Could not save the folder: %{reason}"
+
+duplicate:
+  failed: "Could not duplicate %{name}: %{reason}"
+  password_missing: "The password of %{name} was not copied: %{reason} Enter it here."
+  ssh_missing: "The SSH password or passphrase of %{name} was not copied: %{reason} Enter it here."
+  jump_missing: "The password or passphrase of the jump host of %{name} was not copied: %{reason} Enter it here."
+  denied: macOS did not let querydo read it.
+  denied_linux: The keyring did not let querydo read it.
+  gone: it is not in the Keychain.
+  gone_linux: it is not in the keyring.
+  ssh_tab: The SSH secret was not copied
+
+move_folder:
+  title: Move %{name}
+  many: "%{count} connections"
+  filter: Filter folders
+  no_folder: No Folder
+  new_folder: New Folder
+  move: Move
+  nothing: No folders match "%{text}".
+  failed: "Could not move: %{reason}"
+  moved: Moved %{what} to %{place}.
+  moved_top: Moved %{what} to the top level.
+  undo: Undo
+  undo_failed: "Could not undo the move: %{reason}"
+  folder_gone: the folder is no longer there.
+  connection_gone: a connection is no longer there.
+
+delete_folder:
+  title: Delete %{name}?
+  move_to: No connection is deleted. Its %{what} move to %{place}.
+  moves_to: No connection is deleted. Its %{what} moves to %{place}.
+  move_to_top: No connection is deleted. Its %{what} move to the top level.
+  moves_to_top: No connection is deleted. Its %{what} moves to the top level.
+  renamed: "%{parent} already has a folder named %{name}, so the one from %{folder} becomes %{new_name}."
+  renamed_top: There is already a folder named %{name} at the top level, so the one from %{folder} becomes %{new_name}.
+  confirm: Delete Folder
+  failed: "Could not delete %{name}: %{reason}"
+
+properties:
+  data: Data
+  properties: Properties
+  ddl: DDL
+  read_at: Read at %{at}
+  read_again: Read Again
+  retry: Retry
+  copy_to_new_tab: Copy to New Tab
+  definition: Definition
+  references_note: "other tables whose foreign keys point at %{relation}"
+  kind:
+    table: Table
+    view: View
+    materialized_view: Materialized View
+    foreign_table: Foreign Table
+  about_row: About 1 row
+  about_rows: About %{rows} rows
+  no_estimate: No row estimate
+  no_estimate_why: "%{database} keeps a row estimate only after ANALYZE."
+  size: "%{total} in all"
+  size_split: "%{total} in all: %{data} data, %{indexes} indexes"
+  no_size: Size not available
+  no_size_why: "%{database} reports sizes only when it is built with the dbstat table."
+  created: Created %{at}
+  modified: Modified %{at}
+  not_usable: not usable
+  rules_hidden: "%{product} hides the ON DELETE and ON UPDATE rules from this account."
+  definitions_hidden: "%{product} shows definitions only to accounts with the VIEW DEFINITION permission. This account does not have it."
+  what:
+    columns: the columns of %{relation}
+    constraints: the constraints of %{relation}
+    foreign_keys: the foreign keys of %{relation}
+    references: the references to %{relation}
+    indexes: the indexes of %{relation}
+    triggers: the triggers of %{relation}
+    ddl: the DDL of %{relation}
+  reading: Reading %{what}…
+  failed: "Could not read %{what}: %{reason}."
+  none:
+    columns: No columns.
+    constraints: No constraints.
+    foreign_keys: No foreign keys.
+    references: No other table points at %{relation}.
+    indexes: No indexes.
+    triggers: No triggers to show.
+  gone: "%{relation} no longer exists on %{name}. Refresh its schema in the sidebar to read the list again."
+  changed: Connection changed. Read again to see it as it is now.
+  column:
+    name: Name
+    key: Key
+    type: Type
+    length: Length
+    precision: Precision
+    scale: Scale
+    not_null: Not Null
+    auto: Auto
+    generated: Generated
+    default: Default
+    collation: Collation
+    comment: Comment
+    columns: Columns
+    definition: Definition
+    deferrable: Deferrable
+    status: Status
+    references: References
+    referenced_columns: Referenced Columns
+    on_delete: On Delete
+    on_update: On Update
+    table: Table
+    method: Method
+    include: Include
+    unique: Unique
+    where: Where
+    timing: Timing
+    events: Events
+    level: Level
+    enabled: Enabled
+    function: Function
+
+data:
+  where: WHERE
+  order_by: ORDER BY
+  open_in_editor: Open in SQL Editor
+  expand: Expand
+  collapse: Collapse
+  no_rows_where: No rows match this WHERE.
+  no_rows: This table has no rows.
+  read_only: Read only · %{table}
+  refused: "Table data only reads. The server refused: %{reason}"
+  cancelled: Cancelled before any row came. The grid shows the rows read before.
+  problem:
+    ends_where: "Only a condition fits in WHERE. The %{token} at character %{at} would end it and start another statement."
+    ends_order: "Only columns and directions fit in ORDER BY. The %{token} at character %{at} would end it and start another statement."
+    where_only: WHERE takes a condition only.
+    order_only: ORDER BY takes columns and directions only.
+    batches: "Rows load in batches as you scroll, so %{word} is not needed here."
+    clause: "%{word} at character %{at} starts another clause."
+    paren_open: The parenthesis at character %{at} is not closed.
+    paren_close: "The ) at character %{at} has no ( before it."
+    string: The string at character %{at} is not closed.
+    comment: The comment at character %{at} is not closed.
+    quoted: The quoted name at character %{at} is not closed.
+    executable: "The comment at character %{at} runs on the server, so it cannot go in %{field}."
+    not_a_read: With this text the statement would do more than read. Table data only reads.
+
+follow:
+  open: "Open %{relation} where %{condition}"
+  keys: "%{count} foreign keys: pick one"
+  edited: Save or revert the change first.
+  is_null: The value is NULL, so no row matches.
+  reading: Reading the keys of the table…
+  failed: "Could not read the keys: %{reason}"
+  heading: Follow Foreign Key
+  referencing: Show Referencing Rows
+  no_referencing: No other table points at this one.
+  referencing_null: The values these keys point at are NULL or edited.
+  new_row: Save the new row first.
+  unread_row: Run the query again to read the row first.
+  back_tip: "Back to %{tab}"
+
+table:
+  load: Load
+  not_loaded: "%{relation} is not loaded."
+  load_hint: Load connects to %{name} and reads it.
+  deleted: "%{name} was deleted. This tab keeps what it read, and does not open again."
+  no_connection: "The connection of this tab no longer exists."
+  tip: "%{relation} · %{namespace} on %{name}"
+
+collection:
+  waiting: Waiting for the first points.
+  no_points: This collection has no points.
+  cancelled_note: querydo stopped waiting. The server may still finish this request.
+  cancelled_shown: Cancelled after %{time}. The grid shows the points read before.
+  gone: "%{collection} no longer exists on %{name}."
+  gone_note: Refresh the connection to read the list again.
+  loaded: "%{points} points loaded"
+  loaded_more: "%{points} points loaded · scroll for more"
+  one_point: 1 point
+  points: "%{points} points"
+  points_cancelled: "%{points} points · cancelled"
+  points_capped: "%{points} points · memory limit reached"
+  points_closed: "%{points} points · closed"
+  cap_session: Stopped at this tab's 256 MB memory limit, with %{points} points loaded.
+  cap_app: Stopped at querydo's 1 GB memory limit, shared by all tabs, with %{points} points loaded. Close result tabs you no longer need, then run again.
+  tip: "%{collection} on %{name}"
+  kind: Collection
+  about_points: About %{points} points
+  about_one_point: About 1 point
+  status: Status %{status}
+  json: JSON
+  copy_json: Copy
+  no_vectors: No vectors.
+  no_indexes: No payload indexes.
+  no_indexes_note: Filters still work, but read more points. Sorting needs an index.
+  what: the properties of %{collection}
+  column:
+    name: Name
+    kind: Kind
+    size: Size
+    distance: Distance
+    key: Key
+    type: Type
+    points: Points
+  vector_kind:
+    dense: dense
+    sparse: sparse
+    multi: multivector
+
+similar:
+  find: Find Similar Points
+  all: All Points
+  to: Similar to point
+  vector: Vector
+  results: Results
+  exact: Exact
+  exact_tip: "Exact compares with every point. Off: %{database} searches its index, which is faster and can miss some."
+  higher: "%{distance}: a higher score is closer."
+  lower: "%{distance}: a lower score is closer."
+  in_order: Similar points come in the order of their score.
+  not_a_key: The score is not in the payload.
+  none: No other point to compare.
+  no_vectors: This collection has no vectors.
+  no_id: This row has no point id.
+  no_vector: Point %{point} has no %{vector} vector.
+  no_vector_other: Point %{point} has no %{vector} vector. Choose another vector.
+  no_vector_default: Point %{point} has no vector.
+  no_point: Point %{point} is no longer in this collection.
+  bad_results: Results takes a whole number from 1 to %{most}.
+
+delete:
+  title: Delete %{name}?
+  explanation: This removes the connection and its saved password, for querydo and qd. Open tabs keep their SQL.
+  confirm: Delete
+  failed: "Could not delete %{name}: %{reason}."
+  password_left: "Deleted %{name}, but its password stays in the Keychain: %{reason}."
+  password_left_linux: "Deleted %{name}, but its password stays in the keyring: %{reason}."
+  queries_one: Its query moves to No Connection.
+  queries: Its %{count} queries move to No Connection.
+
+delete_query:
+  title: Delete %{name}?
+  explanation: Its text is deleted, and its tab closes. History keeps the statements you ran.
+  connection: Connection
+  changed: Changed
+
+dialog:
+  cancel: Cancel
+
+tab:
+  draft: Query %{number}
+  new: New Query Tab
+  close: Close Tab
+  unsaved: Unsaved changes
+  edits: Edited cells not saved
+
+tab_group:
+  no_connection: No Connection
+  deleted: Deleted connection
+  deleted_about: "%{name} · Deleted"
+  tabs_one: "1 tab: %{names}"
+  tabs: "%{count} tabs: %{names}"
+  more: "%{names} and %{count} more"
+  close: Close Group
+  close_others: Close Other Groups
+
+close:
+  title: Close %{name}?
+  draft: This query is not saved to a file. Closing the tab deletes its text.
+  file: "%{name} has changes that are not saved to the file. Closing the tab discards them."
+  delete: Delete Query
+  discard: Discard Changes
+  save_as: Save As…
+  save: Save
+
+changed:
+  title: "%{name} changed on disk"
+  explanation: Another program changed this file after querydo opened it.
+  discards: Reloading discards your unsaved changes in this tab.
+  keep: Keep Mine
+  reload: Reload
+
+not_utf8:
+  title: Can't open %{name}
+  explanation: "querydo opens UTF-8 files only. Convert the file first, for example:"
+  command: iconv -f SHIFT_JIS -t UTF-8 %{name} > %{converted}
+  ok: OK
+
+notice:
+  deleted: This tab used %{name}, which was deleted. Choose a connection to run it.
+  deleted_unknown: This tab used a connection that was deleted. Choose a connection to run it.
+  in_use: querydo is already open in another window. Tabs in this window are not kept when you quit.
+  old_app: querydesk is still open. Quit querydesk first, then open querydo again. Tabs in this window are not kept when you quit.
+
+run:
+  command_affected: "%{tag} · %{rows} rows affected in %{time}."
+  command: "%{tag} · %{time}"
+  affected: "%{rows} rows affected in %{time}."
+  done: Done in %{time}.
+  error_code: "ERROR %{code}: %{message}."
+  error: "ERROR: %{message}."
+  lost: "Connection lost: %{reason}."
+
+script:
+  running: Running statement %{at} of %{total} · %{time}
+  done: "%{ran} of %{total} statements ran"
+  failed: "%{ran} of %{total} statements ran · 1 error"
+  cancelled: "%{ran} of %{total} statements ran · cancelled"
+  stopped: Script stopped at statement %{at} of %{total}.
+  stopped_one_committed: Script stopped at statement %{at} of %{total}. Statement %{statement} is already committed.
+  stopped_committed: Script stopped at statement %{at} of %{total}. Statements %{from}–%{to} are already committed.
+
+result:
+  result: Result
+  hide: Hide Results
+  show: Show Results
+  maximize: Maximize Results
+  restore: Restore Results
+  numbered: Result %{number}
+  messages: Messages
+  appear_here: Results appear here.
+  first_run: Add a connection, then press %{run} to run the statement at the cursor.
+  close: Close %{name}
+  pin: Pin Result
+  unpin: Unpin Result
+  pinned: Pinned
+  close_result: Close Result
+  close_others: Close Other Results
+  connecting: Connecting to %{name}…
+  connecting_through: Connecting to %{name} through %{ssh}…
+  waiting_connection: Waiting for the connection.
+  keychain: macOS may ask to let querydo use the password saved in the Keychain.
+  keychain_linux: The keyring may ask for its password before querydo can read the saved one.
+  running: Running · %{time}
+  waiting: Waiting for the first rows.
+  no_rows: This statement returns no rows.
+  loaded: "%{rows} rows loaded"
+  loaded_more: "%{rows} rows loaded · scroll for more"
+  rows: "%{rows} rows"
+  one_row: "1 row"
+  affected: "%{rows} rows affected"
+  done: Done
+  rows_cancelled: "%{rows} rows · cancelled"
+  rows_capped: "%{rows} rows · memory limit reached"
+  rows_closed: "%{rows} rows · closed"
+  cell: Row %{row} · %{column}
+  cancelled: Cancelled after %{time}. Showing the %{rows} rows loaded before that.
+  cancelled_none: Cancelled after %{time}.
+  cap_session: Stopped at this tab's 256 MB memory limit, with %{rows} rows loaded. Add a WHERE or LIMIT to read fewer rows.
+  cap_app: Stopped at querydo's 1 GB memory limit, shared by all tabs, with %{rows} rows loaded. Close result tabs you no longer need, then run again.
+  cap_export: Export… writes every row.
+  closed_idle: Closed after %{time} without scrolling, so the server can free the query. The %{rows} loaded rows stay here.
+  closed_idle_unknown: Closed after a while without scrolling, so the server can free the query. The %{rows} loaded rows stay here.
+  span:
+    second: 1 second
+    seconds: "%{count} seconds"
+    minute: 1 minute
+    minutes: "%{count} minutes"
+    hour: 1 hour
+    hours: "%{count} hours"
+  closed_statement: Closed when statement %{number} started. Showing the first %{rows} rows.
+  closed_set: Closed when result %{number} started. Showing the first %{rows} rows. Run Again runs the whole CALL again, including any changes it makes.
+  closed_save: Closed to save the edits. The %{rows} loaded rows stay here.
+  closed_export: Closed to export. The %{rows} loaded rows stay here.
+  at: Line %{line}, column %{column}.
+  run_again: Run Again
+  go_to_error: Go to Error
+  continue: Continue from Statement %{number}
+  copy: Copy
+  copy_headers: Copy with Headers
+
+messages:
+  connected: Connected to %{name}.
+  reconnected: Reconnected to %{name}.
+  connected_read_only: Connected to %{name}. The session is read-only.
+  reconnected_read_only: Reconnected to %{name}. The session is read-only.
+  connected_through: Connected to %{name} through %{ssh}.
+  reconnected_through: Reconnected to %{name} through %{ssh}.
+  connected_through_read_only: Connected to %{name} through %{ssh}. The session is read-only.
+  reconnected_through_read_only: Reconnected to %{name} through %{ssh}. The session is read-only.
+  settings_changed: Settings of %{name} changed. The next run opens a new session.
+  disconnected: "Disconnected from %{name}."
+
+status:
+  no_connection: No connection
+  not_connected: Not connected
+  connecting: Connecting…
+  connected: Connected
+  read_only: Read-only
+  plain_text: "Plain text: file over 1 MB"
+  open_failed: "Could not open %{name}: %{reason}."
+  save_failed: "Could not save %{name}: %{reason}."
+  query_unreadable: "Could not read %{name}: %{reason}."
+  queries_failed: "Could not save the queries: %{reason}."
+  position: Ln %{line}, Col %{column}
+  testing: Testing %{name}…
+  tested: "%{name}: %{message}"
+suggest:
+  keyword: keyword
+  table: table
+  view: view
+  materialized_view: materialized view
+  foreign_table: foreign table
+  subquery: subquery
+  schema: schema
+  database: database
+  not_null: not null
+  default: default %{value}
+  inserts: "%{note} · inserts %{text}"
+  quoted_keyword: "%{word} is a keyword, so the name is quoted."
+  quoted_capitals: The name has capitals, so it is quoted.
+  quoted_characters: The name has characters a bare name cannot have, so it is quoted.
+  keywords_only: "Keywords only: not connected to %{name} yet. Press %{keys} to connect and add table and column names."
+  connecting: "Keywords only while connecting to %{name}…"
+  connect_failed: "Couldn't connect to %{name}: %{reason}"
+  keys_after_read: The keys are known once points are read.
+  loading_names: Loading names…
+  loading_tables: Loading tables of %{of}…
+  loading_columns: Loading columns of %{of}…
+  failed_names: "Couldn't read the names: %{reason}"
+  failed_tables: "Couldn't read tables of %{of}: %{reason}"
+  failed_columns: "Couldn't read columns of %{of}: %{reason}"
+
+editor:
+  cut: Cut
+  copy: Copy
+  paste: Paste
+  format: Format SQL
+
+format:
+  formatted: Formatted %{done} of %{total} statements.
+  kept_one: "Line %{line} was left as is: formatting could change it."
+  kept_many: "Lines %{lines} and %{last} were left as is: formatting could change them."
+  no_connection: "Choose a connection first: formatting follows its database."
+
+history:
+  title: History
+  search: Search statements
+  all_connections: All connections
+  deleted: (deleted)
+  any_time: Any time
+  today: Today
+  yesterday: Yesterday
+  last_7_days: Last 7 days
+  last_30_days: Last 30 days
+  all_entries: All Entries
+  statements: Statements
+  imports: Imports
+  no_imports: No imports
+  no_imports_text: No imports match "%{text}"
+  copies: Table Copies
+  no_copies: No table copies
+  no_copies_text: No table copies match "%{text}"
+  collections: Collection Reads
+  no_collections: No collection reads
+  no_collections_text: No collection reads match "%{text}"
+  collection: Collection
+  similar: similar to point %{point}
+  vector: vector %{vector}
+  results: "%{results} results"
+  one_result: 1 result
+  exact: exact
+  filter: filter %{filter}
+  no_filter: No filter.
+  sort_ascending: sort %{key} ascending
+  sort_descending: sort %{key} descending
+  points: "%{points} points · %{time}"
+  one_point: "1 point · %{time}"
+  script: Script
+  rows: "%{rows} rows · %{time}"
+  one_row: "1 row · %{time}"
+  done: "Done · %{time}"
+  failed: "%{error} · %{time}"
+  error: Error
+  cancelled: "cancelled · %{time}"
+  password: "Statement not saved: it contains a password."
+  too_long: "Statement not saved: %{size}, over the 256 KB limit."
+  empty: No statements yet.
+  empty_hint: Statements you run in querydo appear here.
+  no_match_text: No statements match "%{text}"
+  no_match: No statements
+  on_name: " on %{name}"
+  in_today: " today"
+  in_7_days: " in the last 7 days"
+  in_30_days: " in the last 30 days"
+  search_any_time: Search Any Time
+  loading: Loading…
+  delete: Delete
+  clear: Clear History…
+  copy: Copy
+  insert: Insert at Cursor
+  open: Open in New Tab
+  open_collection: Open Collection
+  not_available: "History is not available: %{reason}."
+  not_saved: "History is not being saved: %{reason}."
+  disk_full: the disk is full
+  read_failed: "Could not read the history: %{reason}."
+  delete_failed: "Could not delete the statement: %{reason}."
+  clear_failed: "Could not clear the history: %{reason}."
+  clear_title_one: Clear history of %{name}?
+  clear_title_all: Clear all history?
+  clear_one: This deletes %{count} statements run on %{name}, from all dates. Other connections keep their history. You can't undo this.
+  clear_one_single: This deletes 1 statement run on %{name}, from all dates. Other connections keep their history. You can't undo this.
+  clear_all: This deletes all %{count} statements, from every connection and date. You can't undo this.
+  clear_all_single: This deletes 1 statement, the whole history. You can't undo this.
+  clear_confirm: Clear History
+
+safety:
+  not_run: Not run
+  blocked_one: "Read-only connection: querydo runs only statements that read. Line %{line} is %{what}, so nothing was sent to the server."
+  blocked_script: "Read-only connection: querydo runs only statements that read. Line %{line} is %{what}, so no statement of the script ran."
+  turns_off: "%{what} that turns read-only mode off"
+  not_a_read: not a statement that reads
+  a_statement: a statement
+  edit_connection: Edit Connection…
+  session_closed: Session closed
+  read_only_closed: "%{reason}. The next run opens a new read-only session."
+  read_only_failed: "Could not connect to %{name}: could not make the session read-only (%{reason}). querydo closed the connection; no statement ran."
+  refused: This connection is read-only in querydo.
+  cancelled: "Cancelled before running: no statement ran."
+  run_title: Run %{what}?
+  script_title_one: Run a script with 1 dangerous statement?
+  script_title: Run a script with %{count} dangerous statements?
+  script_explanation: "The script has %{count} statements and runs on **%{place}**. Nothing has run yet. Run Anyway runs all %{count} without asking again."
+  line: Line %{line}
+  go_to_line: Go to Line %{line}
+  run_anyway: Run Anyway
+  update: "This changes every row in **%{table}** on **%{place}**."
+  update_unnamed: "This changes every row in the table on **%{place}**."
+  delete: "This deletes every row in **%{table}** on **%{place}**."
+  delete_unnamed: "This deletes every row in the table on **%{place}**."
+  truncate: "This deletes every row in **%{table}** on **%{place}**."
+  truncate_unnamed: "This deletes every row in the table on **%{place}**."
+  drop_table: "This deletes the table **%{name}** and its data on **%{place}**."
+  drop_table_unnamed: "This deletes the table and its data on **%{place}**."
+  drop: "This deletes the %{object} **%{name}** on **%{place}**."
+  drop_unnamed: "This deletes the %{object} on **%{place}**."
+  drop_other: "This deletes **%{name}** on **%{place}**."
+  drop_other_unnamed: "This deletes what the statement names on **%{place}**."
+  alter_drop: "This drops %{what} of **%{name}** on **%{place}**."
+  alter_drop_unnamed: "This drops %{what} of the table on **%{place}**."
+  lost:
+    column: The column's data is lost.
+    partition: The partition's data is lost.
+  dropped:
+    column: a column
+    constraint: a constraint
+    partition: a partition
+    default: a default
+    primary_key: the primary key
+    other: part
+
+transaction:
+  auto_commit: Auto-commit
+  manual_commit: Manual commit
+  menu: Transactions
+  none_open: No open transaction
+  open: "Transaction open · %{statements} · %{time}"
+  rolls_back_in: "rolls back in %{time}"
+  failed: "Transaction failed · statements are ignored until Rollback"
+  lost: "Transaction lost · the connection dropped"
+  commit: Commit
+  rollback: Rollback
+  statement_one: 1 statement
+  statements: "%{count} statements"
+  minutes: "%{count} min"
+  committed: "Committed %{statements}."
+  rolled_back: "Rolled back %{statements}."
+  commit_rolled_back: "COMMIT rolled back the transaction: a statement in it had failed (%{statements})."
+  implicit_commit: "%{product} committed the open transaction (%{statements}) before %{verb}."
+  idle_rollback: "Rolled back %{statements} after %{after} with no statement running."
+  idle_environment: "%{environment} ends idle transactions after %{after}."
+  idle_no_environment: "Connections without an environment end idle transactions after %{after}."
+  deleted: "Rolled back %{statements}: %{name} was deleted."
+  lost_notice: "The connection was lost while a transaction was open. The server rolled back %{statements}. Run again to reconnect."
+  end_first: End the transaction first?
+  end_first_explanation: "%{tab} has an open transaction with %{statements} on **%{place}**. %{mode} starts after it ends."
+  close_title: "Close %{tab}?"
+  close_explanation_one: "%{tab} has an open transaction on **%{place}**: 1 statement, not committed. Closing the tab rolls it back."
+  close_explanation: "%{tab} has an open transaction on **%{place}**: %{statements}, not committed. Closing the tab rolls them back."
+  rollback_close: Rollback and Close
+  commit_close: Commit and Close
+  switch_title: "Switch %{tab} to %{to}?"
+  switch_explanation_one: "%{tab} has an open transaction on **%{place}**: 1 statement, not committed. Switching rolls it back."
+  switch_explanation: "%{tab} has an open transaction on **%{place}**: %{statements}, not committed. Switching rolls them back."
+  rollback_switch: Rollback and Switch
+  commit_switch: Commit and Switch
+  save_title: "Save %{name}?"
+  save_explanation: "%{tab} has an open transaction with %{statements}. Saving closes its session."
+  rollback_save: Rollback and Save
+  commit_save: Commit and Save
+  quit_title_one: Quit with 1 open transaction?
+  quit_title: "Quit with %{count} open transactions?"
+  quit_explanation_one: Quitting rolls it back. To keep the changes, cancel and commit it in its tab.
+  quit_explanation: Quitting rolls them back. To keep the changes, cancel and commit them in their tabs.
+  quit_row: "%{statements} · %{time}"
+  rollback_quit: Rollback All and Quit
+  disconnect_title: "Disconnect from %{name}?"
+  disconnect_explanation_one: "%{tab} has an open transaction on **%{place}**: 1 statement, not committed. Disconnecting rolls it back."
+  disconnect_explanation: "%{tab} has an open transaction on **%{place}**: %{statements}, not committed. Disconnecting rolls them back."
+  rollback_disconnect: Rollback and Disconnect
+  commit_disconnect: Commit and Disconnect
+
+disconnect:
+  connected: "Connected · %{users}"
+  tree: schema tree
+  more_tabs: "%{names} and %{count} more tabs"
+  click: Click to disconnect
+  through: Through %{ssh} (SSH)
+  through_shared: Through %{ssh} (SSH), shared with %{names}
+  not_connected: Not connected
+  explanation: Disconnecting rolls back open transactions and cancels running statements.
+  transaction: Transaction open
+  running: Running
+  disconnect: Disconnect
+
+reconnect:
+  title: "Connect to %{name}?"
+  run: "You disconnected from **%{name}**. Run connects again, then runs the statement."
+  run_script: "You disconnected from **%{name}**. Run Script connects again, then runs the script."
+  read: "You disconnected from **%{name}**. Run connects again, then reads the collection."
+  save: "You disconnected from **%{name}**. Save connects again, then shows the statements that save your edits."
+  connect_run: Connect and Run
+  connect_run_script: Connect and Run Script
+  connect_save: Connect and Save
+
+environments:
+  title: Environments
+  explanation: Environments label connections and set their safety defaults.
+  field:
+    name: Name
+    label: Label
+    color: Color
+    safety: Safety
+    timeouts: Timeouts
+  hint:
+    label: Shown in the toolbar. Up to 8 characters.
+    safety: You can still change Read-only on each connection.
+    idle_close: Closes results you stopped scrolling, so the server can free them.
+    idle_rollback: Rolls back a transaction left open with no statement running.
+  confirm: Confirm dangerous statements
+  read_only: Read-only for new connections
+  manual_commit: Manual commit
+  idle_close: Close idle results after
+  idle_rollback: End idle transactions after
+  never: Never
+  hour: 1 hour
+  hours: "%{count} hours"
+  minutes: "%{count} min"
+  seconds: "%{count} sec"
+  color:
+    red: Red
+    orange: Orange
+    amber: Amber
+    green: Green
+    teal: Teal
+    blue: Blue
+    purple: Purple
+    gray: Gray
+  add: Add
+  remove: Remove
+  new_name: New Environment
+  new_label: New
+  unreadable: "Could not read the environments: %{reason}."
+  not_saved: "Could not save the change: %{reason}."
+  delete_title: Delete the environment %{name}?
+  delete_one: "1 connection uses it: %{names}. The connection keeps its Read-only setting but loses the label and color. querydo still asks before dangerous statements on it."
+  delete_many: "%{count} connections use it: %{names}. They keep their Read-only setting but lose the label and color. querydo still asks before dangerous statements on them."
+  delete_more: "%{names} and %{count} more"
+  delete_confirm: Delete Environment
+
+edit:
+  editable: "%{table} · editable"
+  read_only: "Read-only: %{reason}"
+  read_only_connection: Read-only connection
+  no_schema: can't read the schema
+  row_changed: 1 row changed
+  rows_changed: "%{rows} rows changed"
+  cell: 1 cell
+  cells: "%{cells} cells"
+  discard: Discard
+  review: Review & Save…
+  discard_edits: Discard Edits
+  edit_cell: Edit Cell
+  set_null: Set to NULL
+  revert: Revert Cell
+  area_hint: "%{apply} apply · esc cancel"
+  apply: Apply
+  unsaved_title_one: Save changes to 1 row of %{table}?
+  unsaved_title: Save changes to %{rows} rows of %{table}?
+  unsaved_again: Running the query again replaces the result. Unsaved edits are lost.
+  unsaved_another: Running another statement replaces the result. Unsaved edits are lost.
+  unsaved_close: Closing the tab removes the result. Unsaved edits are lost.
+  unsaved_close_result: Closing the result removes it. Unsaved edits are lost.
+  quit_title: Quit with unsaved edits?
+  quit_explanation: Quitting discards them. To keep them, cancel and save them in their tabs.
+  quit_row_one: 1 row not saved
+  quit_row: "%{rows} rows not saved"
+  quit: Quit
+  review_title: Save changes to %{table}?
+  commits_one: "1 statement on **%{place}**, in one transaction. The statement must change exactly one row, or nothing is saved."
+  commits: "%{statements} on **%{place}**, in one transaction. Each must change exactly one row, or nothing is saved."
+  in_open: "%{statements} on **%{place}**, inside the open transaction. Commit stays yours."
+  leaves_open: "%{statements} on **%{place}**, in a new transaction. Commit stays yours."
+  copy_sql: Copy SQL
+  run_one: Run 1 Statement
+  run: Run %{count} Statements
+  saved_one: Saved 1 row of %{table} in %{time}. The grid shows the values the server stored.
+  saved: Saved %{rows} rows of %{table} in %{time}. The grid shows the values the server stored.
+  line_saved: 1 row updated
+  not_connected: "Can't save: the tab is not connected. Your edits are kept."
+  key: Primary key
+  add_row: Add Row
+  duplicate_row: Duplicate Row
+  delete_row: Delete Row
+  restore_row: Restore Row
+  delete_rows: Delete Rows
+  restore_rows: Restore Rows
+  new_row: 1 new row
+  new_rows: "%{rows} new rows"
+  row_to_delete: 1 row to delete
+  rows_to_delete: "%{rows} rows to delete"
+  too_many: "%{rows} rows to delete. One save deletes up to %{most}: use a DELETE statement in the editor for more."
+  deleted_row: "This row is marked to delete: Restore Row to edit it."
+  unread_row: "This row was saved but not read back: run the query again to edit it."
+  unread_delete: "This row was saved but not read back: run the query again to delete it."
+  auto_cell: "The server numbers %{column}, so it can't be typed."
+  generated_cell: "%{column} is computed, so it can't be edited."
+  unset_auto: auto
+  unset_generated: generated
+  unset_default: DEFAULT
+  unset_required: required
+  to_delete: "%{row}, to delete"
+  commits_rows: "%{statements} on **%{place}**, in one transaction."
+  reads_deleted_one: querydo first reads the row to delete again; if it changed, nothing is saved.
+  reads_deleted: "querydo first reads the %{rows} rows to delete again; if one changed, nothing is saved."
+  cascade: "Deleting rows of %{table} also deletes their rows in %{tables} (ON DELETE CASCADE). querydo can't tell how many."
+  and: "%{first} and %{last}"
+  saved_rows: "Saved %{table} in %{time}: %{rows}."
+  row_deleted: 1 row deleted
+  rows_deleted: "%{rows} rows deleted"
+  shows_stored: The grid shows the values the server stored.
+  unread_default: "%{db} gives no way to read it back, because its key comes from DEFAULT."
+  unread_null: "%{db} gives no way to read it back, because its key was typed as NULL."
+  unread_other: querydo could not read it back.
+  unread_some: "%{rows} could not be read back."
+  run_again: Run the query again to see what the server stored.
+  outside_it: It does not match the WHERE, so it leaves the grid at the next load.
+  outside_one: 1 new row does not match the WHERE, so it leaves the grid at the next load.
+  outside: "%{rows} do not match the WHERE, so they leave the grid at the next load."
+  line_deleted_one: 1 row deleted
+  line_deleted: "%{rows} rows deleted"
+  line_inserted: 1 row inserted
+selection:
+  rows: "**%{rows} rows** selected"
+  cells: "**%{cells} cells** selected"
+  sum: Sum
+  avg: Avg
+  count: Count
+  min: Min
+  max: Max
+  earliest: Earliest
+  latest: Latest
+  not_a_number: 1 not a number
+  not_numbers: "%{count} not numbers"
+  of_loaded: "of %{rows} loaded rows"
+  calculating: Calculating…
+  copy: Copy
+  export: Export Selection…
+  clear: Clear Selection
+export:
+  button: Export…
+  title: Export Result
+  subtitle: "%{tab} on **%{connection}**"
+  subtitle_result: "%{tab} · %{result} on **%{connection}**"
+  subtitle_selection: "%{rows} selected rows of %{of}"
+  rows: Rows
+  every_row: Every row of the result, not only the %{rows} selected
+  format: Format
+  csv: CSV
+  tsv: TSV
+  json: JSON
+  jsonl: JSON Lines
+  insert: SQL INSERT
+  delimiter: Delimiter
+  null_as: NULL as
+  null_hint: Leave empty to write nothing for NULL.
+  options: Options
+  header: Header row
+  bom: Byte order mark, for Excel
+  export: Export…
+  bad_delimiter: Use one ASCII character other than a double quote.
+  bad_csv_null: The NULL text cannot hold the delimiter, a double quote or a line break.
+  bad_tsv_null: The NULL text cannot hold a tab or a line break.
+  files: Files
+  gzip: Compress with gzip
+  split: Split every
+  split_rows: rows
+  bad_split_rows: Use a number of rows from %{fewest} to %{most}.
+  writes: Writes %{file}.
+  writes_split: Writes %{first}, %{second}, … next to the name you choose.
+  and: "%{names} and %{last}"
+  and_more: "%{names} and %{count} more"
+  to_files: "%{count} files, %{first} to %{last},"
+  left: "%{names} in that folder are from an earlier export. querydo left them as they are."
+  left_one: "%{name} in that folder is from an earlier export. querydo left it as it is."
+  table: Table
+  table_placeholder: schema.table
+  table_hint: The statements insert into this table. Change it to load the rows somewhere else.
+  table_needed: Name the table the statements insert into.
+  table_bad: "Write the table as table or schema.table; quote a name with spaces, as in %{example}."
+  one_row: One row per statement
+  one_row_hint: "Off: up to 1,000 rows in each INSERT."
+  not_one_table: This result does not come from one table, so every column is written, under the names it has here.
+  computed_one: "**%{name}** is a generated column, so the file leaves it out."
+  computed: "%{names} are generated columns, so the file leaves them out."
+  keeps: "**%{name}** keeps its values."
+  keeps_overriding: "**%{name}** keeps its values: the INSERT says OVERRIDING SYSTEM VALUE, and the file ends by moving the identity past the largest %{name}."
+  keeps_sequence: "**%{name}** keeps its values, and the file ends by moving its sequence past the largest %{name}."
+  keeps_identity_insert: "**%{name}** keeps its values: the file turns IDENTITY_INSERT on around the statements."
+  memory: All %{rows} rows are loaded. querydo writes them from memory; the query does not run again.
+  memory_one: 1 row is loaded. querydo writes it from memory; the query does not run again.
+  selection: querydo writes the %{rows} selected rows from memory, in the order they show; the query does not run again.
+  loaded: "%{rows} rows are loaded, and the result has more."
+  loaded_one: 1 row is loaded, and the result has more.
+  again: Export runs the query again on a new connection to **%{connection}** and writes every row to the file. You can keep working in this tab. Rows may differ from what you see.
+  again_transaction: Export runs the query again inside the open transaction on **%{connection}**. Run waits until the export ends.
+  again_session: This tab's session has run more than reads, such as SET or USE, so Export runs the query again on that session. Run waits until the export ends.
+  again_memory: This connection keeps its data in memory, so Export runs the query again on this tab's session. Run waits until the export ends.
+  changes: This statement changes data, so querydo won't run it again.
+  session_gone: The session that read this result is closed, so querydo won't run the query again.
+  writes_loaded: Export writes the %{rows} rows loaded.
+  writes_loaded_one: Export writes the 1 row loaded.
+  unsaved: "%{rows} rows have unsaved edits. The file has the values in the database."
+  unsaved_one: 1 row has unsaved edits. The file has the values in the database.
+  skipped_new_one: 1 new row is not saved, so the file leaves it out.
+  skipped_new: "%{rows} new rows are not saved, so the file leaves them out."
+  skipped_unread_one: "1 row saved but not read back is left out: run the query again to export it."
+  skipped_unread: "%{rows} rows saved but not read back are left out: run the query again to export them."
+  short_floats: "FLOAT columns will have 6 digits: Exact FLOAT values is off for this connection."
+  exporting: Exporting to %{file}
+  exporting_rows: Exporting to %{file} · %{rows} rows · %{size}
+  exporting_points: Exporting to %{file} · %{points} points · %{size}
+  of_rows: "%{done} of %{total} rows · %{size}"
+  of_points: "%{done} of %{total} points · %{size}"
+  done: Exported %{rows} rows (%{size}) to %{file} in %{time}.
+  done_one: Exported 1 row (%{size}) to %{file} in %{time}.
+  done_points: Exported %{points} points (%{size}) to %{file} in %{time}.
+  done_point: Exported 1 point (%{size}) to %{file} in %{time}.
+  cancelled: Export cancelled after %{rows} rows (%{size}). %{nothing}
+  cancelled_one: Export cancelled after 1 row (%{size}). %{nothing}
+  cancelled_points: Export cancelled after %{points} points (%{size}). %{nothing}
+  cancelled_point: Export cancelled after 1 point (%{size}). %{nothing}
+  cancelled_none: Export cancelled. %{nothing}
+  failed: "Export failed: %{reason} %{nothing}"
+  not_written: "%{file} was not written."
+  none_written: No file was written.
+  disk_full: the disk is full after %{size}
+  replace_title_one: "Replace %{file}?"
+  replace_one: "%{file} is in that folder already. The export replaces it."
+  replace_title: Replace files of an earlier export?
+  there: "%{names} are in that folder already."
+  there_one: "%{file} is in that folder already."
+  replace_numbers: The export replaces the files whose numbers it uses and leaves the others.
+  replace: Replace
+  same_file: Another export is writing %{file}. Choose another name, or wait until it ends.
+  under_way: Export to %{file} is under way in this tab.
+  show_in_finder: Show in Finder
+  show_in_finder_linux: Show in Folder
+
+export_points:
+  subtitle_selection: "%{points} selected points of %{of}"
+  points: Points
+  every: Every point of the collection, not only the %{points} selected
+  every_filter: Every point of this filter, not only the %{points} selected
+  every_similar: Every similar point, not only the %{points} selected
+  vectors: Vectors
+  vectors_hint: One more column, vector, as JSON. The file can be many times larger.
+  vectors_similar: Similar points are written as they show, without vectors.
+  vectors_selection: Selected points are written as they show, without vectors.
+  vectors_deleted: The connection was deleted, so querydo can't read the vectors.
+  no_vectors: This collection has no vectors.
+  memory: All %{points} points are loaded. querydo writes them from memory and does not read the collection again.
+  memory_one: 1 point is loaded. querydo writes it from memory and does not read the collection again.
+  loaded: "%{points} points are loaded, and the collection has more."
+  loaded_one: 1 point is loaded, and the collection has more.
+  without_vectors: The points are loaded without their vectors.
+  again: Export reads every point of the collection again and writes it to the file. Points may differ from what you see.
+  again_filter: Export reads every point of this filter again and writes it to the file. Points may differ from what you see.
+  deleted: The connection was deleted, so querydo can't read the other points. Export writes the %{points} points loaded.
+  deleted_one: The connection was deleted, so querydo can't read the other points. Export writes the 1 point loaded.
+  selection: querydo writes the %{points} selected points from memory, in the order they show.
+  similar: querydo writes the %{points} similar points from memory, in the order they show.
+  similar_one: querydo writes the 1 similar point from memory.
+  left_out: "%{points} points have no number in **%{key}**, so the file leaves them out. Clear the sort to export them too."
+  left_out_one: 1 point has no number in **%{key}**, so the file leaves it out. Clear the sort to export it too.
+  left_out_date: "%{points} points have no date in **%{key}**, so the file leaves them out. Clear the sort to export them too."
+  left_out_one_date: 1 point has no date in **%{key}**, so the file leaves it out. Clear the sort to export it too.
+
+export_tables:
+  title: Export Tables
+  subtitle: From **%{connection}**
+  schema: Schema
+  all_schemas: All schemas
+  tables: Tables
+  filter: Filter tables
+  all: All
+  none: None
+  reading: Reading the tables…
+  not_connected: "Could not connect to %{connection}: %{reason}"
+  not_read: "The tables could not be read: %{reason}"
+  view: view
+  materialized_view: materialized view
+  foreign_table: foreign table
+  replaces: "%{file} · replaces a file"
+  count: "%{ticked} of %{total} tables and views"
+  folder: Folder
+  folder_gone: This folder is not there. Choose another one.
+  splits: Writes %{first}, %{second}, … for each table.
+  replaced_one: "1 file in this folder will be replaced: %{names}."
+  replaced: "%{count} files in this folder will be replaced: %{names}."
+  computed: Columns the database computes are left out of the INSERT statements.
+  own_moment: "Each table is read on its own, up to 4 at a time. Rows written while the export runs can make the files disagree: one may refer to rows another does not have."
+  columns_failed: "The columns of the tables could not be read: %{reason}"
+  same_file: Another export is writing %{file}. Choose another folder, or wait until it ends.
+  starting: Checking the folder…
+  export_none: Export Tables
+  export_one: Export 1 Table
+  export: Export %{count} Tables
+  running: Exporting %{count} tables from %{connection}
+  running_one: Exporting 1 table from %{connection}
+  connecting: Connecting to %{connection}…
+  progress: "%{done} of %{total} done"
+  failed: "%{count} failed"
+  to_folder: to %{folder}
+  rows: "%{rows} rows"
+  rows_one: 1 row
+  files: "%{count} files"
+  stopped: not written
+  awake: The Mac stays awake until the export ends. Closing the lid still puts it to sleep.
+  cancel: Cancel
+  cancelling: Cancelling…
+  background: Run in Background
+  close: Close
+  ended: Exported %{count} tables from %{connection}
+  ended_one: Exported 1 table from %{connection}
+  ended_some: Exported %{done} of %{total} tables from %{connection}
+  ended_cancelled: Export cancelled
+  ended_failed: Export stopped
+  in_time: in %{time}
+  toast_running: Exporting tables from %{connection} · %{done} of %{total}
+  toast_done: Exported %{count} tables from %{connection} to %{folder} in %{time}.
+  toast_done_one: Exported 1 table from %{connection} to %{folder} in %{time}.
+  toast_some: Exported %{done} of %{total} tables from %{connection}. %{failed} failed.
+  cancelled: "Export cancelled. %{written}"
+  stopped_by: "Export stopped: %{reason}. %{written}"
+  disk_full: the disk is full
+  written_none: No table was written.
+  written_one: "1 table was written; %{rest}"
+  written: "%{count} tables were written; %{rest}"
+  not_one: "%{names} was not."
+  not_some: "%{names} were not."
+  quit_title: Quit while %{count} tables are exporting?
+  quit_title_one: Quit while 1 table is exporting?
+  quit_explanation: The export stops. Tables already written keep their files; the others leave nothing.
+  quit_both_explanation: The exports stop. Tables already written keep their files; nothing else is written.
+  quit_result_title_one: Quit while an export is running?
+  quit_result_title: Quit while %{count} exports are running?
+  quit_result_explanation_one: The export stops, and its file is not written.
+  quit_result_explanation: The exports stop, and their files are not written.
+  quit_row: "%{done} of %{total} tables exported"
+  quit_result_row: exporting to %{file}
+  busy: Tables are being exported.
+
+copy_tables:
+  title: Copy Tables
+  schema: Schema
+  copy_to: Copy to
+  into_schema: Into schema
+  choose_connection: Choose a connection
+  no_other_schema: No other schema in %{connection}
+  tables: Tables
+  filter: Filter tables
+  reading: Reading the tables…
+  not_read: "The tables could not be read: %{reason}"
+  not_connected: "Could not connect to %{connection}: %{reason}"
+  not_checked: "The tables could not be checked in %{connection}: %{reason}"
+  count: "%{ticked} of %{total} tables"
+  checking: "checking %{connection}…"
+  same_connection: "The connection you copy from: choose another schema."
+  only_kind: Only %{kind} connections are listed.
+  no_other: There is no other %{kind} connection to copy to. Add one in the sidebar.
+  new_table: new table
+  empty_table: empty table
+  columns_differ_one: empty table · 1 column differs
+  columns_differ: empty table · %{count} columns differ
+  no_column: empty table · no column in common
+  has_rows: has rows
+  view_named: a view has this name
+  materialized_view_named: a materialized view has this name
+  foreign_table_named: a foreign table has this name
+  table_named: a table has this name
+  cannot_create: cannot be created
+  cannot_read: cannot be read
+  gone_since: no longer in the source
+  differ_tip: "%{parts}."
+  left_one: "%{names} is not there, so its values stay behind"
+  left_many: "%{names} are not there, so their values stay behind"
+  defaulted_one: "%{names} is only there and takes its default"
+  defaulted_many: "%{names} are only there and take their default"
+  rows_one_named: "%{names} has rows in **%{connection}**. querydo copies only into tables that are new or empty. To copy it, delete its rows there or drop it first."
+  rows_many_named: "%{names} have rows in **%{connection}**. querydo copies only into tables that are new or empty. To copy these %{count}, delete their rows there or drop them first."
+  rows_two_named: "%{names} have rows in **%{connection}**. querydo copies only into tables that are new or empty. To copy these two, delete their rows there or drop them first."
+  rows_every: "Every table here has rows in **%{connection}**. querydo copies only into tables that are new or empty. Delete their rows there or drop them first."
+  differ_one: "%{table} has other columns in **%{connection}**: %{parts}."
+  differ_many: "%{names} have other columns in **%{connection}**. Point at a row to see which."
+  partitioned_one: "%{names} is partitioned: in **%{connection}** it is a plain table with the rows of every partition."
+  partitioned_many: "%{names} are partitioned: in **%{connection}** each is a plain table with the rows of every partition."
+  versions_one: "%{names} keeps old versions of its rows: in **%{connection}** it is a plain table with the current rows only."
+  versions_many: "%{names} keep old versions of their rows: in **%{connection}** each is a plain table with the current rows only."
+  missing_key: "%{table} will have no foreign key %{key}: %{relation} is not in **%{connection}** and is not copied."
+  missing_keys: "%{count} foreign keys will not be made, as the tables they point at are not in **%{connection}** and are not copied: %{names}."
+  own_moment: "Each table is read on its own, up to 4 at a time. Rows written while the copy runs can make the tables disagree: one may refer to rows another does not have."
+  own_moment_one: "Each table is read on its own, one at a time. Rows written while the copy runs can make the tables disagree: one may refer to rows another does not have."
+  copy_none: Copy Tables
+  copy_one: Copy 1 Table
+  copy: Copy %{count} Tables
+  running: Copying %{count} tables from %{from} to %{to}
+  running_one: Copying 1 table from %{from} to %{to}
+  connecting: Connecting to %{from} and %{to}…
+  progress: "%{done} of %{total} done"
+  failed: "%{count} failed"
+  into: into %{schema}
+  adding_keys: adding foreign keys
+  in_time: in %{time}
+  rows: "%{rows} rows"
+  rows_one: 1 row
+  creating: creating the table
+  adding_indexes: adding indexes
+  not_copied: not copied
+  has_rows_now: it has rows now, so nothing was copied into it
+  gone: it is no longer in the source
+  awake: The Mac stays awake until the copy ends. Closing the lid still puts it to sleep.
+  cancel: Cancel
+  cancelling: Cancelling…
+  background: Run in Background
+  close: Close
+  show_in_tree: Show in Tree
+  ended: Copied %{count} tables from %{from} to %{to}
+  ended_one: Copied 1 table from %{from} to %{to}
+  ended_some: Copied %{done} of %{total} tables from %{from} to %{to}
+  ended_cancelled: Copy cancelled
+  ended_failed: Copy stopped
+  no_key: "%{table} has no foreign key %{name}: %{reason}."
+  no_index: "%{table} has no index %{name}: %{reason}."
+  no_check: "%{table} has no check %{name}: %{reason}."
+  more_missing: "%{count} more indexes, checks or foreign keys are missing: %{names}."
+  toast_running: Copying tables from %{from} to %{to} · %{done} of %{total}
+  toast_done: Copied %{count} tables from %{from} to %{to} in %{time}.
+  toast_done_one: Copied 1 table from %{from} to %{to} in %{time}.
+  toast_some: Copied %{done} of %{total} tables from %{from} to %{to}. %{failed} failed.
+  cancelled: "Copy cancelled. %{copied}"
+  lost: "Copy stopped: the connection to %{connection} was lost. %{copied}"
+  lost_error: the connection to %{connection} was lost
+  stopped_by: "Copy stopped: could not connect to %{connection}: %{reason}. %{copied}"
+  engine_stopped: "Copy stopped: %{reason}. %{copied}"
+  copied_none: No table was copied.
+  copied_one: "1 table was copied; %{rest}"
+  copied: "%{count} tables were copied; %{rest}"
+  not_one: "%{names} was not."
+  not_some: "%{names} were not."
+  quit_title: Quit while %{count} tables are copying?
+  quit_title_one: Quit while 1 table is copying?
+  quit_explanation: The copy stops. Tables already copied stay; the rows of the others are not kept.
+  quit_both_explanation: The copy and the exports stop. Tables already copied stay; nothing else is written.
+  quit_place: "%{from} to %{to}"
+  quit_row: "%{done} of %{total} tables copied"
+  history: "-- Copy %{count} tables from %{from} (%{schema}) into %{into}: %{names}"
+  history_one: "-- Copy 1 table from %{from} (%{schema}) into %{into}: %{names}"
+  history_rows: "%{rows} rows"
+  history_one_row: 1 row
+  history_failed: "%{count} failed"
+  busy: Tables are being copied.
+
+import:
+  title: Import into %{table}
+  subtitle: "%{connection} · %{namespace}.%{table}"
+  one_transaction: "The whole file is one transaction: if a row fails, nothing is imported."
+  file: File
+  choose: Choose…
+  reading: Reading the file…
+  file_size: "%{size} · UTF-8"
+  not_utf8_hint: Not UTF-8
+  empty: "%{file} has no rows."
+  unreadable: "Cannot read the file: %{reason}"
+  not_utf8: "querydo imports UTF-8 files only. Convert the file first, for example:"
+  table_gone: the table no longer exists
+  columns_failed: "Could not read the columns of %{table}: %{reason}."
+  delimiter: Delimiter
+  comma: Comma
+  semicolon: Semicolon
+  tab: Tab
+  pipe: Pipe
+  detected: Detected from the file.
+  first_row: First row
+  column_names: Column names
+  null_text: NULL text
+  null_none: None
+  null_hint: 'Empty cells are NULL. Cells with this text are NULL too. "" is an empty string.'
+  line: Line
+  skip: Skip
+  absent_one: "%{names} is not a column of %{table}, so it is skipped."
+  absent_many: "%{names} are not columns of %{table}, so they are skipped."
+  skipped_one: "%{names} is skipped."
+  skipped_many: "%{names} are skipped."
+  defaulted_one: "%{names} is not in the file and gets its default."
+  defaulted_many: "%{names} are not in the file and get their defaults."
+  no_columns: "No column of the file goes to a column of %{table}: choose one above."
+  binary: "%{column} is a binary column (%{type_name}); querydo does not import into it. Choose Skip for it."
+  twice: "Two columns of the file go to %{column}: choose Skip for one of them."
+  unknown: "%{column} is not a column of %{table}."
+  import: Import
+  rows_sent: "%{rows} rows sent"
+  one_row_sent: 1 row sent
+  nothing_committed: Nothing is committed until the last row is in.
+  cancel_import: Cancel Import
+  cancelling: Cancelling…
+  done: "Imported %{rows} rows into %{table} in %{time}."
+  done_one: "Imported 1 row into %{table} in %{time}."
+  skipped_columns_one: "1 column skipped: %{names}."
+  skipped_columns: "%{count} columns skipped: %{names}."
+  select_rows: Select Rows
+  done_button: Done
+  stopped_at: "Import stopped at line %{line}. Nothing was imported: %{table} is unchanged."
+  stopped: "Import stopped. Nothing was imported: %{table} is unchanged."
+  not_connected: "Could not connect to %{connection}: %{reason}. Nothing was imported."
+  cancelled: "Import cancelled after %{rows} rows. %{table} is unchanged."
+  cancelled_one: "Import cancelled after 1 row. %{table} is unchanged."
+  cancelled_none: "Import cancelled. %{table} is unchanged."
+  column: Column
+  value: Value
+  server: Server
+  cells: "%{cells} cells, expected %{expected}"
+  not_utf8_line: the text is not UTF-8
+  unclosed: a quote is not closed by the end of the file
+  not_sent: not sent
+  copy_error: Copy Error
+  back: Back
+  close: Close
+  history: "-- Import %{file} into %{table}"
+  history_rows: "-- Import %{file} into %{table} · %{rows} rows"
+  history_one_row: "-- Import %{file} into %{table} · 1 row"
+
+toast:
+  show: Show
+  cancel: Cancel
+  cancelling: Cancelling…
+  close: Close
+  show_tab: Show Tab
+  copied_rows: "Copied %{rows} rows."
+  copied_row: Copied 1 row.
+  copied_cell: Copied 1 cell.
+  copied_cells: "Copied %{cells} cells."
+  copied_figure: "Copied %{figure}"
+  copied_name: Copied the name.
+  copied_json: Copied the JSON.
+  copied_statement: Copied the statement.
+  copied_value: Copied the value.
+  copied_values: "Copied %{count} values."
+  copied_one_value: Copied 1 value.
+  copied_loaded_values: "Copied the %{count} loaded values. The result has more rows on the server."
+  copied_one_loaded_value: Copied the 1 loaded value. The result has more rows on the server.
+  saved_query: Saved %{name} in %{place} › Queries.
+  saved_copy: Saved a copy of %{name} to %{file}.
+  finished: "%{tab} finished in %{time}: %{outcome}."
+  failed: "%{tab} failed: %{reason}"
+
+sort:
+  ascending: Sort Ascending
+  descending: Sort Descending
+  clear: Clear Sort
+  clear_all: Clear All
+  sorting: Sorting…
+  select_column: Select Column
+  copy_column: Copy Column
+  copy_name: Copy Name
+  chip_ascending: "%{column} ascending"
+  chip_descending: "%{column} descending"
+  remove: Remove %{column} from the sort
+  load_more: Load 1,000 More
+
+pin:
+  pin: Pin Column
+  unpin: Unpin Column
+  no_room: Pinned columns would take more than half the grid.
+
+filter:
+  filter: Filter…
+  clear_filter: Clear Filter
+  filtering: Filtering…
+  apply: Apply
+  cancel: Cancel
+  clear: Clear
+  match_case: Match case
+  and: and
+  value: Value
+  low: First value
+  high: Second value
+  op: Comparison
+  both_ends: Both ends included.
+  both_ends_zoned: "Both ends included. Times are in %{offset}, as the values."
+  equals: equals
+  not_equals: does not equal
+  contains: contains
+  not_contains: does not contain
+  starts_with: starts with
+  ends_with: ends with
+  greater: is greater than
+  at_least: is greater than or equal to
+  less: is less than
+  at_most: is less than or equal to
+  between: is between
+  empty: is empty
+  not_empty: is not empty
+  "null": is NULL
+  not_null: is not NULL
+  "true": is true
+  "false": is false
+  not_number: Not a number.
+  not_time: "Not a time: write it as HH:MM:SS."
+  over: The first value is over the second.
+  chip_contains: "%{column} contains %{value}"
+  chip_not_contains: "%{column} does not contain %{value}"
+  chip_starts_with: "%{column} starts with %{value}"
+  chip_ends_with: "%{column} ends with %{value}"
+  chip_between: "%{column} between %{low} and %{high}"
+  chip_empty: "%{column} is empty"
+  chip_not_empty: "%{column} is not empty"
+  chip_null: "%{column} is NULL"
+  chip_not_null: "%{column} is not NULL"
+  chip_true: "%{column} is true"
+  chip_false: "%{column} is false"
+  chip_match_case: "%{filter}, match case"
+  remove: Remove the filter on %{column}
+  kept_one: 1 edited row kept in view
+  kept: "%{rows} edited rows kept in view"
+  of_loaded: "%{shown} of %{rows} loaded rows"
+  of_rows: "%{shown} of %{rows} rows"
+
+point_filter:
+  one_of: is one of
+  none_of: is none of
+  contains_words: contains words
+  has: has
+  has_not: does not have
+  has_any: has any of
+  not_id: "Not a point id: a whole number or a UUID."
+  words_note: Whole words, in any order. Capital letters do not matter.
+  letters_note: The same letters, with the same capitals.
+  without_key: Includes points without %{key}.
+  has_note: Finds points where one of the values is %{value}.
+  both_ends_date: Both ends included. A date alone means 00:00 UTC.
+  date_note: A date alone means 00:00 UTC.
+  chip_equals: "%{key} = %{value}"
+  chip_not_equals: "%{key} != %{value}"
+  chip_one_of: "%{key} in (%{values})"
+  chip_none_of: "%{key} not in (%{values})"
+  chip_contains: "%{key} %{op} %{value}"
+  chip_has: "%{key} has %{value}"
+  chip_has_not: "%{key} does not have %{value}"
+  chip_has_any: "%{key} has any of (%{values})"
+  chip_between: "%{key} between %{low} and %{high}"
+  chip_range: "%{key} %{range}"
+  add_condition: Add Condition
+  add_value: Add Value
+  key: Key
+  use_key: Use %{key} as a key
+  quote: "%{database} cannot filter by a key with a double quote in its name."
+  not_a_column: "%{key} is not a column here, so choose its type."
+  kind_unknown: "The points loaded do not show what %{key} holds, so choose its type."
+  kind_text: Text
+  kind_number: Number
+  kind_date: Date
+  kind_bool: True/False
+  remove: Remove %{condition}
+  filter_word: FILTER
+  all_of: All of
+  any_of: Any of
+  form: Form
+  json: JSON
+  form_after_load: The form shows this filter once the collection is loaded.
+  json_levels: The form has one level of conditions. This filter has more, so edit it here or clear it.
+  json_condition: The form has no field for %{condition}, so edit it here or clear it.
+  json_bad: "Not valid JSON: %{message} at character %{column}. Nothing was sent."
+  json_bad_line: "Not valid JSON: %{message} at line %{line}, character %{column}. Nothing was sent."
+  not_object: The filter is not a JSON object. Nothing was sent.
+  outside_after: "The filter is one JSON object. Remove what is after its closing }."
+  outside_before: "The filter is one JSON object. Remove what is before its opening {."
+  outside_both: "The filter is one JSON object. Remove what is before its opening { and after its closing }."
+  nothing_sent: Nothing was sent.
+  refused: "%{database} refused the filter: %{reason}"
+  no_match: No points match this filter.
+  sort_id: Without a sort, points come in id order.
+  sort_kind: "%{database} sorts only by a number or date key that has an index. %{key} has a %{kind} index."
+  sort_no_index: "%{database} sorts only by a number or date key that has an index. %{key} has no index."
+  left_out: "%{points} points have no number in %{key}. Sorted by it, they are not in the list."
+  left_out_one: 1 point has no number in %{key}. Sorted by it, it is not in the list.
+  left_out_date: "%{points} points have no date in %{key}. Sorted by it, they are not in the list."
+  left_out_one_date: 1 point has no date in %{key}. Sorted by it, it is not in the list.
+  ties: Stopped after %{most} points with the same %{key}. Add a condition to read the others.
+
+date_picker:
+  form_date: "Not a date: write it as YYYY-MM-DD."
+  form_date_time: "Not a date: write it as YYYY-MM-DD HH:MM:SS."
+  form_zoned: "Not a date: write it as YYYY-MM-DD HH:MM:SS +07:00."
+  year: "Not a date: the year is 1 to 9999."
+  month: "Not a date: the month is 1 to 12."
+  day: "Not a date: the day is 1 to 31."
+  day_of_month: "Not a date: %{month} %{year} has %{days} days."
+  hour: "Not a time: the hour is 0 to 23."
+  minute: "Not a time: the minute is 0 to 59."
+  second: "Not a time: the second is 0 to 59."
+  offset: "Not an offset: write it as +07:00."
+  open: Show Calendar
+  previous_month: Previous Month
+  next_month: Next Month
+  month_head: "%{month} %{year}"
+  day_label: "%{weekday}, %{month} %{day}, %{year}"
+  today_note: Today
+  other_month_note: Another month
+  time: Time
+  now: Now
+  today: Today
+  clear: Clear
+  done: Done
+  months:
+    january: January
+    february: February
+    march: March
+    april: April
+    may: May
+    june: June
+    july: July
+    august: August
+    september: September
+    october: October
+    november: November
+    december: December
+  weekdays:
+    mo: Mo
+    tu: Tu
+    we: We
+    th: Th
+    fr: Fr
+    sa: Sa
+    su: Su
+  days:
+    monday: Monday
+    tuesday: Tuesday
+    wednesday: Wednesday
+    thursday: Thursday
+    friday: Friday
+    saturday: Saturday
+    sunday: Sunday
+
+find:
+  placeholder: Find
+  replace_placeholder: Replace
+  count: "%{at} of %{of}"
+  none: No results
+  replaced: Replaced %{count}
+  counting: Counting…
+  loaded_rows: In the %{rows} loaded rows
+  match_case: Match Case
+  whole_word: Match Whole Word
+  regex: Use Regular Expression
+  in_selection: Find in Selection
+  select_first: Select text in the editor first.
+  previous: Previous Match
+  next: Next Match
+  replace: Replace
+  replace_all: Replace All
+  close: Close
+  invalid:
+    group_unclosed: "The pattern is not valid: a group is not closed."
+    group_unopened: "The pattern is not valid: a ) has no ( before it."
+    class_unclosed: "The pattern is not valid: a [ is not closed."
+    class_range: "The pattern is not valid: a range in [ ] goes backwards."
+    nothing_to_repeat: "The pattern is not valid: *, + or ? has nothing before it to repeat."
+    count: "The pattern is not valid: a {…} count is not valid."
+    ends_with_escape: "The pattern is not valid: it ends with a lone \\."
+    unknown_escape: "The pattern is not valid: it has an escape that is not known."
+    group_name: "The pattern is not valid: a group name is not valid."
+    backreference: "The pattern is not valid: back-references such as \\1 are not supported."
+    look_around: "The pattern is not valid: look-around such as (?=…) is not supported."
+    other: The pattern is not valid.
+    too_large: The pattern is too large.
+
+value:
+  panel: Value Panel
+  title: Value
+  close: Close
+  row: row %{row}
+  row_title: Row %{row}
+  column_one: 1 column
+  columns: "%{count} columns"
+  row_json: A row shows as JSON.
+  select: Select a cell or a row to see its value.
+  select_hint: A row picked on its number shows as JSON. Several rows show no value.
+  text: Text
+  json: JSON
+  hex: Hex
+  wrap: Wrap
+  not_json: The value is not JSON.
+  too_large: Too large to format (%{size}).
+  not_binary: Only for binary values.
+  null_hint: No value. Not the same as an empty text.
+  empty: Empty text
+  empty_hint: The value is a text with no characters, not NULL.
+  preparing: Preparing the value…
+  cut: Showing the first %{shown} of %{size}. Copy copies all of it.
+  edit_hint: To change it, edit the cell (%{key}).
+  line_one: 1 line
+  lines: "%{count} lines"
+  byte_one: 1 byte
+  bytes: "%{count} bytes"
+  copy: Copy
+
+point:
+  title: Point %{id}
+  key_one: 1 key
+  keys: "%{count} keys"
+  payload: Payload
+  vectors: Vectors
+  reading: Reading the point…
+  gone: This point no longer exists.
+  failed: "Could not read the point: %{reason}"
+  no_vectors: This point has no vectors.
+  cosine: Cosine vectors are stored at length 1.
+  cut: Showing the first 256 of %{count} numbers. Copy copies all of them.
+  sparse: "sparse · %{count} values"
+  sparse_one: sparse · 1 value
+  nearest: Its %{count} nearest
+  nearest_one: Its nearest
+  add_similar: Add 10 similar
+
+check:
+  not_checked: Not checked
+  no_spot: "%{product} does not say where in the statement."
+  checked: Checked without running
+  checked_at: "Checked without running · Line %{line}, column %{column}"
+  cannot_check: "%{product} cannot check %{words} without running it."
+  not_connected: "Not checked: %{connection} is not connected yet. Statements are checked once it is."
+  too_slow: "Not checked: %{connection} took more than 5 s to answer."
+  too_long: "Not checked: the statement is longer than 64 KB."
+  password: "Not checked: the statement contains a password, so it is not sent before it runs."
+
+visualize:
+  visualize: Visualize
+  points: Points
+  vector: Vector
+  color_by: Color by
+  none: None
+  other: Other
+  no_key: no %{key}
+  tip: Point %{id}
+  tip_nearest: Point %{id} · %{nearest} nearest
+  found: "%{found} of %{points}"
+  selected: "%{count} selected"
+  copy_ids: Copy IDs
+  filter: Filter
+  clear: Clear
+  chart: "%{points} points of %{collection}"
+  fit: Fit
+  not_drawn: "%{collection} is not drawn yet."
+  not_drawn_hint: Run draws up to %{points} points. Points with near vectors land near each other.
+  reading: Reading %{points} points…
+  reading_hint: The server finds the %{nearest} nearest points of each one.
+  placing: Placing %{points} points… %{percent}%
+  drawn: "%{points} points placed"
+  old_server: Visualize needs %{needs} or later.
+  old_server_hint: "%{name} runs %{database} %{version}. Data and Similar Points still work."
+  no_vectors: "%{collection} has no vectors to draw."
+  no_vectors_hint: Its points have a payload only.
+  too_few_filter: "%{found} points match the filter."
+  too_few_filter_one: 1 point matches the filter.
+  too_few_filter_none: No point matches the filter.
+  too_few_filter_hint: Visualize needs at least 10 to place them. Remove a condition and Run again.
+  too_few: Only %{found} points of %{collection} have the %{vector} vector.
+  too_few_one: Only 1 point of %{collection} has the %{vector} vector.
+  too_few_none: No point of %{collection} has the %{vector} vector.
+  too_few_hint: Visualize needs at least 10.
+  limit_too_low: "%{collection} allows %{most} points a request, too few to place 10 points with their %{nearest} nearest."
+  cancelled_shown: Cancelled after %{time}. The map shows the points placed before.
+  footer_points: "%{drawn} of %{matching} points · %{nearest} nearest each"
+  lowered: "Lowered from %{chosen} to %{points} points: %{collection} allows %{most} a request"
+  without: "%{count} points have no %{vector} vector"
+  without_one: 1 point has no %{vector} vector
+  times: read %{read} · placed %{placed}
+  view: View
+  map: Map
+  graph: Graph
+  links_each: Links each
+  label: Label
+  label_id: ID
+  not_drawn_graph: Run draws up to %{points} points as a graph.
+  groups: Groups
+  groups_none: Choose a key in Color by to list its groups.
+  groups_number: "%{key} holds numbers, so it has no groups."
+  hide_group: Hide %{group}
+  show_group: Show %{group}
+  focus: Focus
+  all: All
+  focus_hint: Links away from the selected point.
+  focus_off: Select a point first.
+  links: Links
+  tree_choice: Tree
+  links_hint: Tree keeps one closest path to each point.
+  dot_size: Dot size
+  links_in: Links in
+  same: Same
+  dot_size_hint: Points that many others name as near are bigger.
+  find_point: Find a point
+  lay_out: Lay out again
+  focus_lit: "%{lit} of %{points} points"
+  tree: "%{links} links · %{parts} parts"
+  tree_one: "%{links} links · 1 part"
+  added: "+%{count} points from the server · they link to %{point} only"
+  added_one: "+1 point from the server · it links to %{point} only"
+  added_some: "+%{count} points from the server · %{known} were shown already · they link to %{point} only"
+  added_none: "No new point: the %{known} points the server found are shown already"
+  added_nothing: The server found no other point
+  hidden: "Hidden: %{groups} · %{shown} of %{points} points"
+  named: Named as near by %{count} points
+  named_one: Named as near by 1 point
+  named_none: Named as near by no point
+  named_text: "%{count} of %{points} points list %{point} in their %{links} nearest."
+  named_one_text: "1 of %{points} points lists %{point} in its %{links} nearest."
+  named_none_text: "None of %{points} points lists %{point} in its %{links} nearest."
+  sits_in: It sits in the middle of the %{group} group.
+  links_groups: It links %{group} to %{others}.
+  and: "%{first} and %{last}"
+  footer_graph: "%{drawn} of %{matching} points · %{links} nearest each · %{lines} links"
+  times_graph: read %{read} · laid out %{placed}
+  graph_hint: Drag a dot to move it · Ctrl + scroll to zoom
+
+visual:
+  visual: Visual
+  undo: Undo
+  redo: Redo
+  add_table: Add Table
+  show_sql: Show SQL
+  open_in_editor: Open in Query Editor
+  tab_title: "%{table} (Visual)"
+  reading: "Reading %{table}…"
+  retry: Retry
+  read_again: Read Again
+  changed: The connection changed. Read the tables again to go on.
+  gone: "%{table} is not in the database any more."
+  failed: "The tables cannot be read. %{reason}"
+  add_failed: "%{table} cannot be added. %{reason}"
+  add_gone: "%{table} is not in the database any more."
+  dismiss: Dismiss
+  base: Base
+  subquery: Subquery
+  subquery_empty: Nothing shown yet. Double-click to build it.
+  subquery_open: Double-click to open it.
+  open: Open
+  open_subquery: Open Subquery
+  back: Back
+  level: "Subquery · level %{level} of %{most}"
+  remove: "Remove %{name}"
+  not_found: Table not found
+  column_gone: not found
+  used: Used
+  all_columns: All columns
+  find_column: Find column
+  no_column: No column matches.
+  columns:
+    one: 1 column
+    many: "%{count} columns"
+  short_name: Short name
+  primary_key: Primary key
+  foreign_key: Foreign key
+  filtered: Has a condition
+  row: "Row %{number}"
+  filter: Filter
+  zoom_in: Zoom In
+  zoom_out: Zoom Out
+  zoom_actual: Actual Size
+  fit: Fit
+  result:
+    title: Result
+    show: Show
+    column: Column
+    name: Name
+    hint: Tick a column in a table, or drag it here
+    move: "Move %{name}"
+    show_field: "Show %{name}"
+    name_of: "Name of %{name}"
+    sort: Sort
+    group: Group
+    filter: Filter
+    grouped: "%{columns} · grouped"
+    distinct: Distinct rows
+    limit: Limit
+    offset: Offset
+    sort_of: "Sort of %{name}"
+    group_of: "Group of %{name}"
+    filter_of: "Filter of %{name}"
+    after_group: after Group
+  sort:
+    ascending: Ascending
+    descending: Descending
+    none: None
+    ascending_rank: "Ascending · %{rank}"
+    descending_rank: "Descending · %{rank}"
+    needs_limit: Needs a Limit
+  group:
+    none: No grouping
+    no_grouping: no grouping
+    group_by: Group by
+    day: Group by day
+    month: Group by month
+    year: Group by year
+    count: Count
+    count_distinct: Count distinct
+    count_if: Count if
+    count_if_menu: Count if…
+    sum: Sum
+    avg: Avg
+    min: Min
+    max: Max
+    list: List
+    auto: auto
+    group_section: Group
+    total_section: Total
+  filter_box:
+    title: Filter
+    sub: rows that match, before grouping
+    all_of: All of
+    any_of: Any of
+    add_group: Add Group
+    remove_group: Remove Group
+    custom: Custom SQL
+    has_rows: Has rows in…
+  exists:
+    has: Has rows in
+    has_no: Has no rows in
+    where: where
+    list_title: Has Rows In
+    table: Table
+    keeps: "Keeps the rows that have at least one matching row in %{table}."
+    keeps_of: "Keeps rows of %{outer} that have at least one matching row in %{table}."
+    keeps_none: "Keeps the rows that have no matching row in %{table}."
+    keeps_none_of: "Keeps rows of %{outer} that have no matching row in %{table}."
+    keeps_any: "Keeps every row when %{table} has at least one row."
+    keeps_empty: "Keeps every row when %{table} has no rows."
+    more_tables: Needs more than one table here? Add a subquery instead.
+  condition:
+    title: Condition
+    custom: Custom SQL
+    filter_of: "Filter: %{name}"
+    count_if_of: "Count if: %{name}"
+    after_group: Tested on the total, after Group.
+    as_written: The condition goes into the query as written.
+    remove_filter: Remove Filter
+  computed:
+    title: Computed Column
+    add_column: Add Computed Column
+    expression: Expression
+    name: Name
+    no_name: Name the column.
+    no_expression: Type the expression.
+    note: Use the short names on the canvas, as in the SQL. The expression goes into the query as written.
+    cancel: Cancel
+    add: Add
+    done: Done
+  warning:
+    repeat: "Each %{source} row appears once for each of its %{by} rows, so this %{total} counts it more than once."
+    count_fix: "Use Count distinct, or count %{source} in a subquery."
+    total_fix: "Total %{source} in a subquery instead."
+    repeat_list: "Each %{source} row appears once for each of its %{by} rows, so this List has it more than once."
+    list_fix: "List %{source} in a subquery instead."
+  sql:
+    title: SQL
+    read_only: read-only
+    copy: Copy
+    copied: Copied
+    close: Close
+    fix_one: Fix 1 thing to make the query
+    fix_many: "Fix %{count} things to make the query"
+  add:
+    title: Add Table
+    search: Search tables
+    linked: Linked by foreign key
+    others: Other tables
+    second_copy: second copy
+    reading: Reading the tables…
+    failed: "The list of tables cannot be read. %{reason}"
+    nothing: "No table matches “%{text}”."
+    none: No other table here.
+    tables: Tables
+    subquery: Subquery
+    new_subquery: New Subquery
+    too_deep: Open in Query Editor to go deeper
+    subquery_title: First Table of the Subquery
+  join:
+    inner: Inner
+    left: Left
+    right: Right
+    full: Full
+    inner_keeps: "Inner keeps the rows of %{one} and %{other} that match."
+    left_keeps: "Left keeps every row of %{one}. Rows with no match in %{other} show its columns as empty."
+    right_keeps: "Right keeps every row of %{other}. Rows with no match in %{one} show its columns as empty."
+    full_keeps: "Full keeps every row of %{one} and %{other}. Rows with no match show the columns of the other as empty."
+    from_key: from foreign key
+    match_rows: Match rows where
+    kind: Kind of join
+    column: Column
+    value: Value
+    pick_column: Pick a column
+    search_columns: Search columns
+    no_column: "No column matches “%{text}”."
+    compare_with: Compare with a column or a value
+    comparison: Comparison
+    and: and
+    or: or
+    and_or: All conditions or any
+    add_condition: Add Condition
+    remove_condition: Remove Condition
+    remove_value: "Remove %{value}"
+    add_value: Type a value, then Enter
+    remove: Remove Join
+    done: Done
+    line: "Join %{name}"
+  value:
+    missing: Type a value.
+    number: "Not a number. Use a dot for decimals: 1.5"
+    number_line: "**%{name}**: %{text} is not a number. Use a dot for decimals: 1.5"
+    date: "Write dates as year-month-day, like 2026-01-02."
+    datetime: "Write it as year-month-day and time, like 2026-01-02 10:30."
+    date_line: "**%{name}**: %{text} is not a date the app can read. %{note}"
+    bool: Type true or false.
+    bool_line: "**%{name}**: %{text} is not true or false."
+  alias:
+    empty: Type a short name.
+    invalid: Use letters, digits and _ only, and no digit first.
+    too_long: Use 63 characters at most.
+    reserved: "%{name} is a word of %{product}. Pick another."
+    taken: "%{table} already uses the name %{name}."
+    taken_below: "The name %{name} is already used."
+  problem:
+    no_table: Add a table to make the query.
+    not_joined: Not joined. Drag one of its columns onto a column of another table.
+    not_joined_line: "**%{name}** is not joined. Drag one of its columns onto a column of another table."
+    no_condition: This join has no condition. Add one, or remove the join.
+    full_join: "%{product} has no Full join. Pick another."
+    unknown_source: Its table is not on the canvas any more. Remove it.
+    column_not_found: This column is not in the database any more. Remove it or pick another.
+    column_not_found_line: "**%{name}** is not in the database any more. Remove it or pick another column."
+    table_not_found: This table is not in the database any more. Remove it.
+    table_not_found_line: "**%{name}** is not in the database any more. Remove it."
+    empty_list: Add a value to the list.
+    empty_custom: Type the condition, or remove it.
+    empty_expression: Type the expression, or remove the row.
+    nothing_shown: Nothing is shown yet. Tick a column in a table.
+    not_number: Sum and Avg need a column of numbers.
+    not_date: Day, month and year need a column of dates.
+    list_unsupported: List needs SQL Server 2017 or later.
+    sort_not_grouped: The query is grouped. Sort by a row that groups or totals.
+    distinct_grouped: Distinct rows and grouping do not go together. Turn one off.
+    distinct_sort_hidden: Distinct rows sorts by shown rows only. Turn on Show, or clear Sort.
+    no_name: Name the column.
+    duplicate_name: "Another row is named %{name}. Rename one."
+    too_deep: Subqueries go 3 levels deep at most.
+    offset_without_limit: Offset needs a Limit.
+    offset_without_sort: Offset needs a sort order. Pick Sort on a row, or pages may repeat or skip rows.
+    inside: "%{path} › %{line}"
+    in_rows: "Has rows in **%{table}**"
+    in_no_rows: "Has no rows in **%{table}**"
+    inner: Something in this subquery needs fixing. Double-click to open it.
+  drift:
+    table: "table **%{name}**"
+    column: "column **%{name}**"
+    more: "%{count} more"
+    and: "%{first} and %{last}"
+    one: "1 part of this canvas is not in the database any more: %{parts}. Remove it or pick another to make the query."
+    many: "%{count} parts of this canvas are not in the database any more: %{parts}. Remove them or pick others to make the query."
+  trouble:
+    in_use: Another querydo window keeps the canvases. This canvas is not saved when you close it here.
+    broken: "The saved canvases of %{name} cannot be read: **%{file}**, line %{line}, column %{column}. This canvas starts empty and is not saved until the file is fixed or moved away."
+    newer: "The saved canvases of %{name} were saved by a newer querydo: **%{file}**. This canvas starts empty and is not saved until the file is moved away."
+    other: "The saved canvases of %{name} cannot be used: %{reason}. This canvas is not saved."

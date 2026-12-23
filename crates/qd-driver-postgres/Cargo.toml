@@ -1,0 +1,25 @@
+[package]
+name = "qd-driver-postgres"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures-util.workspace = true
+qd-core.workspace = true
+qd-driver = { workspace = true, features = ["tls"] }
+qd-sql.workspace = true
+ring.workspace = true
+rustls.workspace = true
+secrecy.workspace = true
+tokio = { workspace = true, features = ["net", "rt"] }
+tokio-postgres.workspace = true
+tokio-rustls.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+qd-driver = { workspace = true, features = ["conformance", "testing", "tls"] }
+qd-tunnel = { workspace = true, features = ["testing"] }
+tokio.workspace = true

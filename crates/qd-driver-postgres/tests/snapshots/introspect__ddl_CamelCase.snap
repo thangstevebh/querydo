@@ -1,0 +1,10 @@
+---
+source: crates/qd-driver-postgres/tests/introspect.rs
+expression: CamelCase
+---
+-- Built by querydo from the PostgreSQL catalog.
+-- Not included: triggers, privileges, owner, partitions, inheritance, WITH options, tablespace.
+
+CREATE TABLE qd_meta."CamelCase" (
+    "Id" integer
+);

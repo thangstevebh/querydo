@@ -1,0 +1,71 @@
+---
+source: crates/qd-sql/tests/edit.rs
+expression: "render(&cases, DbKind::Postgres)"
+---
+── two cells, one was NULL
+update "public"."orders" set "status" = 'shipped', "note" = 'left at reception'
+where "id" = '10481' and "status" = 'paid' and "note" is null
+-- read back
+select "status", "note" from "public"."orders"
+where "id" = '10481'
+── a number
+update "public"."orders" set "amount" = '2075.40'
+where "id" = '10478' and "amount" = '2057.40'
+-- read back
+select "amount" from "public"."orders"
+where "id" = '10478'
+── set to NULL; empty text is not NULL
+update "public"."orders" set "note" = null, "tag" = ''
+where "id" = '1' and "note" = 'x' and "tag" is null
+-- read back
+select "note", "tag" from "public"."orders"
+where "id" = '1'
+── text that needs escaping
+update "public"."orders" set "note" = 'line 1
+line 2 😀'
+where "id" = '2' and "note" = E'it''s C:\\temp'
+-- read back
+select "note" from "public"."orders"
+where "id" = '2'
+── the key edited: the WHERE has the old key, read back by the new
+update "public"."orders" set "id" = '8'
+where "id" = '7'
+-- read back
+select "id" from "public"."orders"
+where "id" = '8'
+── two key columns, one edited
+update "public"."order_lines" set "line" = '3', "qty" = '4'
+where "order_id" = '10481' and "line" = '2' and "qty" = '1'
+-- read back
+select "line", "qty" from "public"."order_lines"
+where "order_id" = '10481' and "line" = '3'
+── names with quotes in them
+update "public"."we""ird`name" set "co""l`" = 'b'
+where "i""d`" = '1' and "co""l`" = 'a'
+-- read back
+select "co""l`" from "public"."we""ird`name"
+where "i""d`" = '1'
+── no key: matches no row
+update "public"."log" set "note" = 'x'
+where 1 = 0
+-- read back
+select "note" from "public"."log"
+where 1 = 0
+── types without = compare as text
+update "public"."docs" set "body" = '{"a": 2}', "meta" = '{}', "spot" = '(2,3)', "tags" = '{"[]"}', "legacy" = '<b/>', "rule" = '$.b', "snap" = '11:11:'
+where "id" = '1' and "body"::text = '{"a": 1}' and "meta" = '{"a": 1}' and "spot"::text = '(1,2)' and "tags"::text = '{}' and "legacy"::text = '<a/>' and "rule"::text = '$."a"' and "snap"::text = '10:10:'
+-- read back
+select "body", "meta", "spot", "tags", "legacy", "rule", "snap" from "public"."docs"
+where "id" = '1'
+── types the driver cannot read compare by their own =
+update "public"."hosts" set "ip" = '::1', "search" = 'b'
+where "id" = '1' and "ip" = '0.0.0.0' and "search" = '''a'':1'
+-- read back
+select "ip", "search" from "public"."hosts"
+where "id" = '1'
+── a bytea key; a bytea cell compares as bytes
+update "files" set "data" = E'\\x01'
+where "hash" = E'\\x01AB' and "data" = E'\\x00FF'
+-- read back
+select "data" from "files"
+where "hash" = E'\\x01AB'

@@ -1,0 +1,13 @@
+---
+source: crates/qd-driver-postgres/tests/introspect.rs
+expression: parent
+---
+-- Built by querydo from the PostgreSQL catalog.
+-- Not included: triggers, privileges, owner, partitions, inheritance, WITH options, tablespace.
+
+CREATE TABLE qd_meta.parent (
+    id integer NOT NULL,
+    code character varying(20) COLLATE pg_catalog."C" NOT NULL,
+    CONSTRAINT parent_pk PRIMARY KEY (id),
+    CONSTRAINT parent_code_key UNIQUE (code)
+);

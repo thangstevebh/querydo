@@ -1,0 +1,12 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/sqlserver/quoting.sql
+---
+── 1 · bytes 0..78
+SELECT [a]]b;c], "d;e", N'f;''g', 0x1F2E, @v, #t, ##u FROM [dbo].[order items]
+── 2 · bytes 80..197
+/* outer /* inner; */ still a comment; */ SELECT 1
+SELECT 2
+-- line; comment
+DECLARE @x nvarchar(10) = N'x' SELECT @x

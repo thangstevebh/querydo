@@ -1,0 +1,79 @@
+---
+source: apps/desktop/src/connection_dialog/hint.rs
+expression: "said.replace(\"The system does not\", \"macOS does not\")"
+---
+Postgres
+  UnknownCa None
+    Some(("macOS does not trust the CA that signed the server's certificate. Choose the CA file from the server's provider.", Some(ChooseCa)))
+  UnknownCa Some("/certs/ca.pem")
+    Some(("/certs/ca.pem did not sign the server's certificate. Choose the CA file from the server's provider.", Some(ChooseCa)))
+  WrongName None
+    Some(("Use db1.example.com as Host, or choose Verify CA to skip the name check.", Some(UseVerifyCa)))
+  WrongName Some("/certs/ca.pem")
+    Some(("Use db1.example.com as Host, or choose Verify CA to skip the name check.", Some(UseVerifyCa)))
+  WrongName None
+    Some(("Use the host name the certificate is for, or choose Verify CA to skip the name check.", Some(UseVerifyCa)))
+  WrongName Some("/certs/ca.pem")
+    Some(("Use the host name the certificate is for, or choose Verify CA to skip the name check.", Some(UseVerifyCa)))
+  NoTls None
+    Some(("Choose Off only on a network you trust.", Some(Field(TlsMode))))
+  NoTls Some("/certs/ca.pem")
+    Some(("Choose Off only on a network you trust.", Some(Field(TlsMode))))
+  OldCertificate None
+    Some(("Use Require, or give the server a version 3 certificate.", Some(Field(TlsMode))))
+  OldCertificate Some("/certs/ca.pem")
+    Some(("Use Require, or give the server a version 3 certificate.", Some(Field(TlsMode))))
+  Other None
+    None
+  Other Some("/certs/ca.pem")
+    None
+MySql
+  UnknownCa None
+    Some(("macOS does not trust the CA that signed the server's certificate. Choose the CA file from the server's provider.", Some(ChooseCa)))
+  UnknownCa Some("/certs/ca.pem")
+    Some(("/certs/ca.pem did not sign the server's certificate. Choose the CA file from the server's provider.", Some(ChooseCa)))
+  WrongName None
+    Some(("Use db1.example.com as Host, or choose Verify CA to skip the name check.", Some(UseVerifyCa)))
+  WrongName Some("/certs/ca.pem")
+    Some(("Use db1.example.com as Host, or choose Verify CA to skip the name check.", Some(UseVerifyCa)))
+  WrongName None
+    Some(("Use the host name the certificate is for, or choose Verify CA to skip the name check.", Some(UseVerifyCa)))
+  WrongName Some("/certs/ca.pem")
+    Some(("Use the host name the certificate is for, or choose Verify CA to skip the name check.", Some(UseVerifyCa)))
+  NoTls None
+    Some(("Choose Off only on a network you trust.", Some(Field(TlsMode))))
+  NoTls Some("/certs/ca.pem")
+    Some(("Choose Off only on a network you trust.", Some(Field(TlsMode))))
+  OldCertificate None
+    Some(("Use Require, or give the server a version 3 certificate.", Some(Field(TlsMode))))
+  OldCertificate Some("/certs/ca.pem")
+    Some(("Use Require, or give the server a version 3 certificate.", Some(Field(TlsMode))))
+  Other None
+    None
+  Other Some("/certs/ca.pem")
+    None
+SqlServer
+  UnknownCa None
+    Some(("macOS does not trust the CA that signed the server's certificate. Choose the CA file from the server's provider.", Some(ChooseCa)))
+  UnknownCa Some("/certs/ca.pem")
+    Some(("/certs/ca.pem did not sign the server's certificate. Choose the CA file from the server's provider.", Some(ChooseCa)))
+  WrongName None
+    Some(("Use db1.example.com as Host.", Some(Field(Host))))
+  WrongName Some("/certs/ca.pem")
+    Some(("Use db1.example.com as Host.", Some(Field(Host))))
+  WrongName None
+    Some(("Use the host name the certificate is for as Host.", Some(Field(Host))))
+  WrongName Some("/certs/ca.pem")
+    Some(("Use the host name the certificate is for as Host.", Some(Field(Host))))
+  NoTls None
+    Some(("Choose Off only on a network you trust.", Some(Field(TlsMode))))
+  NoTls Some("/certs/ca.pem")
+    Some(("Choose Off only on a network you trust.", Some(Field(TlsMode))))
+  OldCertificate None
+    Some(("Use Require, or give the server a version 3 certificate.", Some(Field(TlsMode))))
+  OldCertificate Some("/certs/ca.pem")
+    Some(("Use Require, or give the server a version 3 certificate.", Some(Field(TlsMode))))
+  Other None
+    None
+  Other Some("/certs/ca.pem")
+    None

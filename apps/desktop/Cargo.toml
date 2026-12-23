@@ -1,0 +1,113 @@
+[package]
+name = "qd-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A desktop database tool for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and Qdrant"
+
+[[bin]]
+name = "querydo"
+path = "src/main.rs"
+
+[dependencies]
+chrono.workspace = true
+gpui-kit.workspace = true
+log.workspace = true
+qd-core.workspace = true
+qd-engine.workspace = true
+qd-export.workspace = true
+qd-import.workspace = true
+qd-mcp.workspace = true
+qd-sql.workspace = true
+qd-store.workspace = true
+rayon.workspace = true
+regex.workspace = true
+regex-syntax.workspace = true
+rust-i18n.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+toml_edit.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+
+# The packages of Linux (`scripts/linux.sh deb`, `rpm`): the same files in both.
+[package.metadata.deb]
+name = "querydo"
+maintainer = "querydo"
+copyright = "2026, The querydo authors"
+section = "database"
+# GPUI opens Vulkan and Wayland itself, which `$auto` does not see; Mesa's Vulkan drivers draw,
+# the portal and xdg-open show folders and open files.
+depends = "$auto, libvulkan1, libwayland-client0"
+recommends = "openssh-client, gnome-keyring, mesa-vulkan-drivers, xdg-desktop-portal, xdg-utils"
+assets = [
+    ["target/release/querydo", "usr/bin/", "755"],
+    ["target/release/qd", "usr/bin/", "755"],
+    ["assets/linux/querydo.desktop", "usr/share/applications/", "644"],
+    ["assets/icon/querydo.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["assets/icon/hicolor/16x16/querydo.png", "usr/share/icons/hicolor/16x16/apps/", "644"],
+    ["assets/icon/hicolor/24x24/querydo.png", "usr/share/icons/hicolor/24x24/apps/", "644"],
+    ["assets/icon/hicolor/32x32/querydo.png", "usr/share/icons/hicolor/32x32/apps/", "644"],
+    ["assets/icon/hicolor/48x48/querydo.png", "usr/share/icons/hicolor/48x48/apps/", "644"],
+    ["assets/icon/hicolor/64x64/querydo.png", "usr/share/icons/hicolor/64x64/apps/", "644"],
+    ["assets/icon/hicolor/128x128/querydo.png", "usr/share/icons/hicolor/128x128/apps/", "644"],
+    ["assets/icon/hicolor/256x256/querydo.png", "usr/share/icons/hicolor/256x256/apps/", "644"],
+    ["assets/icon/hicolor/512x512/querydo.png", "usr/share/icons/hicolor/512x512/apps/", "644"],
+    # Written by scripts/linux.sh deb, from scripts/notices.sh.
+    ["target/release/THIRD_PARTY_LICENSES.html", "usr/share/querydo/", "644"],
+]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+objc2-uniform-type-identifiers.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+insta.workspace = true
+qd-store = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["io-util", "net"] }
+ttf-parser.workspace = true
+
+[package.metadata.generate-rpm]
+name = "querydo"
+summary = "Desktop database tool for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and Qdrant"
+license = "Apache-2.0"
+auto-req = "disabled"
+# cargo-generate-rpm packs no folders, so the one that is only querydo's goes by hand.
+post_uninstall_script = """
+if [ "$1" -eq 0 ]; then rmdir /usr/share/querydo 2>/dev/null || :; fi
+"""
+# Written by `scripts/linux.sh rpm`: the tree as it is installed.
+assets = [
+    { source = "target/release/stage/usr/bin/querydo", dest = "/usr/bin/", mode = "755" },
+    { source = "target/release/stage/usr/bin/qd", dest = "/usr/bin/", mode = "755" },
+    { source = "target/release/stage/usr/share/applications/querydo.desktop", dest = "/usr/share/applications/", mode = "644" },
+    { source = "target/release/stage/usr/share/icons/**/querydo.*", dest = "/usr/share/icons/", mode = "644" },
+    { source = "target/release/stage/usr/share/querydo/THIRD_PARTY_LICENSES.html", dest = "/usr/share/querydo/", mode = "644" },
+]
+
+# Read on Ubuntu, where the package is built, the libraries would be Debian's (libXdmcp brings
+# libbsd there), so they are named: what the programs link, then what GPUI opens itself. No
+# keyring: Fedora's desktops bring their own, which is no longer GNOME Keyring from Fedora 45.
+[package.metadata.generate-rpm.requires]
+glibc = ">= 2.35"
+libgcc = "*"
+libxcb = "*"
+libxkbcommon = "*"
+libxkbcommon-x11 = "*"
+libwayland-client = "*"
+vulkan-loader = "*"
+
+[package.metadata.generate-rpm.recommends]
+openssh-clients = "*"
+mesa-vulkan-drivers = "*"
+xdg-desktop-portal = "*"
+xdg-utils = "*"

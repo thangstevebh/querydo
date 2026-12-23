@@ -1,0 +1,23 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/postgres/begin_atomic.sql
+---
+── 1 · bytes 0..148
+create or replace function total(a int, b int) returns int
+language sql
+begin atomic
+  select case when a > b then a else b end;
+  select a + b;
+end
+── 2 · bytes 150..232
+create procedure log_it(msg text)
+begin atomic
+  insert into log values (msg);
+end
+── 3 · bytes 234..239
+begin
+── 4 · bytes 241..295
+update accounts set balance = balance - 1 where id = 1
+── 5 · bytes 297..303
+commit

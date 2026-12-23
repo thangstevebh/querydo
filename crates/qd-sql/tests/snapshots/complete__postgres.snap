@@ -1,0 +1,123 @@
+---
+source: crates/qd-sql/tests/complete.rs
+expression: "render(&cases, DbKind::Postgres)"
+---
+‸
+    → Keyword at the start; typed ""
+sel‸
+    → Keyword at the start; typed "sel"
+select ‸
+    → Column []; typed ""
+select na‸ from orders
+    → Column [orders]; typed "na"
+select id, ‸ from orders o join customers c on c.id = o.customer_id
+    → Column [orders o, customers c]; typed ""
+select * ‸
+    → Keyword; typed ""
+select * fr‸
+    → Keyword; typed "fr"
+select * from ‸
+    → Relation; typed ""
+select * from pub‸
+    → Relation; typed "pub"
+select * from public.‸
+    → Relation in public; typed ""
+select * from public.ord‸ o
+    → Relation in public; typed "ord"
+select * from orders o, ‸
+    → Relation; typed ""
+select * from orders o ‸
+    → Keyword; typed ""
+select * from orders o left join ‸
+    → Relation; typed ""
+select * from orders o join customers c on ‸
+    → Column [orders o, customers c]; typed ""
+select o.‸ from orders o
+    → Column of o [orders o]; typed ""
+select o.tot‸ from public.orders as o
+    → Column of o [public.orders o]; typed "tot"
+select "Order".‸ from "Order"
+    → Column of Order [Order]; typed ""
+select * from orders where ‸
+    → Column [orders]; typed ""
+select * from orders where status = ‸
+    → Column [orders]; typed ""
+select * from orders where status = 'open' and ‸
+    → Column [orders]; typed ""
+select * from orders where id in (‸
+    → Column [orders]; typed ""
+select * from orders where id in (select ‸ from items)
+    → Column [orders, items]; typed ""
+select count(‸) from orders
+    → Column [orders]; typed ""
+select count(*‸) from orders
+    → Keyword; typed ""
+select a * ‸ from t
+    → Column [t]; typed ""
+select * from orders order by ‸
+    → Column [orders]; typed ""
+select * from orders group by status having ‸
+    → Column [orders]; typed ""
+select * from orders limit ‸
+    → Keyword; typed ""
+select * from (select ‸ from items) i
+    → Column [items]; typed ""
+select * from (‸
+    → Keyword; typed ""
+with recent as (‸
+    → Keyword; typed ""
+with recent as (select * from orders) select ‸ from recent r
+    → Column [orders, recent r]; typed ""
+insert into orders (‸
+    → Column [orders]; typed ""
+insert into public.orders (id, ‸) values (1, 2)
+    → Column [public.orders]; typed ""
+insert into orders values (‸
+    → Keyword; typed ""
+insert into ‸
+    → Relation; typed ""
+update orders set ‸
+    → Column [orders]; typed ""
+update orders set status = 'x' where ‸
+    → Column [orders]; typed ""
+delete from orders where ‸
+    → Column [orders]; typed ""
+create table t (‸
+    → Keyword; typed ""
+alter table ‸
+    → Relation; typed ""
+drop table if exists ‸
+    → Relation; typed ""
+select extract(year from created_at), ‸ from orders
+    → Column [orders]; typed ""
+select case when ‸
+    → Column []; typed ""
+select x::‸ from t
+    → Keyword; typed ""
+select 1; select ‸
+    → Column []; typed ""
+select 1;
+‸
+    → Keyword at the start; typed ""
+select * from orders; select * from ‸
+    → Relation; typed ""
+select 'it''s ‸
+    → None; typed ""
+select 'done'‸
+    → Keyword; typed ""
+select 1 -- note ‸
+    → None; typed ""
+select /* note ‸ */ 1
+    → None; typed ""
+select "Ord‸
+    → None; typed ""
+select 12‸
+    → None; typed ""
+select $$ body ‸ $$
+    → None; typed ""
+select ‸ from only orders o, lateral (select 1) x
+    → Column [orders o]; typed ""
+select ‸ from Orders O
+    → Column [orders o]; typed ""
+create function f() returns int begin atomic select 1; select * from ‸
+    → Relation; typed ""

@@ -1,0 +1,83 @@
+---
+source: apps/cli/tests/texts.rs
+expression: runs.said()
+---
+$ qd schema --url postgres://qd@127.0.0.1:1/shop a b
+error: cannot read the name "a b": give NAMESPACE or NAMESPACE.RELATION, and quote a name with a dot, a space or other special characters, e.g. "my.schema"."my table"
+exit 2
+
+$ qd export --url postgres://qd@127.0.0.1:1/shop --table a b --dir DIR/out
+error: cannot read --table "a b": give TABLE or SCHEMA.TABLE, and quote a name with a dot, a space or other special characters, e.g. "my.schema"."my table"
+exit 2
+
+$ qd export --url postgres://qd@127.0.0.1:1/shop --schema a.b --dir DIR/out
+error: cannot read --schema "a.b": give the name of one schema, quoted when it has a dot, a space or other special characters
+exit 2
+
+$ qd import --url postgres://qd@127.0.0.1:1/shop --table a b rows.csv
+error: cannot read --table "a b": give TABLE or SCHEMA.TABLE, and quote a name with a dot, a space or other special characters, e.g. "my.schema"."my table"
+exit 2
+
+$ qd schema --url mysql://qd@127.0.0.1:1/shop a b
+error: cannot read the name "a b": give NAMESPACE or NAMESPACE.RELATION, and quote a name with a dot, a space or other special characters, e.g. `my.db`.`my table`
+exit 2
+
+$ qd export --url mysql://qd@127.0.0.1:1/shop --table a b --dir DIR/out
+error: cannot read --table "a b": give TABLE or DATABASE.TABLE, and quote a name with a dot, a space or other special characters, e.g. `my.db`.`my table`
+exit 2
+
+$ qd export --url mysql://qd@127.0.0.1:1/shop --schema a.b --dir DIR/out
+error: cannot read --schema "a.b": give the name of one database, quoted when it has a dot, a space or other special characters
+exit 2
+
+$ qd import --url mysql://qd@127.0.0.1:1/shop --table a b rows.csv
+error: cannot read --table "a b": give TABLE or DATABASE.TABLE, and quote a name with a dot, a space or other special characters, e.g. `my.db`.`my table`
+exit 2
+
+$ qd schema --url mariadb://qd@127.0.0.1:1/shop a b
+error: cannot read the name "a b": give NAMESPACE or NAMESPACE.RELATION, and quote a name with a dot, a space or other special characters, e.g. `my.db`.`my table`
+exit 2
+
+$ qd export --url mariadb://qd@127.0.0.1:1/shop --table a b --dir DIR/out
+error: cannot read --table "a b": give TABLE or DATABASE.TABLE, and quote a name with a dot, a space or other special characters, e.g. `my.db`.`my table`
+exit 2
+
+$ qd export --url mariadb://qd@127.0.0.1:1/shop --schema a.b --dir DIR/out
+error: cannot read --schema "a.b": give the name of one database, quoted when it has a dot, a space or other special characters
+exit 2
+
+$ qd import --url mariadb://qd@127.0.0.1:1/shop --table a b rows.csv
+error: cannot read --table "a b": give TABLE or DATABASE.TABLE, and quote a name with a dot, a space or other special characters, e.g. `my.db`.`my table`
+exit 2
+
+$ qd schema --url sqlserver://qd@127.0.0.1:1/shop a b
+error: cannot read the name "a b": give NAMESPACE or NAMESPACE.RELATION, and quote a name with a dot, a space or other special characters, e.g. [my.schema].[my table]
+exit 2
+
+$ qd export --url sqlserver://qd@127.0.0.1:1/shop --table a b --dir DIR/out
+error: cannot read --table "a b": give TABLE or SCHEMA.TABLE, and quote a name with a dot, a space or other special characters, e.g. [my.schema].[my table]
+exit 2
+
+$ qd export --url sqlserver://qd@127.0.0.1:1/shop --schema a.b --dir DIR/out
+error: cannot read --schema "a.b": give the name of one schema, quoted when it has a dot, a space or other special characters
+exit 2
+
+$ qd import --url sqlserver://qd@127.0.0.1:1/shop --table a b rows.csv
+error: cannot read --table "a b": give TABLE or SCHEMA.TABLE, and quote a name with a dot, a space or other special characters, e.g. [my.schema].[my table]
+exit 2
+
+$ qd schema --url sqlite://DIR/lite.db?mode=rwc a b
+error: cannot read the name "a b": give NAMESPACE or NAMESPACE.RELATION, and quote a name with a dot, a space or other special characters, e.g. "my.schema"."my table"
+exit 2
+
+$ qd export --url sqlite://DIR/lite.db?mode=rwc --table a b --dir DIR/out
+error: cannot read --table "a b": give TABLE or DATABASE.TABLE, and quote a name with a dot, a space or other special characters, e.g. "my.schema"."my table"
+exit 2
+
+$ qd export --url sqlite://DIR/lite.db?mode=rwc --schema a.b --dir DIR/out
+error: cannot read --schema "a.b": give the name of one database, quoted when it has a dot, a space or other special characters
+exit 2
+
+$ qd import --url sqlite://DIR/lite.db?mode=rwc --table a b rows.csv
+error: cannot read --table "a b": give TABLE or DATABASE.TABLE, and quote a name with a dot, a space or other special characters, e.g. "my.schema"."my table"
+exit 2

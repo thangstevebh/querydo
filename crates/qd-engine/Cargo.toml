@@ -1,0 +1,45 @@
+[package]
+name = "qd-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["postgres", "sqlite", "mysql", "sqlserver", "qdrant"]
+postgres = ["dep:qd-driver-postgres"]
+sqlite = ["dep:qd-driver-sqlite"]
+mysql = ["dep:qd-driver-mysql"]
+sqlserver = ["dep:qd-driver-sqlserver"]
+qdrant = ["dep:qd-driver-qdrant"]
+
+[dependencies]
+futures-util.workspace = true
+qd-core.workspace = true
+qd-driver.workspace = true
+qd-driver-mysql = { workspace = true, optional = true }
+qd-driver-postgres = { workspace = true, optional = true }
+qd-driver-qdrant = { workspace = true, optional = true }
+qd-driver-sqlite = { workspace = true, optional = true }
+qd-driver-sqlserver = { workspace = true, optional = true }
+qd-layout.workspace = true
+qd-sql.workspace = true
+qd-tunnel.workspace = true
+secrecy.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-foundation.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tracing.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+qd-driver = { workspace = true, features = ["testing", "conformance", "tls"] }
+qd-tunnel = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "test-util"] }
+tokio-rustls.workspace = true

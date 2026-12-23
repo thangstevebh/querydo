@@ -1,0 +1,8 @@
+---
+source: apps/desktop/src/tree.rs
+expression: said
+---
+Postgres: Timed out after 30 s.
+MySql: Timed out after 30 s. PRODUCT may be waiting for a lock held by a running ALTER TABLE.
+Sqlite: Timed out after 30 s.
+SqlServer: Timed out after 30 s.

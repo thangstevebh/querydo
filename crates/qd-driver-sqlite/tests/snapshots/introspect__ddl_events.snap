@@ -1,0 +1,5 @@
+---
+source: crates/qd-driver-sqlite/tests/introspect.rs
+expression: events
+---
+CREATE TABLE events (id integer not null, at date not null, id_twice integer generated always as (id * 2) stored, primary key (id, at)) without rowid;

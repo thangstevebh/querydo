@@ -1,0 +1,70 @@
+---
+source: crates/qd-driver-sqlserver/tests/values.rs
+expression: "(shown(&outcome), rows)"
+---
+(
+    [
+        "nothing int nullable=Some(true)",
+        "no_int int nullable=Some(true)",
+        "dbl float nullable=Some(false)",
+        "dec_lit numeric(3,2) nullable=Some(false)",
+        "yes bit nullable=Some(true)",
+        "n nvarchar(1) nullable=Some(false)",
+        "v varchar(1) nullable=Some(false)",
+        "day date nullable=Some(true)",
+        "big bigint nullable=Some(true)",
+        "bytes varbinary(1) nullable=Some(true)",
+        "cent money nullable=Some(true)",
+        "wide decimal(38,0) nullable=Some(true)",
+        "clock time(1) nullable=Some(true)",
+        "nmax nvarchar(max) nullable=Some(true)",
+        "weird \"name int nullable=Some(false)",
+    ],
+    [
+        [
+            Null,
+            Null,
+            Float64(
+                1.5,
+            ),
+            Decimal(
+                "1.50",
+            ),
+            Bool(
+                true,
+            ),
+            Text(
+                "ẅ",
+            ),
+            Text(
+                "a",
+            ),
+            Date(
+                "2026-11-25",
+            ),
+            Int(
+                2147483648,
+            ),
+            Bytes(
+                [
+                    97,
+                ],
+            ),
+            Decimal(
+                "-0.0001",
+            ),
+            Decimal(
+                "10",
+            ),
+            Time(
+                "12:34:56.5",
+            ),
+            Text(
+                "x",
+            ),
+            Int(
+                1,
+            ),
+        ],
+    ],
+)

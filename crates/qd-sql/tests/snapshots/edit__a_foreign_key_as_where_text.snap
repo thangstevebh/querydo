@@ -1,0 +1,56 @@
+---
+source: crates/qd-sql/tests/edit.rs
+expression: out
+---
+── Postgres
+a number: "id" = 42
+a negative one: "id" = -7
+two columns: "customer_id" = 42 and "id" = 3
+text: "code" = 'it''s A-1'
+text of digits: "code" = '042'
+a decimal: "rate" = 12.50
+a single float: "ratio" = '0.1'
+a float: "ratio" = 1e-05
+not a number: "ratio" = 'NaN'
+a date: "day" = '2024-01-02 10:00:00'
+bytes: "hash" = E'\\x00FF'
+an odd name: "a""b`c]d e" = 1
+── MySql
+a number: `id` = 42
+a negative one: `id` = -7
+two columns: `customer_id` = 42 and `id` = 3
+text: `code` = 'it''s A-1'
+text of digits: `code` = '042'
+a decimal: `rate` = 12.50
+a single float: `ratio` = 0.1
+a float: cast(`ratio` as char) collate utf8mb4_bin = cast(cast('1e-05' as float) as char)
+not a number: `ratio` = 'NaN'
+a date: `day` = '2024-01-02 10:00:00'
+bytes: `hash` = X'00FF'
+an odd name: `a"b``c]d e` = 1
+── Sqlite
+a number: "id" = 42
+a negative one: "id" = -7
+two columns: "customer_id" = 42 and "id" = 3
+text: "code" = 'it''s A-1'
+text of digits: "code" = '042'
+a decimal: "rate" = 12.50
+a single float: "ratio" = 0.1
+a float: "ratio" = 1e-05
+not a number: "ratio" = 'NaN'
+a date: "day" = '2024-01-02 10:00:00'
+bytes: "hash" = X'00FF'
+an odd name: "a""b`c]d e" = 1
+── SqlServer
+a number: [id] = 42
+a negative one: [id] = -7
+two columns: [customer_id] = 42 and [id] = 3
+text: [code] = 'it''s A-1'
+text of digits: [code] = '042'
+a decimal: [rate] = 12.50
+a single float: [ratio] = cast(0.1 as real)
+a float: [ratio] = 1e-05
+not a number: [ratio] = N'NaN'
+a date: [day] = N'2024-01-02T10:00:00'
+bytes: [hash] = 0x00FF
+an odd name: [a"b`c]]d e] = 1

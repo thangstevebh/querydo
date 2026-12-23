@@ -1,0 +1,25 @@
+[package]
+name = "qd-driver-mysql"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# `minimal-rust`: no C code (no zlib), so a Linux build needs no C toolchain. TLS on rustls with
+# `ring`, as every TLS of querydo.
+mysql_async = { workspace = true, features = ["minimal-rust", "rustls-tls", "ring", "tls12"] }
+# The rules `mysql_async` rewrites `:name` by, before preparing (`statement::has_named_params`).
+mysql_common.workspace = true
+qd-core.workspace = true
+qd-driver = { workspace = true, features = ["tls"] }
+qd-sql.workspace = true
+secrecy.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[dev-dependencies]
+insta.workspace = true
+qd-driver = { workspace = true, features = ["conformance", "testing", "tls"] }
+qd-tunnel = { workspace = true, features = ["testing"] }
+tokio.workspace = true

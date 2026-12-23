@@ -1,0 +1,20 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/mysql/delimiter.sql
+---
+── 1 · bytes 13..138
+CREATE PROCEDURE add_user(IN name VARCHAR(50))
+BEGIN
+  INSERT INTO users (name) VALUES (name);
+  SELECT LAST_INSERT_ID();
+END
+── 2 · bytes 153..173
+CALL add_user('a;b')
+── 3 · bytes 188..257
+create function one() returns int deterministic
+begin
+  return 1;
+end
+── 4 · bytes 272..284
+select one()

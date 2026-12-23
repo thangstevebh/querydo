@@ -1,0 +1,28 @@
+---
+source: apps/desktop/src/connection_dialog/tls.rs
+expression: said
+---
+Postgres
+  Disable: Not encrypted.
+  Prefer: Encrypted when the server allows it. Certificate not checked.
+  Require: Always encrypted. Certificate not checked.
+  VerifyCa: Checks that a trusted CA signed the certificate.
+  VerifyFull: Also checks that the certificate is for this host.
+MySql
+  Disable: Not encrypted.
+  Prefer: Encrypted when the server allows it. Certificate not checked.
+  Require: Always encrypted. Certificate not checked.
+  VerifyCa: Checks that a trusted CA signed the certificate.
+  VerifyFull: Also checks that the certificate is for this host.
+Sqlite
+  Disable: Not encrypted.
+  Prefer: Encrypted when the server allows it. Certificate not checked.
+  Require: Always encrypted. Certificate not checked.
+  VerifyCa: Checks that a trusted CA signed the certificate.
+  VerifyFull: Also checks that the certificate is for this host.
+SqlServer
+  Disable: Only the sign-in is encrypted.
+  Prefer: Encrypted when the server allows it. Certificate not checked.
+  Require: Always encrypted. Certificate not checked.
+  VerifyCa: Checks that a trusted CA signed the certificate.
+  VerifyFull: Also checks that the certificate is for this host.

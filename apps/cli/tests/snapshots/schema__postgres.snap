@@ -1,0 +1,92 @@
+---
+source: apps/cli/tests/schema.rs
+expression: "server_runs(Server::Postgres)"
+---
+── qd schema qd_cli_schema → Some(0)
+name	kind	comment
+Odd.Name s	table	\N
+parent	table	the parents
+v	view	\N
+
+── qd schema qd_cli_schema."Odd.Name s" → Some(0)
+name	type	nullable	default	comment	length	precision	scale	auto	generated	collation
+id	bigint	false	\N	\N	\N	\N	\N	identity, always	\N	\N
+parent_id	integer	false	\N	\N	\N	\N	\N	\N	\N	\N
+note	character varying(40)	true	'none'::character varying	free text	40	\N	\N	\N	\N	C
+qty	integer	true	\N	\N	\N	\N	\N	\N	\N	\N
+price	numeric(10,2)	true	\N	\N	\N	10	2	\N	\N	\N
+total	numeric(12,2)	true	\N	\N	\N	12	2	\N	stored: (price * (qty)::numeric)	\N
+name	columns	unique	primary	method	include	predicate
+Odd.Name s_pkey	id	true	true	btree	\N	\N
+odd_note	lower(note::text)	false	false	btree	\N	\N
+odd_part	qty	true	false	btree	note, price	qty > 10
+name	kind	columns	definition	on_delete	on_update
+Odd.Name s_pkey	primary key	id	\N	\N	\N
+Odd.Name s_parent_id_fkey	foreign key	parent_id	qd_cli_schema.parent (id)	cascade	no action
+Odd.Name s_qty_check	check	qty	qty > 0	\N	\N
+name	table	columns	referenced_columns	on_delete	on_update
+name	timing	events	level	enabled	definition
+odd_off	after	truncate	statement	false	CREATE TRIGGER odd_off AFTER TRUNCATE ON qd_cli_schema."Odd.Name s" FOR EACH STATEMENT EXECUTE FUNCTION qd_cli_schema.touch()
+odd_touch	before	insert, update	row	true	CREATE TRIGGER odd_touch BEFORE INSERT OR UPDATE ON qd_cli_schema."Odd.Name s" FOR EACH ROW EXECUTE FUNCTION qd_cli_schema.touch()
+name	value
+Total bytes
+Data bytes
+Index bytes
+Owner	qd
+
+── qd schema qd_cli_schema.parent → Some(0)
+name	type	nullable	default	comment	length	precision	scale	auto	generated	collation
+id	integer	false	\N	\N	\N	\N	\N	\N	\N	\N
+code	character varying(20)	false	\N	\N	20	\N	\N	\N	\N	\N
+name	columns	unique	primary	method	include	predicate
+parent_pkey	id	true	true	btree	\N	\N
+parent_code_key	code	true	false	btree	\N	\N
+name	kind	columns	definition	on_delete	on_update
+parent_pkey	primary key	id	\N	\N	\N
+parent_code_key	unique	code	\N	\N	\N
+name	table	columns	referenced_columns	on_delete	on_update
+Odd.Name s_parent_id_fkey	qd_cli_schema.Odd.Name s	parent_id	id	cascade	no action
+name	timing	events	level	enabled	definition
+name	value
+Total bytes
+Data bytes
+Index bytes
+Comment	the parents
+Owner	qd
+
+── qd schema qd_cli_schema.v → Some(0)
+name	type	nullable	default	comment	length	precision	scale	auto	generated	collation
+id	integer	true	\N	\N	\N	\N	\N	\N	\N	\N
+name	columns	unique	primary	method	include	predicate
+name	kind	columns	definition	on_delete	on_update
+name	table	columns	referenced_columns	on_delete	on_update
+name	timing	events	level	enabled	definition
+name	value
+Owner	qd
+
+── qd schema qd_cli_schema."Odd.Name s" --ddl → Some(0)
+-- Built by querydo from the PostgreSQL catalog.
+-- Not included: triggers, privileges, owner, partitions, inheritance, WITH options, tablespace.
+
+CREATE TABLE qd_cli_schema."Odd.Name s" (
+    id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+    parent_id integer NOT NULL,
+    note character varying(40) COLLATE pg_catalog."C" DEFAULT 'none'::character varying,
+    qty integer,
+    price numeric(10,2),
+    total numeric(12,2) GENERATED ALWAYS AS ((price * (qty)::numeric)) STORED,
+    CONSTRAINT "Odd.Name s_pkey" PRIMARY KEY (id),
+    CONSTRAINT "Odd.Name s_parent_id_fkey" FOREIGN KEY (parent_id) REFERENCES qd_cli_schema.parent(id) ON DELETE CASCADE,
+    CONSTRAINT "Odd.Name s_qty_check" CHECK (qty > 0)
+);
+
+CREATE INDEX odd_note ON qd_cli_schema."Odd.Name s" USING btree (lower((note)::text));
+CREATE UNIQUE INDEX odd_part ON qd_cli_schema."Odd.Name s" USING btree (qty) INCLUDE (note, price) WHERE (qty > 10);
+
+COMMENT ON COLUMN qd_cli_schema."Odd.Name s".note IS 'free text';
+
+── qd schema qd_cli_schema.nope → Some(1)
+stderr: error: no table or view qd_cli_schema.nope
+
+── qd schema qd_cli_no_such_namespace → Some(1)
+stderr: error: no schema qd_cli_no_such_namespace

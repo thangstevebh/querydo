@@ -1,0 +1,11 @@
+---
+source: crates/qd-driver-sqlserver/tests/introspect.rs
+expression: parent
+---
+-- Rebuilt from the catalog: partitions, filegroups, compression, collations and system versioning are left out.
+create table [qd_meta].[parent] (
+    [id] int not null,
+    [code] varchar(20) not null,
+    constraint [parent_pk] primary key clustered ([id]),
+    constraint [parent_code_key] unique nonclustered ([code])
+);

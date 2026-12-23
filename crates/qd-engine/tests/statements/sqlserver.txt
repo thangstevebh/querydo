@@ -1,0 +1,821 @@
+# Manual commit, on from the start
+sent:
+  SET IMPLICIT_TRANSACTIONS ON
+  select 1
+  COMMIT
+  set transaction isolation level repeatable read
+  ROLLBACK
+  savepoint a
+  update 1
+  ROLLBACK
+
+# Manual commit, turned on, then off
+sent:
+  update 1
+  SET IMPLICIT_TRANSACTIONS ON
+  update 2
+  COMMIT
+  SET IMPLICIT_TRANSACTIONS OFF
+  update 3
+
+# Rolled back after ten idle minutes
+sent:
+  SET IMPLICIT_TRANSACTIONS ON
+  update 1
+  ROLLBACK
+Some(IdleRollback { statements: 1, after: 600s })
+
+# Table data, auto commit
+sent:
+  select * from [app].[orders] where (status = 'new') order by id desc
+Done
+
+# Table data, manual commit
+sent:
+  SET IMPLICIT_TRANSACTIONS ON
+  select * from [app].[orders] where (status = 'new') order by id desc
+Done
+
+# Table data, a transaction open
+sent:
+  begin transaction
+  update 1
+  select * from [app].[orders] where (status = 'new') order by id desc
+Done
+
+# Two edited rows, auto commit
+preview:
+  begin transaction;
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new';
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 2 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new';
+  commit;
+sent:
+  BEGIN TRANSACTION
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new'
+  select [status] from [app].[orders]
+    where [id] = 1
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 2 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new'
+  select [status] from [app].[orders]
+    where [id] = 2
+  COMMIT
+saved: Saved { rows: [SavedRow { row: 0, values: [(1, Text("paid"))] }, SavedRow { row: 1, values: [(1, Text("paid"))] }], inserted: [], deleted: 0, elapsed: 0ns, committed: true }
+
+# An edited row that changed, auto commit
+preview:
+  begin transaction;
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new';
+  commit;
+sent:
+  BEGIN TRANSACTION
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new'
+  ROLLBACK
+saved: Nothing was saved. Row 1 (id 1) changed since it was read: its UPDATE matched 0 rows. Your edits are kept.
+
+# Two deleted rows, auto commit
+preview:
+  begin transaction;
+  delete from [app].[orders]
+    where [id] in (1, 2);
+  commit;
+sent:
+  BEGIN TRANSACTION
+  select [id], [status] from [app].[orders]
+    where [id] in (1, 2)
+  delete from [app].[orders]
+    where [id] in (1, 2)
+  COMMIT
+saved: Saved { rows: [], inserted: [], deleted: 2, elapsed: 0ns, committed: true }
+
+# Four deleted rows the server refuses, auto commit
+preview:
+  begin transaction;
+  delete from [app].[orders]
+    where [id] in (1, 2, 3, 4);
+  commit;
+sent:
+  BEGIN TRANSACTION
+  select [id], [status] from [app].[orders]
+    where [id] in (1, 2, 3, 4)
+  delete from [app].[orders]
+    where [id] in (1, 2, 3, 4)
+  ROLLBACK
+  BEGIN TRANSACTION
+  SAVE TRANSACTION qd_probe
+  delete from [app].[orders]
+    where [id] in (1, 2)
+  ROLLBACK TRANSACTION qd_probe
+  SAVE TRANSACTION qd_probe
+  delete from [app].[orders]
+    where [id] = 1
+  ROLLBACK
+saved: Nothing was saved. Row 1 (id 1): ERROR 23503: refused with 23503. Your edits are kept.
+
+# Three new rows, auto commit
+preview:
+  begin transaction;
+  insert into [app].[orders] ([status])
+    values (N'new');
+  insert into [app].[orders] ([id], [status])
+    values (N'7', null);
+  insert into [app].[orders] default values;
+  commit;
+sent:
+  BEGIN TRANSACTION
+  set nocount on;
+    declare @qd_k table ([id] bigint);
+    insert into [app].[orders] ([status]) output inserted.[id] into @qd_k
+    values (N'new');
+    select [id], [status], case when (status = 'new'
+    ) then 1 else 0 end from [app].[orders]
+    where exists (select 1 from @qd_k qd_k where qd_k.[id] = [app].[orders].[id])
+  set nocount on;
+    declare @qd_k table ([id] bigint);
+    insert into [app].[orders] ([id], [status]) output inserted.[id] into @qd_k
+    values (N'7', null);
+    select [id], [status], case when (status = 'new'
+    ) then 1 else 0 end from [app].[orders]
+    where exists (select 1 from @qd_k qd_k where qd_k.[id] = [app].[orders].[id])
+  set nocount on;
+    declare @qd_k table ([id] bigint);
+    insert into [app].[orders] output inserted.[id] into @qd_k default values;
+    select [id], [status], case when (status = 'new'
+    ) then 1 else 0 end from [app].[orders]
+    where exists (select 1 from @qd_k qd_k where qd_k.[id] = [app].[orders].[id])
+  COMMIT
+saved: Saved { rows: [], inserted: [InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }], deleted: 0, elapsed: 0ns, committed: true }
+
+# Two edited rows, manual commit
+preview:
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new';
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 2 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new';
+sent:
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new'
+  select [status] from [app].[orders]
+    where [id] = 1
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 2 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new'
+  select [status] from [app].[orders]
+    where [id] = 2
+saved: Saved { rows: [SavedRow { row: 0, values: [(1, Text("paid"))] }, SavedRow { row: 1, values: [(1, Text("paid"))] }], inserted: [], deleted: 0, elapsed: 0ns, committed: false }
+
+# An edited row that changed, manual commit
+preview:
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new';
+sent:
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new'
+  ROLLBACK
+saved: Nothing was saved. Row 1 (id 1) changed since it was read: its UPDATE matched 0 rows. Your edits are kept.
+
+# Two deleted rows, manual commit
+preview:
+  delete from [app].[orders]
+    where [id] in (1, 2);
+sent:
+  select [id], [status] from [app].[orders]
+    where [id] in (1, 2)
+  delete from [app].[orders]
+    where [id] in (1, 2)
+saved: Saved { rows: [], inserted: [], deleted: 2, elapsed: 0ns, committed: false }
+
+# Four deleted rows the server refuses, manual commit
+preview:
+  delete from [app].[orders]
+    where [id] in (1, 2, 3, 4);
+sent:
+  select [id], [status] from [app].[orders]
+    where [id] in (1, 2, 3, 4)
+  delete from [app].[orders]
+    where [id] in (1, 2, 3, 4)
+  ROLLBACK
+  BEGIN TRANSACTION
+  SAVE TRANSACTION qd_probe
+  delete from [app].[orders]
+    where [id] in (1, 2)
+  ROLLBACK TRANSACTION qd_probe
+  SAVE TRANSACTION qd_probe
+  delete from [app].[orders]
+    where [id] = 1
+  ROLLBACK
+saved: Nothing was saved. Row 1 (id 1): ERROR 23503: refused with 23503. Your edits are kept.
+
+# Three new rows, manual commit
+preview:
+  insert into [app].[orders] ([status])
+    values (N'new');
+  insert into [app].[orders] ([id], [status])
+    values (N'7', null);
+  insert into [app].[orders] default values;
+sent:
+  set nocount on;
+    declare @qd_k table ([id] bigint);
+    insert into [app].[orders] ([status]) output inserted.[id] into @qd_k
+    values (N'new');
+    select [id], [status], case when (status = 'new'
+    ) then 1 else 0 end from [app].[orders]
+    where exists (select 1 from @qd_k qd_k where qd_k.[id] = [app].[orders].[id])
+  set nocount on;
+    declare @qd_k table ([id] bigint);
+    insert into [app].[orders] ([id], [status]) output inserted.[id] into @qd_k
+    values (N'7', null);
+    select [id], [status], case when (status = 'new'
+    ) then 1 else 0 end from [app].[orders]
+    where exists (select 1 from @qd_k qd_k where qd_k.[id] = [app].[orders].[id])
+  set nocount on;
+    declare @qd_k table ([id] bigint);
+    insert into [app].[orders] output inserted.[id] into @qd_k default values;
+    select [id], [status], case when (status = 'new'
+    ) then 1 else 0 end from [app].[orders]
+    where exists (select 1 from @qd_k qd_k where qd_k.[id] = [app].[orders].[id])
+saved: Saved { rows: [], inserted: [InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }], deleted: 0, elapsed: 0ns, committed: false }
+
+# Two edited rows, a transaction open
+preview:
+  save transaction qd_edit;
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new';
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 2 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new';
+sent:
+  SAVE TRANSACTION qd_edit
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new'
+  select [status] from [app].[orders]
+    where [id] = 1
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 2 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new'
+  select [status] from [app].[orders]
+    where [id] = 2
+saved: Saved { rows: [SavedRow { row: 0, values: [(1, Text("paid"))] }, SavedRow { row: 1, values: [(1, Text("paid"))] }], inserted: [], deleted: 0, elapsed: 0ns, committed: false }
+
+# An edited row that changed, a transaction open
+preview:
+  save transaction qd_edit;
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new';
+sent:
+  SAVE TRANSACTION qd_edit
+  update [app].[orders] set [status] = N'paid'
+    where [id] = 1 and cast([status] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'new'
+  ROLLBACK TRANSACTION qd_edit
+saved: Nothing was saved. Row 1 (id 1) changed since it was read: its UPDATE matched 0 rows. Your edits are kept.
+
+# Two deleted rows, a transaction open
+preview:
+  save transaction qd_edit;
+  delete from [app].[orders]
+    where [id] in (1, 2);
+sent:
+  SAVE TRANSACTION qd_edit
+  select [id], [status] from [app].[orders]
+    where [id] in (1, 2)
+  delete from [app].[orders]
+    where [id] in (1, 2)
+saved: Saved { rows: [], inserted: [], deleted: 2, elapsed: 0ns, committed: false }
+
+# Four deleted rows the server refuses, a transaction open
+preview:
+  save transaction qd_edit;
+  delete from [app].[orders]
+    where [id] in (1, 2, 3, 4);
+sent:
+  SAVE TRANSACTION qd_edit
+  select [id], [status] from [app].[orders]
+    where [id] in (1, 2, 3, 4)
+  delete from [app].[orders]
+    where [id] in (1, 2, 3, 4)
+  ROLLBACK TRANSACTION qd_edit
+  SAVE TRANSACTION qd_edit
+  SAVE TRANSACTION qd_probe
+  delete from [app].[orders]
+    where [id] in (1, 2)
+  ROLLBACK TRANSACTION qd_probe
+  SAVE TRANSACTION qd_probe
+  delete from [app].[orders]
+    where [id] = 1
+  ROLLBACK TRANSACTION qd_edit
+saved: Nothing was saved. Row 1 (id 1): ERROR 23503: refused with 23503. Your edits are kept.
+
+# Three new rows, a transaction open
+preview:
+  save transaction qd_edit;
+  insert into [app].[orders] ([status])
+    values (N'new');
+  insert into [app].[orders] ([id], [status])
+    values (N'7', null);
+  insert into [app].[orders] default values;
+sent:
+  SAVE TRANSACTION qd_edit
+  set nocount on;
+    declare @qd_k table ([id] bigint);
+    insert into [app].[orders] ([status]) output inserted.[id] into @qd_k
+    values (N'new');
+    select [id], [status], case when (status = 'new'
+    ) then 1 else 0 end from [app].[orders]
+    where exists (select 1 from @qd_k qd_k where qd_k.[id] = [app].[orders].[id])
+  set nocount on;
+    declare @qd_k table ([id] bigint);
+    insert into [app].[orders] ([id], [status]) output inserted.[id] into @qd_k
+    values (N'7', null);
+    select [id], [status], case when (status = 'new'
+    ) then 1 else 0 end from [app].[orders]
+    where exists (select 1 from @qd_k qd_k where qd_k.[id] = [app].[orders].[id])
+  set nocount on;
+    declare @qd_k table ([id] bigint);
+    insert into [app].[orders] output inserted.[id] into @qd_k default values;
+    select [id], [status], case when (status = 'new'
+    ) then 1 else 0 end from [app].[orders]
+    where exists (select 1 from @qd_k qd_k where qd_k.[id] = [app].[orders].[id])
+saved: Saved { rows: [], inserted: [InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }, InsertedRow { values: Some([(0, Int(7)), (1, Text("new"))]), outside_filter: false }], deleted: 0, elapsed: 0ns, committed: false }
+
+# Values by type
+"int8":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'6'
+    where [key] = 5 and [cell] = 5;
+  insert into [app].[orders] ([cell])
+    values (N'6');
+  commit;
+"int8":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'6'
+    where [key] is null and [cell] is null;
+  insert into [app].[orders] ([cell])
+    values (N'6');
+  commit;
+"bigint unsigned":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = null
+    where [key] = 18446744073709551615 and [cell] = 18446744073709551615;
+  insert into [app].[orders] ([cell])
+    values (null);
+  commit;
+"numeric":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'1.5'
+    where [key] = 1.50 and [cell] = 1.50;
+  insert into [app].[orders] ([cell])
+    values (N'1.5');
+  commit;
+"text":
+  begin transaction;
+  delete from [app].[orders]
+    where cast([key] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'other';
+  update [app].[orders] set [cell] = N'c:\new
+    '
+    where cast([key] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'it''s a \ path' and cast([cell] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'it''s a \ path';
+  insert into [app].[orders] ([cell])
+    values (N'c:\new
+    ');
+  commit;
+"text":
+  begin transaction;
+  delete from [app].[orders]
+    where cast([key] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'other';
+  update [app].[orders] set [cell] = N'false'
+    where cast([key] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'true' and cast([cell] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'true';
+  insert into [app].[orders] ([cell])
+    values (N'false');
+  commit;
+"json":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'[]'
+    where [key] = N'{"a": 1}' and [cell] = N'{"a": 1}';
+  insert into [app].[orders] ([cell])
+    values (N'[]');
+  commit;
+"uuid":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'80'
+    where [key] = N'7f' and [cell] = N'7f';
+  insert into [app].[orders] ([cell])
+    values (N'80');
+  commit;
+"float":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'0.2'
+    where [key] = 0.1 and [cell] = 0.1;
+  insert into [app].[orders] ([cell])
+    values (N'0.2');
+  commit;
+"float":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'1e+30'
+    where [key] = 3.4e+38 and [cell] = 3.4e+38;
+  insert into [app].[orders] ([cell])
+    values (N'1e+30');
+  commit;
+"float(7,4)":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'0'
+    where [key] = -0 and [cell] = -0;
+  insert into [app].[orders] ([cell])
+    values (N'0');
+  commit;
+"FLOAT":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'Infinity'
+    where [key] = 1e+300 and [cell] = 1e+300;
+  insert into [app].[orders] ([cell])
+    values (N'Infinity');
+  commit;
+"real":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = cast(N'other' as real);
+  update [app].[orders] set [cell] = N'-Infinity'
+    where [key] = cast(N'Infinity' as real) and [cell] = cast(N'Infinity' as real);
+  insert into [app].[orders] ([cell])
+    values (N'-Infinity');
+  commit;
+"REAL":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = cast(N'other' as real);
+  update [app].[orders] set [cell] = N'Infinity'
+    where [key] = cast(N'-Infinity' as real) and [cell] = cast(N'-Infinity' as real);
+  insert into [app].[orders] ([cell])
+    values (N'Infinity');
+  commit;
+"double":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'NaN'
+    where [key] = N'NaN' and [cell] = N'NaN';
+  insert into [app].[orders] ([cell])
+    values (N'NaN');
+  commit;
+"INTEGER":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'Infinity'
+    where [key] = 1 and [cell] = 1;
+  insert into [app].[orders] ([cell])
+    values (N'Infinity');
+  commit;
+"VARCHAR(40)":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = 'other';
+  update [app].[orders] set [cell] = N'-Infinity'
+    where [key] = 'Infinity' and cast([cell] as nvarchar(max)) collate Latin1_General_100_BIN2 = N'Infinity';
+  insert into [app].[orders] ([cell])
+    values (N'-Infinity');
+  commit;
+"":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'Infinity'
+    where [key] = 1.5 and [cell] = 1.5;
+  insert into [app].[orders] ([cell])
+    values (N'Infinity');
+  commit;
+"year":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'0'
+    where [key] = 0 and [cell] = 0;
+  insert into [app].[orders] ([cell])
+    values (N'0');
+  commit;
+"YEAR":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'00'
+    where [key] = 70 and [cell] = 70;
+  insert into [app].[orders] ([cell])
+    values (N'00');
+  commit;
+"year":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'0000'
+    where [key] = 2026 and [cell] = 2026;
+  insert into [app].[orders] ([cell])
+    values (N'0000');
+  commit;
+"bytea":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'x'
+    where [key] = 0x00AB and [cell] = 0x00AB;
+  insert into [app].[orders] ([cell])
+    values (N'x');
+  commit;
+"hierarchyid":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'/1/'
+    where [key] = 0x5AC0 and [cell] = 0x5AC0;
+  insert into [app].[orders] ([cell])
+    values (N'/1/');
+  commit;
+"dbo.point":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'x'
+    where [key] = 0x5A and [cell] = 0x5A;
+  insert into [app].[orders] ([cell])
+    values (N'x');
+  commit;
+"geography":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'x'
+    where [key] = N'no hex' and [cell] = N'no hex';
+  insert into [app].[orders] ([cell])
+    values (N'x');
+  commit;
+"inet":
+  begin transaction;
+  delete from [app].[orders]
+    where [key] = N'other';
+  update [app].[orders] set [cell] = N'::1'
+    where [key] = N'0x10' and [cell] = N'0x10';
+  insert into [app].[orders] ([cell])
+    values (N'::1');
+  commit;
+
+# Columns that can be edited
+id "bigint": Editable { column: "id" }, new row Auto { column: "id", typed: false }
+c0 "int8": Editable { column: "c0" }, new row Value { column: "c0" }
+c1 "text": Editable { column: "c1" }, new row Value { column: "c1" }
+c2 "bytea": Editable { column: "c2" }, new row Value { column: "c2" }
+c3 "bit": Editable { column: "c3" }, new row Value { column: "c3" }
+c4 "geometry": ReadOnly(Binary), new row ReadOnly { column: Some("c4"), reason: Binary }
+c5 "binary": Editable { column: "c5" }, new row Value { column: "c5" }
+c6 "varbinary": Editable { column: "c6" }, new row Value { column: "c6" }
+c7 "tinyblob": Editable { column: "c7" }, new row Value { column: "c7" }
+c8 "blob": Editable { column: "c8" }, new row Value { column: "c8" }
+c9 "mediumblob": Editable { column: "c9" }, new row Value { column: "c9" }
+c10 "longblob": Editable { column: "c10" }, new row Value { column: "c10" }
+c11 "vector": Editable { column: "c11" }, new row Value { column: "c11" }
+c12 "BLOB": Editable { column: "c12" }, new row Value { column: "c12" }
+c13 "MyBlob": Editable { column: "c13" }, new row Value { column: "c13" }
+c14 "image": ReadOnly(Binary), new row ReadOnly { column: Some("c14"), reason: Binary }
+c15 "binary(8)": ReadOnly(Binary), new row ReadOnly { column: Some("c15"), reason: Binary }
+c16 "varbinary(max)": ReadOnly(Binary), new row ReadOnly { column: Some("c16"), reason: Binary }
+c17 "varbinary(16)": ReadOnly(Binary), new row ReadOnly { column: Some("c17"), reason: Binary }
+c18 "hierarchyid": ReadOnly(Binary), new row ReadOnly { column: Some("c18"), reason: Binary }
+c19 "geography": ReadOnly(Binary), new row ReadOnly { column: Some("c19"), reason: Binary }
+c20 "dbo.point": ReadOnly(Binary), new row ReadOnly { column: Some("c20"), reason: Binary }
+c21 "sql_variant": ReadOnly(MixedTypes), new row ReadOnly { column: Some("c21"), reason: MixedTypes }
+c22 "timestamp": Editable { column: "c22" }, new row Generated { column: "c22" }
+c23 "rowversion": Editable { column: "c23" }, new row Generated { column: "c23" }
+c24 "year": Editable { column: "c24" }, new row Value { column: "c24" }
+c25 "xml": Editable { column: "c25" }, new row Value { column: "c25" }
+c26 "json": Editable { column: "c26" }, new row Value { column: "c26" }
+c27 "nvarchar(40)": Editable { column: "c27" }, new row Value { column: "c27" }
+by_default "bigint": Editable { column: "by_default" }, new row Auto { column: "by_default", typed: false }
+serial "bigint": Editable { column: "serial" }, new row Auto { column: "serial", typed: false }
+auto_increment "bigint": Editable { column: "auto_increment" }, new row Auto { column: "auto_increment", typed: false }
+rowid "bigint": Editable { column: "rowid" }, new row Auto { column: "rowid", typed: false }
+generated "bigint": Editable { column: "generated" }, new row Generated { column: "generated" }
+required: ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c19", "c20", "c21", "c24", "c25", "c26", "c27"]
+key: [KeyColumn { index: 0, column: "id" }] [KeyType { type_name: "bigint", collation: Some("C") }]
+
+# Results that can be edited
+select id, c1 from orders
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "id" }, Editable { column: "c1" }]
+select ID, C1, c1 from ORDERS
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "ID" }, Editable { column: "C1" }, ReadOnly(Repeated)]
+select id from App.Orders
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "id" }]
+select id from order_view
+      no: columns come from orders, which the statement does not name
+select id from orders union all select 1
+      no: UNION result
+select id from orders where id in (select 1 except select 2)
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "id" }]
+with c as (select * from orders) select id from c
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "id" }]
+select id from (select * from orders) d
+      yes: orders key [KeyColumn { index: 0, column: "id" }] columns [Editable { column: "id" }]
+update orders set id = 1
+      no: not a SELECT
+reads: ["query_origins", "relations app", "columns app orders", "query_origins", "query_origins", "query_origins", "query_origins", "query_origins", "query_origins", "query_origins"]
+
+# An import of three rows, two a batch
+sent:
+  BEGIN TRANSACTION
+  SAVE TRANSACTION qd_import
+  insert into [app].[t] ([n])
+    values (N'1'),
+    (N'2')
+  SAVE TRANSACTION qd_import
+  insert into [app].[t] ([n])
+    values (N'3')
+  COMMIT
+3 rows
+
+# An import with a row the server refuses
+sent:
+  BEGIN TRANSACTION
+  SAVE TRANSACTION qd_import
+  insert into [app].[t] ([n])
+    values (N'1'),
+    (N'2')
+  SAVE TRANSACTION qd_import
+  insert into [app].[t] ([n])
+    values (N'3'),
+    (N'4')
+  ROLLBACK TRANSACTION qd_import
+  BEGIN TRANSACTION
+  insert into [app].[t] ([n])
+    values (N'3')
+  insert into [app].[t] ([n])
+    values (N'4')
+  ROLLBACK
+line 5, column n, value "4": Conversion failed when converting the nvarchar value '4' to data type int. (245)
+
+# Rows a batch
+1 rows, asked for [1000, 1000]
+
+# A copy into a new table
+checked:
+sent:
+  set for the script
+  select shared
+  create shared
+  BEGIN TRANSACTION
+  create table app2.t
+  alter table app2.t once more
+  SET IDENTITY_INSERT [app2].[t] ON
+  select [id], [code], [ratio] from [app].[t]
+  insert into [app2].[t] ([id], [code], [ratio])
+    values (1, N't1', 0.5e0),
+    (2, N't2', 0.5e0)
+  SET IDENTITY_INSERT [app2].[t] OFF
+  SAVE TRANSACTION qd_copy
+  late t_good
+  SAVE TRANSACTION qd_copy
+  late t_bad
+  ROLLBACK TRANSACTION qd_copy
+  SAVE TRANSACTION qd_copy
+  late t_check
+  COMMIT
+  alter table add t_key
+end: Finished
+t: Done, 2 rows, missing [MissingPart { kind: Index, name: "t_bad", reason: "refused with 23505 (23505)" }]
+
+# A copy into a new table that fails
+checked:
+sent:
+  set for the script
+  select shared
+  create shared
+  BEGIN TRANSACTION
+  create table app2.t
+  alter table app2.t once more
+  SET IDENTITY_INSERT [app2].[t] ON
+  select [id], [code], [ratio] from [app].[t]
+  insert into [app2].[t] ([id], [code], [ratio])
+    values (1, N't1', 0.5e0),
+    (2, N't2', 0.5e0)
+  ROLLBACK
+end: Finished
+t: Failed(Query(Database(DbError { code: Some("245"), message: "Conversion failed when converting the nvarchar value 't2' to data type int.", detail: None, hint: None, position: None }))), 0 rows, missing []
+
+# A copy into an empty table
+checked:
+  select 0, case when exists (select 1 from [app2].[t]) then 1 else 0 end
+sent:
+  BEGIN TRANSACTION
+  select 0, case when exists (select 1 from [app2].[t]) then 1 else 0 end
+  SET IDENTITY_INSERT [app2].[t] ON
+  select [id], [code], [ratio] from [app].[t]
+  insert into [app2].[t] ([id], [code], [ratio])
+    values (1, N't1', 0.5e0),
+    (2, N't2', 0.5e0)
+  SET IDENTITY_INSERT [app2].[t] OFF
+  COMMIT
+end: Finished
+t: Done, 2 rows, missing []
+
+# Connections of a copy of six tables
+4 pairs
+
+# The same place
+nothing: the tables would be copied onto themselves: choose another schema to copy into
+the default port: the tables would be copied onto themselves: choose another schema to copy into
+another port: there is no schema app
+another database: there is no schema app
+another file: the tables would be copied onto themselves: choose another schema to copy into
+SQL Server MAJOR.MINOR to Another MAJOR.MINOR: some types or collations may not exist there. A table the server refuses fails alone.
+
+# A write the server refuses on a read-only connection
+25006: Failed(Database(DbError { code: Some("25006"), message: "refused with 25006", detail: None, hint: None, position: None }))
+1792: Failed(Database(DbError { code: Some("1792"), message: "refused with 1792", detail: None, hint: None, position: None }))
+8: Failed(Database(DbError { code: Some("8"), message: "refused with 8", detail: None, hint: None, position: None }))
+264: Failed(Database(DbError { code: Some("264"), message: "refused with 264", detail: None, hint: None, position: None }))
+1032: Failed(Database(DbError { code: Some("1032"), message: "refused with 1032", detail: None, hint: None, position: None }))
+3906: Failed(ReadOnlyRefused(DbError { code: Some("3906"), message: "refused with 3906", detail: None, hint: None, position: None }))
+19: Failed(Database(DbError { code: Some("19"), message: "refused with 19", detail: None, hint: None, position: None }))
+SQLITE_READONLY: Failed(Database(DbError { code: Some("SQLITE_READONLY"), message: "refused with SQLITE_READONLY", detail: None, hint: None, position: None }))
+
+# Texts read before they are sent
+select 1
+  asks: None
+  read-only: None
+  run: Done, names true
+  checked: Fine
+-- a note
+    
+  asks: None
+  read-only: None
+  run: Done, names true
+  checked: Unchecked(Empty)
+;
+  asks: None
+  read-only: None
+  run: Done, names true
+  checked: Unchecked(Empty)
+/* why */
+    update t set a = 1
+  asks: Some(NeedsConfirm { line: 2, verb: "UPDATE" })
+  read-only: Some(ReadOnly { line: 2, verb: "UPDATE", turns_off: false })
+  run: Done, names true
+  checked: Fine
+select $$a;b$$; delete from t
+  asks: Some(NeedsConfirm { line: 1, verb: "DELETE" })
+  read-only: Some(ReadOnly { line: 1, verb: "B$$", turns_off: false })
+  run: Done, names true
+  checked: Fine
+select 1
+    go 5
+    select 2
+  asks: None
+  read-only: None
+  run: Unsupported("`go 5` on line 2 repeats a batch; querydo sends each batch once, so nothing was sent"), names true
+  checked: Fine
+delimiter //
+    select 1//
+  asks: None
+  read-only: Some(ReadOnly { line: 1, verb: "DELIMITER", turns_off: false })
+  run: Done, names true
+  checked: Fine
+create user a identified by 'x'
+  asks: None
+  read-only: Some(ReadOnly { line: 1, verb: "CREATE", turns_off: false })
+  run: Done, names true
+  checked: Unchecked(Password)
+alter role a password 'x'
+  asks: None
+  read-only: Some(ReadOnly { line: 1, verb: "ALTER", turns_off: false })
+  run: Done, names true
+  checked: Unchecked(Password)
+set search_path = a
+  asks: None
+  read-only: None
+  run: Done, names true
+  checked: Fine
+use other
+  asks: None
+  read-only: None
+  run: Done, names false
+  checked: Fine
+create temporary table a (b int)
+  asks: None
+  read-only: Some(ReadOnly { line: 1, verb: "CREATE", turns_off: false })
+  run: Done, names false
+  checked: Fine

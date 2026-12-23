@@ -1,0 +1,11 @@
+---
+source: crates/qd-sql/tests/split_cases.rs
+expression: "render(&text, kind)"
+input_file: crates/qd-sql/tests/cases/mysql/delimiter_mid_statement.sql
+---
+── 1 · bytes 0..34
+select id,
+delimiter
+from settings
+── 2 · bytes 36..44
+select 2
