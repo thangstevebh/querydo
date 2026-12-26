@@ -2,6 +2,8 @@
 //! most 360 wide and then on more lines. A button with only an icon says its name and its keys; a
 //! control that is off says why. gpui-component's tooltip is not used.
 
+use std::ops::Range;
+
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,8 +18,8 @@ const PADDING_X: f32 = 8.;
 pub struct Tooltip {
     id: ElementId,
     text: SharedString,
-    /// How many bytes at the start of `text` are in bold.
-    bold: usize,
+    /// The bytes of `text` in bold.
+    bold: Range<usize>,
     lines: Vec<SharedString>,
     note: Option<SharedString>,
     keys: Option<SharedString>,
@@ -30,7 +32,7 @@ impl Tooltip {
         Self {
             id: id.into(),
             text: text.into(),
-            bold: 0,
+            bold: 0..0,
             lines: Vec::new(),
             note: None,
             keys: None,
@@ -47,8 +49,13 @@ impl Tooltip {
     }
 
     /// The first `len` bytes of the text in bold.
-    pub fn bold(mut self, len: usize) -> Self {
-        self.bold = len.min(self.text.len());
+    pub fn bold(self, len: usize) -> Self {
+        self.bold_in(0..len)
+    }
+
+    pub fn bold_in(mut self, range: Range<usize>) -> Self {
+        let end = range.end.min(self.text.len());
+        self.bold = range.start.min(end)..end;
         self
     }
 
@@ -134,9 +141,10 @@ impl Render for Tooltip {
             (cx.theme().font_family.clone(), TEXT_SM)
         };
         let wide = self.too_wide(&family, px(size), window);
-        let head = StyledText::new(self.text.clone()).with_highlights((self.bold > 0).then(|| {
+        let bold = Some(self.bold.clone()).filter(|bold| !bold.is_empty());
+        let head = StyledText::new(self.text.clone()).with_highlights(bold.map(|bold| {
             (
-                0..self.bold,
+                bold,
                 HighlightStyle {
                     font_weight: Some(FontWeight::SEMIBOLD),
                     ..Default::default()

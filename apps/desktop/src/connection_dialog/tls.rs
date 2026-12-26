@@ -17,7 +17,7 @@ use crate::ui::{self, Size};
 /// The mode as the dialog holds it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TlsChoice {
-    /// A new connection: the default of the Host field, until a mode is chosen.
+    /// A new connection: the default of its servers, until a mode is chosen.
     Default,
     /// Saved before connections had a TLS mode: Off, and saved so, until a mode is chosen.
     Legacy,
@@ -26,9 +26,9 @@ pub enum TlsChoice {
 
 impl TlsChoice {
     /// `None` for [`TlsChoice::Legacy`].
-    pub fn mode(self, host: Option<&str>) -> Option<TlsMode> {
+    pub fn mode(self, default: TlsMode) -> Option<TlsMode> {
         match self {
-            Self::Default => Some(TlsMode::default_for(host)),
+            Self::Default => Some(default),
             Self::Legacy => None,
             Self::Chosen(mode) => Some(mode),
         }
@@ -75,12 +75,8 @@ fn mode_does(mode: TlsMode, kind: Database) -> SharedString {
 }
 
 impl ConnectionDialog {
-    fn host_text(&self, cx: &App) -> Option<String> {
-        Some(self.text(&self.host, cx)).filter(|host| !host.is_empty())
-    }
-
     fn tls_mode(&self, cx: &App) -> Option<TlsMode> {
-        self.tls.mode(self.host_text(cx).as_deref())
+        self.tls.mode(self.default_tls(cx))
     }
 
     pub(super) fn tls_summary(&self, cx: &App) -> SharedString {
@@ -98,7 +94,7 @@ impl ConnectionDialog {
                 .map(|text| super::expand_home(&text))
         };
         let mut tls = TlsConfig {
-            mode: self.tls.mode(config.host.as_deref()),
+            mode: self.tls_mode(cx),
             ca_file: path(&self.ca_file),
             ..TlsConfig::default()
         };
@@ -146,9 +142,8 @@ impl ConnectionDialog {
 
     /// The line under Mode: whose default it is, or that the connection has none.
     fn mode_hint(&self, cx: &App) -> Option<SharedString> {
-        let host = self.host_text(cx);
-        let default = TlsMode::default_for(host.as_deref());
-        match self.tls.mode(host.as_deref()) {
+        let default = self.default_tls(cx);
+        match self.tls.mode(default) {
             None => Some(t!("tls.saved_before").into()),
             Some(mode) if mode == default && mode == TlsMode::Disable => {
                 Some(t!("tls.default_local").into())
@@ -190,7 +185,10 @@ impl ConnectionDialog {
             });
         let client = self.kind.reach().client_certificate;
         let client_off = working || !client;
-        let client_hint: SharedString = if client {
+        let logs_in = self.kind.certificate_logs_in();
+        let client_hint: SharedString = if logs_in {
+            t!("tls.client_logs_in").into()
+        } else if client {
             t!("tls.client_hint").into()
         } else {
             t!("tls.no_client", database = self.kind.name()).into()
@@ -217,36 +215,34 @@ impl ConnectionDialog {
                 Some(t!("tls.ca_hint").into()),
                 cx,
             ))
-            // What takes no SQL has no such fields at all.
-            .when(self.kind.takes_sql(), |body| {
-                body.child(
-                    v_flex()
-                        .gap(px(10.))
-                        .when(!client, |fields| fields.opacity(0.45))
-                        .child(self.field_with_hint(
-                            t!("tls.client_cert").into(),
-                            self.file_field(
-                                Pick::ClientCert,
-                                input(&self.client_cert, "field-client-cert", client_off),
-                                client_off,
-                                cx,
-                            ),
-                            "field-client-cert-hint",
-                            client_hint,
-                            cx,
-                        ))
-                        .child(self.field(
-                            t!("tls.client_key").into(),
-                            self.file_field(
-                                Pick::ClientKey,
-                                input(&self.client_key, "field-client-key", client_off),
-                                client_off,
-                                cx,
-                            ),
-                            None,
-                            cx,
-                        )),
-                )
+            // What takes no SQL and no certificate has no such fields at all.
+            .when(self.kind.takes_sql() || client, |body| {
+                let cert = self.file_field(
+                    Pick::ClientCert,
+                    input(&self.client_cert, "field-client-cert", client_off),
+                    client_off,
+                    cx,
+                );
+                let key = self.file_field(
+                    Pick::ClientKey,
+                    input(&self.client_key, "field-client-key", client_off),
+                    client_off,
+                    cx,
+                );
+                let (cert_name, key_name) = (t!("tls.client_cert"), t!("tls.client_key"));
+                let hint = "field-client-cert-hint";
+                let fields = v_flex()
+                    .gap(px(10.))
+                    .when(!client, |fields| fields.opacity(0.45));
+                body.child(match logs_in {
+                    // Of both files, so under the second.
+                    true => fields
+                        .child(self.field(cert_name.into(), cert, None, cx))
+                        .child(self.field_with_hint(key_name.into(), key, hint, client_hint, cx)),
+                    false => fields
+                        .child(self.field_with_hint(cert_name.into(), cert, hint, client_hint, cx))
+                        .child(self.field(key_name.into(), key, None, cx)),
+                })
             })
     }
 
@@ -293,21 +289,15 @@ mod tests {
     use super::{TlsChoice, mode_does, mode_name};
 
     #[test]
-    fn the_mode_follows_the_host_until_chosen() {
-        assert_eq!(
-            TlsChoice::Default.mode(Some("db.example.com")),
-            Some(TlsMode::VerifyFull)
-        );
-        assert_eq!(
-            TlsChoice::Default.mode(Some("127.0.0.1")),
-            Some(TlsMode::Disable)
-        );
-        assert_eq!(TlsChoice::Default.mode(None), Some(TlsMode::Disable));
-        assert_eq!(TlsChoice::Legacy.mode(Some("db.example.com")), None);
-        assert_eq!(
-            TlsChoice::Chosen(TlsMode::Require).mode(Some("localhost")),
-            Some(TlsMode::Require)
-        );
+    fn the_mode_is_the_default_until_chosen() {
+        for default in [TlsMode::VerifyFull, TlsMode::Disable] {
+            assert_eq!(TlsChoice::Default.mode(default), Some(default));
+            assert_eq!(TlsChoice::Legacy.mode(default), None);
+            assert_eq!(
+                TlsChoice::Chosen(TlsMode::Require).mode(default),
+                Some(TlsMode::Require)
+            );
+        }
     }
 
     #[test]

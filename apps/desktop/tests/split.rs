@@ -479,7 +479,8 @@ async fn the_layout_is_kept_for_every_tab_and_after_quitting(cx: &mut TestAppCon
             "results": "hidden",
             "sidebar_width": 300.0,
             "value_panel": false,
-            "value_panel_width": 340.0
+            "value_panel_width": 340.0,
+            "pipeline_height": 126.0
         })
     );
 

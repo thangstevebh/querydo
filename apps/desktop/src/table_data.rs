@@ -9,7 +9,7 @@ use qd_sql::{CellValue, Comparison, TextOp, TokenKind, ValueOp};
 use rust_i18n::t;
 
 use crate::filter::{Condition, Kind, Op};
-use crate::order::{Direction, SortBy};
+use crate::order::{self, Direction, SortBy};
 
 /// Words that cut the rows short: Data reads in batches, so the user never needs them.
 const SHORTENING: [&str; 3] = ["LIMIT", "OFFSET", "FETCH"];
@@ -207,7 +207,7 @@ pub fn clicked_order(
         return order.to_owned();
     };
     let terms = order_terms(order, columns, kind);
-    let Some(mut by) = terms.into_iter().collect::<Option<Vec<_>>>() else {
+    let Some(by) = terms.into_iter().collect::<Option<Vec<_>>>() else {
         let asc = qd_sql::order_text(name, false, kind);
         return if shift {
             qd_sql::add_order(order, &asc, kind)
@@ -215,26 +215,7 @@ pub fn clicked_order(
             asc
         };
     };
-    let next = |direction: Option<Direction>| match direction {
-        None => Some(Direction::Ascending),
-        Some(Direction::Ascending) => Some(Direction::Descending),
-        Some(Direction::Descending) => None,
-    };
-    let at = by.iter().position(|sort| sort.col == col);
-    let now = at.map(|at| by[at].direction);
-    match (shift, at, next(now)) {
-        (true, Some(at), Some(direction)) => by[at].direction = direction,
-        (true, Some(at), None) => {
-            by.remove(at);
-        }
-        (true, None, _) => by.push(SortBy {
-            col,
-            direction: Direction::Ascending,
-        }),
-        (false, _, Some(direction)) => by = vec![SortBy { col, direction }],
-        (false, _, None) => by.clear(),
-    }
-    order_text(&by, columns, kind)
+    order_text(&order::clicked(by, col, shift), columns, kind)
 }
 
 /// Sort Ascending, Sort Descending (one column, in place of the text) and Clear Sort (`None`) of a

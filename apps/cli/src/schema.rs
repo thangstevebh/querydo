@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use qd_core::{
     AutoKind, Column, ColumnInfo, DbKind, Error, FkAction, IndexInfo, KeyInfo, KeyKind,
-    MetadataLimit, NamespaceKind, Reference, RelationKind, RelationProperties, Row, TriggerEvent,
-    TriggerInfo, TriggerTiming, Value,
+    MetadataLimit, NamespaceKind, Reads, Reference, RelationKind, RelationProperties, Row,
+    TriggerEvent, TriggerInfo, TriggerTiming, Value,
 };
 use qd_engine::{Metadata, RowSink};
 use qd_export::{CsvOptions, CsvSink, JsonLayout, JsonSink, TsvOptions, TsvSink};
@@ -17,7 +17,7 @@ use crate::cli::{Format, SshArgs, pick_format};
 use crate::connect::{self, Target};
 use crate::exit::{Exit, Failure, fail};
 use crate::table::write_table;
-use crate::{collections, ssh};
+use crate::{collections, document_schema, ssh};
 
 pub struct Request<'a> {
     pub conn: Option<&'a str>,
@@ -47,8 +47,11 @@ async fn show(request: Request<'_>) -> Result<Exit, Failure> {
     let database = connect::database_of(target, |_| {})?;
     let format = pick_format(request.format, None, io::stdout().is_terminal());
     let Some(kind) = database.sql() else {
-        let sets = collections::sets(&request, target).await?;
-        return written(write_sets(format, &sets), Exit::Done);
+        let shown = match database.reads() {
+            Reads::Documents => document_schema::show(&request, target).await?,
+            _ => Shown::Sets(collections::sets(&request, target).await?),
+        };
+        return print(shown, format);
     };
     let path = match request.name {
         Some(name) => name_parts(name, kind)?,
@@ -77,7 +80,11 @@ async fn show(request: Request<'_>) -> Result<Exit, Failure> {
         _ => unreachable!("a name has one or two parts"),
     };
     let _ = metadata.close().await;
-    match shown? {
+    print(shown?, format)
+}
+
+fn print(shown: Shown, format: Format) -> Result<Exit, Failure> {
+    match shown {
         Shown::Sets(sets) => written(write_sets(format, &sets), Exit::Done),
         Shown::Incomplete(sets) => written(write_sets(format, &sets), Exit::Failed),
         Shown::Text(text) => written(write_text(&text), Exit::Done),
@@ -96,7 +103,7 @@ fn written(output: io::Result<()>, exit: Exit) -> Result<Exit, Failure> {
     }
 }
 
-enum Shown {
+pub enum Shown {
     Sets(Vec<Set>),
     /// Some could not be read and are empty; the error is already on stderr.
     Incomplete(Vec<Set>),
@@ -294,7 +301,7 @@ async fn details(
 
 /// A part read on its own: failing to read it leaves the others to print, unless the connection
 /// went with it.
-fn part<T>(
+pub fn part<T>(
     what: &str,
     read: Result<Option<Arc<T>>, Error>,
     complete: &mut bool,

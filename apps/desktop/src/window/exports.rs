@@ -1,5 +1,5 @@
 //! The exports of the main window: Export Result from its dialog to the tab that writes the file,
-//! of a result or of a collection.
+//! of a result or of a collection, and Export Collection of the tree.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -8,9 +8,10 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::*;
+use qd_core::CollectionName;
 use qd_engine::Metadata;
 use qd_export::{InsertOptions, existing_files};
-use qd_store::{ConnectionId, ExportChoices, SavedConnection, TabId};
+use qd_store::{ConnectionId, DocumentsPage, ExportChoices, SavedConnection};
 use rust_i18n::t;
 
 use super::{Ask, MainWindow};
@@ -19,7 +20,11 @@ use crate::catalogs::Catalogs;
 use crate::collection_tab::CollectionView;
 use crate::connect;
 use crate::dialog::{self, Confirm, Dismiss};
-use crate::export::{self, ExportDialog, ExportEvent, FileRows, InsertTable, PointsFile};
+use crate::documents_tab::DocumentsView;
+use crate::documents_tab::export::file_rows;
+use crate::export::{
+    self, DocumentsSource, ExportDialog, ExportEvent, FileRows, InsertTable, PointsFile,
+};
 use crate::export_form::file_options;
 use crate::export_tables::{Start, TablesDialog, TablesEvent, TablesStart, TablesTarget};
 use crate::result;
@@ -46,22 +51,23 @@ pub(super) struct ExportOpen {
 /// What an export writes.
 #[derive(Clone)]
 enum ExportOf {
-    Result { tab: Entity<QueryTab>, slot: u64 },
+    Result {
+        tab: Entity<QueryTab>,
+        slot: u64,
+    },
     Collection(Entity<CollectionView>),
+    Documents(Entity<DocumentsView>),
+    /// Every document of a collection, whose tab may not be open yet.
+    Whole(ConnectionId, CollectionName),
 }
 
 impl ExportOf {
-    fn id(&self, cx: &App) -> TabId {
-        match self {
-            Self::Result { tab, .. } => tab.read(cx).id(),
-            Self::Collection(view) => view.read(cx).id(),
-        }
-    }
-
     fn connection(&self, cx: &App) -> Option<ConnectionId> {
         match self {
             Self::Result { tab, .. } => tab.read(cx).connection(),
             Self::Collection(view) => Some(view.read(cx).connection()),
+            Self::Documents(view) => Some(view.read(cx).connection()),
+            Self::Whole(connection, _) => Some(*connection),
         }
     }
 }
@@ -79,7 +85,7 @@ struct ResultExport {
 }
 
 impl ResultExport {
-    fn start(self, window: &mut Window, cx: &mut App) {
+    fn start(self, main: &mut MainWindow, window: &mut Window, cx: &mut Context<MainWindow>) {
         let Self {
             of,
             path,
@@ -96,6 +102,22 @@ impl ResultExport {
             ExportOf::Collection(view) => view.update(cx, |view, cx| {
                 view.export(path, choices, vectors, picked, saved, window, cx)
             }),
+            ExportOf::Documents(view) => view.update(cx, |view, cx| {
+                view.export(path, choices, picked, saved, window, cx)
+            }),
+            ExportOf::Whole(connection, name) => {
+                let Some(saved) = saved else {
+                    return;
+                };
+                let page = DocumentsPage::Data;
+                let ix = main.documents_tab(connection, &name, page, window, cx);
+                if let Some(view) = main.tabs[ix].documents() {
+                    view.update(cx, |view, cx| {
+                        view.export_collection(path, choices, &saved, window, cx)
+                    });
+                }
+                main.activate(ix, window, cx);
+            }
         }
     }
 }
@@ -153,6 +175,9 @@ impl MainWindow {
         }
         if let Some(view) = self.active_collection().cloned() {
             return self.open_points_export(view, picked, window, cx);
+        }
+        if let Some(view) = self.active_documents().cloned() {
+            return self.open_documents_export(view, picked, window, cx);
         }
         let Some(tab) = self.active_query().cloned() else {
             return;
@@ -297,6 +322,116 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// The same dialog for the documents of the part in front.
+    fn open_documents_export(
+        &mut self,
+        view: Entity<DocumentsView>,
+        picked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let read = view.read(cx);
+        let id = read.connection();
+        let connection = match self.sidebar.read(cx).connection(id) {
+            Some(saved) => saved.name.clone(),
+            None => self.deleted.get(&id).cloned().unwrap_or_default(),
+        };
+        let Some(every) = read.file_rows(None, &connection, cx) else {
+            return;
+        };
+        let picked = picked.then(|| read.picked_rows(cx)).flatten();
+        let rows = picked
+            .as_ref()
+            .and_then(|picked| read.file_rows(Some(picked), &connection, cx));
+        let (shown, every) = match rows {
+            Some(rows) => (rows, Some(every)),
+            None => (every, None),
+        };
+        let (name, tools) = (read.name().collection, read.file_tools());
+        let choices = self.index.export.clone().unwrap_or_default();
+        let dialog = cx.new(|cx| {
+            ExportDialog::of_documents(choices, name.into(), shown, tools, every, window, cx)
+        });
+        self.show_documents_export(
+            dialog,
+            ExportOf::Documents(view),
+            picked,
+            connection,
+            window,
+            cx,
+        );
+    }
+
+    fn show_documents_export(
+        &mut self,
+        dialog: Entity<ExportDialog>,
+        of: ExportOf,
+        picked: Option<Arc<[usize]>>,
+        connection: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.picker = None;
+        self.export_dialog = Some(ExportOpen {
+            _subscription: Self::follow_export(&dialog, window, cx),
+            dialog,
+            of,
+            picked,
+            connection,
+            _columns: None,
+            _left_out: None,
+        });
+        cx.notify();
+    }
+
+    /// Export Collection… of the tree. A tab writes one file at a time, and says which.
+    pub(super) fn open_collection_export(
+        &mut self,
+        saved: &SavedConnection,
+        name: &CollectionName,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialog_open() {
+            return;
+        }
+        let writing = self.documents_at(saved.id, name, cx).and_then(|ix| {
+            let exporting = self.tabs[ix].exporting(cx)?;
+            Some((ix, t!("export.under_way", file = exporting.file())))
+        });
+        if let Some((ix, text)) = writing {
+            self.activate(ix, window, cx);
+            return self.toast(Toast::new(Tone::Warn, text), cx);
+        }
+        let title = name.to_string();
+        let subtitle = t!("export.subtitle", tab = title, connection = saved.name);
+        let rows = file_rows(subtitle.into(), DocumentsSource::Collection);
+        let engine = cx.global::<EngineBridge>().engine();
+        let texts = engine.document_texts(saved.config.kind);
+        let tools = texts.map(|texts| texts.file_tools());
+        let choices = self.index.export.clone().unwrap_or_default();
+        let collection = name.collection.clone().into();
+        let dialog = cx.new(|cx| {
+            ExportDialog::of_documents(choices, collection, rows, tools, None, window, cx)
+        });
+        let of = ExportOf::Whole(saved.id, name.clone());
+        self.show_documents_export(dialog, of, None, saved.name.clone(), window, cx);
+    }
+
+    /// Its tab was not closed, and the connection of a collection of the tree not deleted, while the
+    /// dialog was open.
+    fn is_still_there(&self, of: &ExportOf, cx: &App) -> bool {
+        let tab = match of {
+            ExportOf::Result { tab, .. } => tab.read(cx).id(),
+            ExportOf::Collection(view) => view.read(cx).id(),
+            ExportOf::Documents(view) => view.read(cx).id(),
+            ExportOf::Whole(connection, _) => {
+                return self.sidebar.read(cx).connection(*connection).is_some();
+            }
+        };
+        self.position(tab, cx).is_some()
+    }
+
     /// The columns of `table` for the dialog to say what the file leaves out and what it keeps.
     /// Without them it writes every column, as the CLI does for a table it cannot read.
     fn read_insert_columns(
@@ -359,7 +494,7 @@ impl MainWindow {
         self.save_index(cx);
         self.close_dialogs(window, cx);
         let of = open.of;
-        if self.position(of.id(cx), cx).is_none() {
+        if !self.is_still_there(&of, cx) {
             return;
         }
         let files = file_options(&choices);
@@ -401,7 +536,7 @@ impl MainWindow {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.export_dir = result.path.parent().map(Path::to_path_buf);
                 if there.is_empty() {
-                    result.start(window, cx);
+                    result.start(this, window, cx);
                 } else if !this.dialog_open() {
                     let replace = ReplaceFiles { there, result };
                     this.ask(Ask::Replace(Box::new(replace)), window, cx);
@@ -479,7 +614,7 @@ impl MainWindow {
     fn replace_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Ask::Replace(replace)) = self.asking.take() {
             self.close_dialogs(window, cx);
-            replace.result.start(window, cx);
+            replace.result.start(self, window, cx);
         }
     }
 

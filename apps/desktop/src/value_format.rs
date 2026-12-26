@@ -22,6 +22,8 @@ pub enum View {
     Text,
     Json,
     Hex,
+    /// Of a document only.
+    Tree,
 }
 
 impl View {
@@ -36,6 +38,8 @@ pub enum Kind {
     Plain,
     /// A whole row, which shows only as JSON.
     Row,
+    /// A whole document: its tree, or its JSON.
+    Document,
 }
 
 impl Kind {
@@ -44,6 +48,7 @@ impl Kind {
             Kind::Json | Kind::Row => View::Json,
             Kind::Binary => View::Hex,
             Kind::Plain => View::Text,
+            Kind::Document => View::Tree,
         }
     }
 }
@@ -113,11 +118,20 @@ impl Look {
         }
     }
 
+    /// A document of `size` bytes.
+    pub fn document(size: usize) -> Self {
+        Self {
+            kind: Kind::Document,
+            ..Self::row(size)
+        }
+    }
+
     pub fn allows(&self, view: View) -> bool {
         match view {
             View::Text => self.text.is_ok(),
             View::Json => self.json.is_ok(),
             View::Hex => self.hex.is_ok(),
+            View::Tree => self.kind == Kind::Document,
         }
     }
 
@@ -176,7 +190,8 @@ pub fn body(value: &Value, view: View, per_line: usize) -> Body {
     }
 }
 
-fn cut(text: &str) -> Body {
+/// The first part of a long text, and how many lines the whole has.
+pub fn cut(text: &str) -> Body {
     let mut end = text.len().min(TEXT_SHOWN);
     while !text.is_char_boundary(end) {
         end -= 1;

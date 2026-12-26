@@ -26,11 +26,16 @@ tokio = { workspace = true, features = ["signal", "sync"] }
 unicode-width.workspace = true
 
 [dev-dependencies]
+bson.workspace = true
+data-encoding.workspace = true
 insta.workspace = true
 libc.workspace = true
 percent-encoding.workspace = true
 qd-driver = { workspace = true, features = ["testing", "tls"] }
+qd-driver-mongodb.workspace = true
 qd-store = { workspace = true, features = ["testing"] }
+ring.workspace = true
+rustls.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "net"] }
 tokio-postgres.workspace = true

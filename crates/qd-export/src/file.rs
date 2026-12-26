@@ -195,11 +195,25 @@ impl TempFiles {
         Ok(file)
     }
 
-    /// Whether it was still there to take.
-    fn take(&self, path: &Path) -> bool {
-        lock(&self.0)
-            .as_mut()
-            .is_some_and(|paths| paths.remove(path))
+    /// Nothing to do when it is gone already. Here and in `rename` the lock is held until the
+    /// file has gone: a forced exit ends the process after `remove`, and would leave a file that
+    /// is off the list and still there.
+    fn remove_one(&self, path: &Path) -> io::Result<()> {
+        let mut paths = lock(&self.0);
+        match paths.as_mut().is_some_and(|paths| paths.remove(path)) {
+            true => fs::remove_file(path),
+            false => Ok(()),
+        }
+    }
+
+    fn rename(&self, path: &Path, to: &Path) -> io::Result<()> {
+        let mut paths = lock(&self.0);
+        if !paths.as_mut().is_some_and(|paths| paths.remove(path)) {
+            return Err(gone());
+        }
+        fs::rename(path, to).inspect_err(|_| {
+            let _ = fs::remove_file(path);
+        })
     }
 }
 
@@ -320,14 +334,7 @@ impl Files {
         let mut kept = Vec::with_capacity(self.parts.len());
         let mut parts = std::mem::take(&mut self.parts).into_iter();
         while let Some(part) = parts.next() {
-            let renamed = if self.temp.take(&part.temp) {
-                fs::rename(&part.temp, &part.path).inspect_err(|_| {
-                    let _ = fs::remove_file(&part.temp);
-                })
-            } else {
-                Err(gone())
-            };
-            if let Err(error) = renamed {
+            if let Err(error) = self.temp.rename(&part.temp, &part.path) {
                 // Some of the files would pass for all of them.
                 for path in kept {
                     let _ = fs::remove_file(path);
@@ -344,9 +351,7 @@ impl Files {
         drop(self.open.take());
         let mut result = Ok(());
         for part in self.parts.drain(..) {
-            if self.temp.take(&part.temp) {
-                result = result.and(fs::remove_file(&part.temp));
-            }
+            result = result.and(self.temp.remove_one(&part.temp));
         }
         result
     }
@@ -586,6 +591,35 @@ mod tests {
             .read_to_string(&mut text)
             .unwrap();
         text
+    }
+
+    /// A forced exit ends the process right after `remove`, so no file may be left at that moment,
+    /// whatever the export is doing with it.
+    #[test]
+    fn a_forced_exit_while_an_export_ends_leaves_no_temporary_file() {
+        let dir = dir("forced-exit");
+        for round in 0..2000_u32 {
+            let output = FileOutput::create(&dir.join("out.csv")).unwrap();
+            let temp = output.temp_files();
+            let start = Arc::new(std::sync::Barrier::new(2));
+            let ending = std::thread::spawn({
+                let start = Arc::clone(&start);
+                move || {
+                    start.wait();
+                    output.finish(round % 2 == 0)
+                }
+            });
+            start.wait();
+            for _ in 0..round % 64 * 20 {
+                std::hint::spin_loop();
+            }
+            temp.remove();
+            let mut left = entries(&dir);
+            let _ = ending.join().unwrap();
+            left.retain(|name| name.ends_with(".qd-tmp"));
+            assert!(left.is_empty(), "round {round}: {left:?}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

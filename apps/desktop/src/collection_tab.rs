@@ -11,12 +11,9 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::TextDecorationCollection;
-use gpui_kit::component::input::{EditorState, InputEvent, TextDecoration};
-use gpui_kit::component::table::{TableEvent, TableState};
+use gpui_kit::component::input::{EditorState, InputEvent};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use qd_core::{
@@ -38,25 +35,30 @@ use tokio::sync::oneshot;
 use crate::bridge::EngineBridge;
 use crate::connect::{self, Failure, Opening};
 use crate::export_file::Exporting;
+use crate::filter_field::{FilterProblem, FilterText, Layout};
 use crate::grid::{Asked, Pick, ResultGrid, Served};
 use crate::highlight;
-use crate::history::PointsAsked;
 use crate::json_layout;
 use crate::order::{Direction, SortBy};
 use crate::pins::PinName;
 use crate::point_filter::{self, Guess, Key};
 use crate::point_filter_box::{KnownKey, PointBoxEvent, PointFilterBox, Setup};
 use crate::properties::SPIN_AFTER;
-use crate::result::{self, count, time};
+use crate::reader_export::Exports as _;
+use crate::reading::{
+    self, Stop, Work, capped_line, failure_text, first_rows, gone_text, lines, problem_line,
+    progress, waiting,
+};
+use crate::result::{count, time};
 use crate::result_find::ResultFind;
-use crate::result_view::{self, Footer, GridMenu, Page, Panel, Table, small_button};
+use crate::result_view::{self, Footer, GridMenu, GridOf, Page, Panel, Table};
 use crate::suggest::{self, FilterKeys, Suggest};
 use crate::tab::{RunEnd, SessionView};
 use crate::table_tab::{self, STRIP};
-use crate::theme::{TEXT_SM, color, tokens};
+use crate::theme::{color, tokens};
 use crate::tree;
+use crate::ui;
 use crate::ui::menu::MenuState;
-use crate::ui::{self, Tone, message};
 use crate::visualize::{
     self, ChartEvent, Choice, Facts, Interim, MapChart, MapPart, MapStop, MapWork, Picker,
 };
@@ -67,12 +69,13 @@ mod history;
 pub mod properties;
 pub mod similar;
 
-pub use export::ExportEnded;
+pub use crate::reading::Area;
 use properties::About;
 use similar::{Choices, SimilarPart};
 
-/// How often the time of a read under way is drawn again.
-const TICK: Duration = Duration::from_millis(100);
+/// The points of a read, with its filter and its sort: the arrows of the heads, and whether no
+/// point matched.
+type Shown = reading::Shown<Sent>;
 
 pub struct CollectionView {
     record: CollectionTab,
@@ -137,28 +140,15 @@ pub(crate) struct FilterState {
     pub arrays: Vec<bool>,
     /// The JSON field shows the filter, not the form.
     pub json: bool,
-    pub field: Entity<EditorState>,
-    pub suggest: Entity<Suggest>,
+    pub field: FilterText,
     /// The keys of every read of the tab: a filter that matches few points, or none, is
     /// corrected with the keys seen before it.
     seen: Vec<SeenKey>,
-    /// The JSON field open as a box over the grid, laid out.
-    pub expanded: bool,
     /// The form of a reopened tab, in the JSON field until the collection is known: only the driver
     /// reads JSON as the form, and the tab connects on Load.
     pending: Option<String>,
-    /// JSON the app did not send, or what the server said of a filter.
-    pub problem: Option<FilterProblem>,
-    mark: Option<TextDecorationCollection>,
     /// The menu of All of and Any of.
     pub any_menu: Option<Entity<MenuState>>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct FilterProblem {
-    pub text: SharedString,
-    /// The bytes of the JSON field's text to mark.
-    pub at: Vec<std::ops::Range<usize>>,
 }
 
 /// What a read asks of the server.
@@ -226,68 +216,8 @@ pub struct PageShown;
 
 impl EventEmitter<PageShown> for CollectionView {}
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Area {
-    #[default]
-    NotLoaded,
-    Cancelled(Duration),
-    /// The server has no such collection any more.
-    Gone,
-}
-
-struct Work {
-    since: Instant,
-    /// The connection's name, for what the tab says at the end.
-    name: String,
-    cancelling: bool,
-    /// Its entry of the history, once the read was sent.
-    asked: Option<PointsAsked>,
-    _task: Task<()>,
-    _tick: Task<()>,
-}
-
-/// The points of the last read that gave some, kept until the next one gives its first.
-struct Shown {
-    run: Run,
-    status: RunStatus,
-    table: Table,
-    find: Option<Entity<ResultFind>>,
-    /// What the read asked: the arrows of the heads, and whether no point matched a filter.
-    sent: Sent,
-    _events: Subscription,
-    _watch: Task<()>,
-}
-
-/// The points go on the freeing thread, as the rows of a Result tab.
-impl Drop for Shown {
-    fn drop(&mut self) {
-        crate::free::later(self.run.buffer().clone());
-    }
-}
-
-/// Why a read gave no points.
-enum Stop {
-    NotConnected(Failure),
-    Read(Error),
-}
-
 impl CollectionView {
     pub fn new(record: CollectionTab, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| {
-            let mut editor = EditorState::new(window, cx)
-                .line_number(false)
-                .folding(false)
-                .indent_guides(false)
-                .scroll_beyond_last_line(Some(0))
-                .cursor_surrounding_lines(Some(0))
-                .language(highlight::JSON);
-            editor.set_soft_wrap(false, window, cx);
-            editor.set_highlighter_factory(highlight::factory(), cx);
-            if !record.filter.is_empty() {
-                editor.set_value(table_tab::one_line(&record.filter).into_owned(), window, cx);
-            }
-            editor
-        });
         let keys: FilterKeys = {
             let view = cx.entity().downgrade();
             Rc::new(move |cx| match view.upgrade() {
@@ -295,19 +225,34 @@ impl CollectionView {
                 None => (Vec::new(), false),
             })
         };
-        let suggest = cx.new(|cx| Suggest::of_filter(field.clone(), keys, cx));
+        let field = FilterText::new(
+            table_tab::one_line(&record.filter).into_owned(),
+            highlight::JSON,
+            Rc::new(JsonLayout),
+            |editor, cx| cx.new(|cx| Suggest::of_filter(editor, keys, cx)),
+            window,
+            cx,
+        );
         let subscriptions = vec![
-            cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
+            cx.subscribe(&field.editor, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.json_edited(cx);
                 }
             }),
-            cx.on_focus_in(&field.focus_handle(cx), window, |this, window, cx| {
-                this.set_expanded(true, false, window, cx);
-            }),
-            cx.on_focus_out(&field.focus_handle(cx), window, |this, _, window, cx| {
-                this.set_expanded(false, false, window, cx);
-            }),
+            cx.on_focus_in(
+                &field.editor.focus_handle(cx),
+                window,
+                |this, window, cx| {
+                    this.set_expanded(true, false, window, cx);
+                },
+            ),
+            cx.on_focus_out(
+                &field.editor.focus_handle(cx),
+                window,
+                |this, _, window, cx| {
+                    this.set_expanded(false, false, window, cx);
+                },
+            ),
         ];
         let pending = (!record.json && !record.filter.is_empty())
             .then(|| table_tab::one_line(&record.filter).into_owned());
@@ -321,12 +266,8 @@ impl CollectionView {
                 arrays: Vec::new(),
                 json: record.json || pending.is_some(),
                 field,
-                suggest,
                 seen: Vec::new(),
-                expanded: false,
                 pending,
-                problem: None,
-                mark: None,
                 any_menu: None,
             },
             record,
@@ -510,19 +451,19 @@ impl CollectionView {
     }
 
     pub fn json_field(&self) -> &Entity<EditorState> {
-        &self.filter.field
+        &self.filter.field.editor
     }
 
     pub fn suggest(&self) -> &Entity<Suggest> {
-        &self.filter.suggest
+        &self.filter.field.suggest
     }
 
     pub fn is_expanded(&self) -> bool {
-        self.filter.expanded
+        self.filter.field.expanded
     }
 
     pub fn filter_problem(&self) -> Option<&FilterProblem> {
-        self.filter.problem.as_ref()
+        self.filter.field.problem.as_ref()
     }
 
     pub fn left_out(&self) -> Option<(u64, &PointOrder)> {
@@ -607,12 +548,7 @@ impl CollectionView {
         if self.record.page == CollectionPage::Properties {
             return self.about.result_find(window, cx);
         }
-        let shown = self.shown.as_mut()?;
-        let table = shown.table.clone();
-        let find = shown
-            .find
-            .get_or_insert_with(|| cx.new(|cx| ResultFind::new(table, window, cx)));
-        Some(find.clone())
+        Some(self.shown.as_mut()?.find(window, cx))
     }
 
     pub fn shown_find(&self, cx: &App) -> Option<Entity<ResultFind>> {
@@ -623,12 +559,12 @@ impl CollectionView {
         find.filter(|find| find.read(cx).is_open())
     }
 
-    pub fn copy_text(&self, headers: bool, cx: &App) -> Option<(String, Pick)> {
+    pub fn copy_text(&self, headers: bool, menu: bool, cx: &App) -> Option<(String, Pick)> {
         let table = match self.record.page {
             CollectionPage::Properties => self.about.table()?.read(cx),
             _ => self.shown.as_ref()?.table.read(cx),
         };
-        let pick = ResultGrid::pick(table)?;
+        let pick = ResultGrid::pick(table, menu)?;
         Some((table.delegate().copy_text(&pick, headers), pick))
     }
 
@@ -645,7 +581,7 @@ impl CollectionView {
     /// The filter and the sort a read sends now.
     fn query(&self, cx: &App) -> Sent {
         let filter = if self.filter.json {
-            let text = self.filter.field.read(cx).value().trim().to_owned();
+            let text = self.filter.field.text(cx).trim().to_owned();
             (!text.is_empty()).then_some(PointFilter::Json(text))
         } else if self.filter.form.conditions.is_empty() {
             None
@@ -664,7 +600,7 @@ impl CollectionView {
             form: self.filter.form.clone(),
             arrays: self.filter.arrays.clone(),
             json: self.filter.json,
-            text: self.filter.field.read(cx).value().to_string(),
+            text: self.filter.field.text(cx),
             pending: self.filter.pending.clone(),
             order: self.order.clone(),
         }
@@ -685,9 +621,7 @@ impl CollectionView {
         self.filter.pending = conditions.pending;
         self.order = conditions.order;
         if had.text != conditions.text {
-            self.filter.field.update(cx, |editor, cx| {
-                editor.set_value(conditions.text, window, cx)
-            });
+            self.filter.field.set_text(conditions.text, window, cx);
         }
         self.set_filter_problem(None, cx);
         self.mark_outside(cx);
@@ -730,25 +664,9 @@ impl CollectionView {
         cx.notify();
     }
 
-    /// A request under way, its time drawn again as it goes on.
     fn working(&self, task: Task<()>, cx: &Context<Self>) -> Work {
-        let tick = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(TICK).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    return;
-                }
-            }
-        });
         let name = self.saved.as_ref().map(|saved| saved.name.clone());
-        Work {
-            since: Instant::now(),
-            name: name.unwrap_or_default(),
-            cancelling: false,
-            asked: None,
-            _task: task,
-            _tick: tick,
-        }
+        Work::new(name.unwrap_or_default(), task, cx)
     }
 
     /// The filter or the sort changed: what is read now stops, and the window reads again.
@@ -906,43 +824,6 @@ impl CollectionView {
         let mut grid = ResultGrid::new(run.buffer().clone(), Some(run.clone()));
         grid.served = Some(self.served(&sent, grid.columns(), cx));
         grid.pin_named(&self.pins);
-        grid.set_state(&status.state);
-        let table = cx.new(|cx| {
-            TableState::new(grid, window, cx)
-                .cell_selectable(true)
-                .row_selectable(true)
-                .row_header(false)
-                .select_on_modifier_click(false)
-                .col_movable(false)
-                .col_selectable(false)
-                .sortable(false)
-                .loop_selection(false)
-        });
-        table.update(cx, |table, _| {
-            table.delegate_mut().scroll = table.horizontal_scroll_handle.clone();
-        });
-        let events = cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
-            table.update(cx, |table, cx| {
-                result::follow_table(event, table);
-                cx.notify();
-            });
-        });
-        let watch = cx.spawn({
-            let mut changes = run.status();
-            let table = table.entity_id();
-            async move |this, cx| {
-                loop {
-                    let now = changes.borrow_and_update().clone();
-                    let ended = now.state.is_final();
-                    let open = this
-                        .update(cx, |this, cx| this.follow(table, now, cx))
-                        .is_ok();
-                    if !open || ended || changes.changed().await.is_err() {
-                        return;
-                    }
-                }
-            }
-        });
         if let (Some(since), Some(outcome)) = (since, outcome(&status)) {
             cx.emit(Ended(RunEnd::Finished {
                 time: time(since),
@@ -956,15 +837,8 @@ impl CollectionView {
         self.left_out = None;
         self._counting = None;
         let count = sent.order.is_some();
-        self.shown = Some(Shown {
-            run,
-            status,
-            table,
-            find: None,
-            sent,
-            _events: events,
-            _watch: watch,
-        });
+        let read = (run, status);
+        self.shown = Some(Shown::new(read, grid, sent, Self::follow, window, cx));
         self.keep_keys(cx);
         if count {
             self.count_left_out(cx);
@@ -1014,18 +888,21 @@ impl CollectionView {
                 None => t!("collection.no_points").into(),
             },
             // The grid asks from inside its own update, and the answer reads the grid.
-            ask: Some(Rc::new(move |asked, window, cx| {
+            ask: Rc::new(move |asked, window, cx| {
                 let view = view.clone();
                 window.defer(cx, move |window, cx| {
                     let _ = view.update(cx, |view, cx| view.asked(asked, window, cx));
                 });
-            })),
+            }),
+            unfilterable: Vec::new(),
             filtered,
             unsortable: columns
                 .iter()
                 .enumerate()
                 .filter_map(|(col, column)| Some((col, self.cannot_sort(&column.name)?)))
                 .collect(),
+            added: Vec::new(),
+            links: Vec::new(),
             score,
             no_similar: self.no_similar(),
         }
@@ -1247,7 +1124,7 @@ impl CollectionView {
 
     fn close_side(&mut self, cx: &mut Context<Self>) {
         if let Side::Open(points) = std::mem::replace(&mut self.side, Side::Closed) {
-            connect::close_points(Some(points), cx);
+            connect::close_readers(Some(points), cx);
         }
     }
 
@@ -1267,12 +1144,7 @@ impl CollectionView {
         else {
             return;
         };
-        shown.table.update(cx, |table, cx| {
-            table.delegate_mut().set_state(&status.state);
-            ResultGrid::rows_came(table, cx);
-            cx.notify();
-        });
-        shown.status = status.clone();
+        shown.came(status.clone(), cx);
         match &status.state {
             RunState::Failed(error) if is_away => self.failed_away(error, cx),
             RunState::Failed(error) => self.failed(error, cx),
@@ -1323,10 +1195,8 @@ impl CollectionView {
         };
         self.area = area;
         let reason = self.problem.clone().or_else(|| {
-            self.filter
-                .problem
-                .as_ref()
-                .map(|problem| problem.text.clone())
+            let problem = self.filter.field.problem.as_ref();
+            problem.map(|problem| problem.text.clone())
         });
         if let Some(reason) = reason.filter(|_| !work.cancelling) {
             cx.emit(Ended(RunEnd::Failed(reason.to_string())));
@@ -1356,15 +1226,12 @@ impl CollectionView {
                     None => json_problem(problem, text),
                 }
             }
-            Error::Database(db) if db.code.as_deref() == Some("400") => FilterProblem {
-                text: t!(
-                    "point_filter.refused",
-                    database = self.database(),
-                    reason = server_words(&db.message)
-                )
-                .into(),
-                at: Vec::new(),
-            },
+            Error::Database(db) if db.code.as_deref() == Some("400") => {
+                let reason = server_words(&db.message);
+                let database = self.database();
+                let text = t!("point_filter.refused", database = database, reason = reason);
+                FilterProblem::new(text, Vec::new())
+            }
             _ => return false,
         };
         self.set_filter_problem(Some(problem), cx);
@@ -1372,33 +1239,7 @@ impl CollectionView {
     }
 
     fn set_filter_problem(&mut self, problem: Option<FilterProblem>, cx: &mut Context<Self>) {
-        let err = color(tokens(cx).err);
-        let style = HighlightStyle {
-            underline: Some(UnderlineStyle {
-                color: Some(err),
-                thickness: px(1.),
-                wavy: true,
-            }),
-            ..Default::default()
-        };
-        let decorations = problem.as_ref().map_or_else(Vec::new, |problem| {
-            problem
-                .at
-                .iter()
-                .map(|range| TextDecoration::new(range.clone(), style))
-                .collect()
-        });
-        match &self.filter.mark {
-            Some(mark) => mark.set(decorations, cx),
-            None if !decorations.is_empty() => {
-                let mark = self.filter.field.update(cx, |editor, cx| {
-                    editor.create_decorations_collection(decorations, cx)
-                });
-                self.filter.mark = Some(mark);
-            }
-            None => {}
-        }
-        self.filter.problem = problem;
+        self.filter.field.set_problem(problem, cx);
         cx.notify();
     }
 
@@ -1411,7 +1252,7 @@ impl CollectionView {
         if connect::is_lost(error) {
             // The list All Points brings back still reads over the first connection.
             if self.similar.is_none() {
-                connect::close_points(self.points.take(), cx);
+                connect::close_readers(self.points.take(), cx);
             }
             self.close_side(cx);
         }
@@ -1430,8 +1271,8 @@ impl CollectionView {
             self.properties_ended(Some(Stop::Read(Error::Cancelled)), cx);
         }
         self.map.adding = None;
-        connect::close_points(self.points.take(), cx);
-        connect::close_points(self.map.points.take(), cx);
+        connect::close_readers(self.points.take(), cx);
+        connect::close_readers(self.map.points.take(), cx);
         self.close_side(cx);
         cx.notify();
     }
@@ -1470,7 +1311,7 @@ impl CollectionView {
         let (filter, json) = if let Some(pending) = &self.filter.pending {
             (pending.clone(), false)
         } else if self.filter.json {
-            let text = self.filter.field.read(cx).value().to_string();
+            let text = self.filter.field.text(cx);
             let line = json_layout::compact(&text)
                 .unwrap_or_else(|| table_tab::one_line(&text).into_owned());
             (line, true)
@@ -1496,11 +1337,11 @@ impl CollectionView {
     }
 
     fn json_edited(&mut self, cx: &mut Context<Self>) {
-        if self.filter.problem.is_some() {
+        if self.filter.field.problem.is_some() {
             self.set_filter_problem(None, cx);
         }
         // A line break or an indent leaves the form of a reopened tab to come back.
-        let text = self.filter.field.read(cx).value().to_string();
+        let text = self.filter.field.text(cx);
         let same =
             |pending: &str| match (json_layout::compact(pending), json_layout::compact(&text)) {
                 (Some(pending), Some(text)) => pending == text,
@@ -1526,7 +1367,7 @@ impl CollectionView {
         if !self.filter.json {
             return;
         }
-        let text = self.filter.field.read(cx).value().to_string();
+        let text = self.filter.field.text(cx);
         if let Some(outside) = json_layout::outside(&text) {
             self.set_filter_problem(Some(outside_problem(&outside, false)), cx);
         }
@@ -1541,90 +1382,15 @@ impl CollectionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.filter.expanded != open {
-            self.filter.expanded = open;
-            self.lay_out(open, window, cx);
-            self.filter.field.update(cx, |editor, cx| {
-                editor.set_soft_wrap(open, window, cx);
-                if !open {
-                    editor.set_scroll_offset(point(px(0.), px(0.)), cx);
-                }
-            });
-            cx.notify();
-        }
-        if focus && open {
-            self.filter
-                .field
-                .update(cx, |editor, cx| editor.focus(window, cx));
-        }
+        self.filter.field.set_expanded(open, focus, window, cx);
+        cx.notify();
     }
 
-    /// Esc, the button at the end of the box, `⌥↵` and a press outside: the box closes and the
-    /// caret leaves the field, for the grid.
     pub fn leave_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = self
-            .filter
-            .field
-            .focus_handle(cx)
-            .contains_focused(window, cx);
-        self.set_expanded(false, false, window, cx);
-        if !focused {
-            return;
-        }
-        match &self.shown {
-            Some(shown) => {
-                let grid = shown.table.read(cx).focus_handle(cx);
-                window.focus(&grid, cx);
-            }
-            None => window.blur(cx),
-        }
-    }
-
-    /// The JSON laid out in the box that opens, in one line in the field that closes; text that is
-    /// not JSON keeps its characters where they are, for its mark.
-    fn lay_out(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.filter.field.read(cx).value().to_string();
-        let shown = if open {
-            json_layout::laid_out(&text)
-        } else {
-            json_layout::compact(&text).or_else(|| match table_tab::one_line(&text) {
-                std::borrow::Cow::Owned(line) => Some(line),
-                std::borrow::Cow::Borrowed(_) => None,
-            })
-        };
-        if let Some(shown) = shown.filter(|shown| *shown != text) {
-            self.filter
-                .field
-                .update(cx, |editor, cx| editor.set_value(shown, window, cx));
-            if let Some(problem) = self.filter.problem.clone() {
-                self.set_filter_problem(Some(problem), cx);
-            }
-        }
-        if open {
-            self.caret_in_object(cx);
-        }
-    }
-
-    /// The caret of a box that opens goes in the object, where a press puts it otherwise; it stays
-    /// where it is when text is typed outside the object, to remove it.
-    fn caret_in_object(&mut self, cx: &mut Context<Self>) {
-        let editor = self.filter.field.read(cx);
-        let text = editor.value().to_string();
-        let cursor = editor.cursor();
-        if json_layout::outside(&text).is_some() {
-            return;
-        }
-        let (Some(object), Some(at)) =
-            (json_layout::object(&text), json_layout::caret_inside(&text))
-        else {
-            return;
-        };
-        if object.start < cursor && cursor < object.end {
-            return;
-        }
-        self.filter
-            .field
-            .update(cx, |editor, cx| editor.set_selected_range(at..at, cx));
+        let grid = self.shown.as_ref();
+        let grid = grid.map(|shown| shown.table.read(cx).focus_handle(cx));
+        self.filter.field.leave(grid, window, cx);
+        cx.notify();
     }
 
     /// Why the form cannot show the JSON field's text: Form is off, with it.
@@ -1632,7 +1398,7 @@ impl CollectionView {
         if !self.filter.json {
             return None;
         }
-        let text = self.filter.field.read(cx).value().trim().to_owned();
+        let text = self.filter.field.text(cx).trim().to_owned();
         if text.is_empty() {
             return None;
         }
@@ -1650,7 +1416,7 @@ impl CollectionView {
     }
 
     /// Form · JSON: the form's conditions become the field's text, or the text the form, when it
-    /// can show it. Nothing is read again.
+    /// can show it. Nothing is read again, so what the server said of the last read stays.
     pub fn set_json(&mut self, json: bool, window: &mut Window, cx: &mut Context<Self>) {
         if json == self.filter.json {
             return;
@@ -1660,15 +1426,13 @@ impl CollectionView {
                 (Some(words), false) => words.filter_json(&self.filter.form),
                 _ => String::new(),
             };
-            self.filter
-                .field
-                .update(cx, |editor, cx| editor.set_value(text, window, cx));
+            self.filter.field.set_text(text, window, cx);
             self.filter.json = true;
         } else {
             if self.form_off(cx).is_some() {
                 return;
             }
-            let text = self.filter.field.read(cx).value().trim().to_owned();
+            let text = self.filter.field.text(cx).trim().to_owned();
             let form = match (&self.words, &self.info) {
                 (Some(words), Some(info)) if !text.is_empty() => {
                     words.filter_form(info, &text).ok()
@@ -1682,7 +1446,6 @@ impl CollectionView {
             self.filter.json = false;
             self.leave_field(window, cx);
         }
-        self.set_filter_problem(None, cx);
         self.save(cx);
         cx.notify();
     }
@@ -1721,9 +1484,7 @@ impl CollectionView {
         self.filter.arrays.clear();
         self.filter.pending = None;
         if self.filter.json {
-            self.filter
-                .field
-                .update(cx, |editor, cx| editor.set_value("", window, cx));
+            self.filter.field.set_text("", window, cx);
         }
         if sort_too {
             self.order = None;
@@ -2236,14 +1997,6 @@ impl CollectionView {
                 Err(stop) => this.map_stopped(stop, filter, cx),
             });
         });
-        let tick = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(TICK).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    return;
-                }
-            }
-        });
         self.map.work = Some(MapWork {
             view,
             since: Instant::now(),
@@ -2255,7 +2008,7 @@ impl CollectionView {
             interim: None,
             _parse: None,
             _task: task,
-            _tick: tick,
+            _tick: reading::tick(cx),
         });
         cx.notify();
     }
@@ -2437,7 +2190,7 @@ impl CollectionView {
             Stop::Read(error) => {
                 self.map.problem = Some(failure_text(&error));
                 if connect::is_lost(&error) {
-                    connect::close_points(self.map.points.take(), cx);
+                    connect::close_readers(self.map.points.take(), cx);
                 }
             }
             Stop::NotConnected(failure) => {
@@ -2446,10 +2199,8 @@ impl CollectionView {
             }
         }
         let reason = self.map.problem.clone().or_else(|| {
-            self.filter
-                .problem
-                .as_ref()
-                .map(|problem| problem.text.clone())
+            let problem = self.filter.field.problem.as_ref();
+            problem.map(|problem| problem.text.clone())
         });
         if let Some(reason) = reason.filter(|_| !work.cancelling) {
             cx.emit(Ended(RunEnd::Failed(reason.to_string())));
@@ -2462,7 +2213,7 @@ impl CollectionView {
     /// if it had read.
     fn filter_to(&mut self, ids: &[PointId], window: &mut Window, cx: &mut Context<Self>) {
         let had = if self.filter.json {
-            Some(self.filter.field.read(cx).value().to_string())
+            Some(self.filter.field.text(cx))
         } else {
             match &self.words {
                 Some(words) if !self.filter.form.conditions.is_empty() => {
@@ -2473,9 +2224,7 @@ impl CollectionView {
         };
         let text = crate::point_map::has_id_filter(had.as_deref(), ids);
         self.filter.pending = None;
-        self.filter
-            .field
-            .update(cx, |editor, cx| editor.set_value(text, window, cx));
+        self.filter.field.set_text(text, window, cx);
         self.filter.json = true;
         self.filter_box = None;
         self.set_filter_problem(None, cx);
@@ -2633,7 +2382,7 @@ impl CollectionView {
                     Err(error) => {
                         this.map.problem = Some(failure_text(&error));
                         if connect::is_lost(&error) {
-                            connect::close_points(this.map.points.take(), cx);
+                            connect::close_readers(this.map.points.take(), cx);
                         }
                     }
                 }
@@ -2859,20 +2608,41 @@ async fn first_points(
         similar: sent.similar,
         ..PointQuery::default()
     };
-    let run = points.read(info, query);
+    let shown = this
+        .update(cx, |this, _| {
+            let shown = this.shown.as_ref();
+            shown.map(|shown| shown.run.buffer().clone())
+        })
+        .map_err(gone)?;
+    let run = points.read_instead(info, query, shown.as_ref());
     // The second connection also reads the point picked, which ends a read left open.
     if whole {
         run.load_all();
     }
-    let mut changes = run.status();
-    loop {
-        let now = changes.borrow_and_update().clone();
-        if (now.state == RunState::Reading && !whole) || now.state.is_final() {
-            return Ok((run, now));
+    first_rows(run, whole).await
+}
+
+/// The filter as JSON, for its field.
+struct JsonLayout;
+
+impl Layout for JsonLayout {
+    fn lines(&self, text: &str) -> Option<String> {
+        json_layout::laid_out(text)
+    }
+
+    fn line(&self, text: &str) -> Option<String> {
+        json_layout::compact(text).or_else(|| match table_tab::one_line(text) {
+            std::borrow::Cow::Owned(line) => Some(line),
+            std::borrow::Cow::Borrowed(_) => None,
+        })
+    }
+
+    /// None while text stands outside the object: the caret stays by it, to remove it.
+    fn caret(&self, text: &str) -> Option<(std::ops::Range<usize>, usize)> {
+        if json_layout::outside(text).is_some() {
+            return None;
         }
-        if changes.changed().await.is_err() {
-            return Err(Stop::Read(Error::Cancelled));
-        }
+        Some((json_layout::object(text)?, json_layout::caret_inside(text)?))
     }
 }
 
@@ -2895,15 +2665,9 @@ fn json_problem(problem: &JsonProblem, text: &str) -> FilterProblem {
                     column = column
                 )
             };
-            FilterProblem {
-                text: said.into(),
-                at: char_at(text, *line, *column).into_iter().collect(),
-            }
+            FilterProblem::new(said, char_at(text, *line, *column).into_iter().collect())
         }
-        JsonProblem::NotObject => FilterProblem {
-            text: t!("point_filter.not_object").into(),
-            at: Vec::new(),
-        },
+        JsonProblem::NotObject => FilterProblem::new(t!("point_filter.not_object"), Vec::new()),
     }
 }
 
@@ -2919,14 +2683,8 @@ fn outside_problem(outside: &json_layout::Outside, sent: bool) -> FilterProblem 
     } else {
         said.into_owned()
     };
-    FilterProblem {
-        text: text.into(),
-        at: [&outside.before, &outside.after]
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect(),
-    }
+    let at = [&outside.before, &outside.after].into_iter().flatten();
+    FilterProblem::new(text, at.cloned().collect())
 }
 
 /// The bytes of the character `column` of `line`, both from 1, to the end of its word.
@@ -3013,23 +2771,6 @@ fn end_request(points: PointsHandle, cx: &App) {
     );
 }
 
-/// The driver says why it cannot connect in sentences of its own; the server's words follow
-/// their code.
-fn failure_text(error: &Error) -> SharedString {
-    match error {
-        Error::Connect { .. } => t!(
-            "connection.not_connected",
-            reason = connect::whole_reason(error)
-        )
-        .into(),
-        error => result::error_text(error).into(),
-    }
-}
-
-fn gone_text(collection: &str, name: &str) -> String {
-    t!("collection.gone", collection = collection, name = name).into()
-}
-
 /// Data, Visualize and Properties, then the read under way while what the last one gave shows, and
 /// Value Panel; at Properties, when it was read and Read Again.
 pub fn strip(
@@ -3049,16 +2790,7 @@ pub fn strip(
             .as_ref()
             .filter(|work| read.info.is_some() && work.since.elapsed() >= SPIN_AFTER),
     };
-    let progress = work.map(|work| {
-        let text = running_text(work);
-        ui::spinner::waiting(text.clone(), cx)
-            .id("run-progress")
-            .flex_none()
-            .text_size(px(TEXT_SM))
-            .text_color(color(tokens.fg2))
-            .test_support()
-            .aria_label(text)
-    });
+    let progress = work.map(|work| progress(work, cx));
     h_flex()
         .id("collection-strip")
         .test_support()
@@ -3118,10 +2850,6 @@ fn page_tab(
         })
 }
 
-fn running_text(work: &Work) -> SharedString {
-    t!("result.running", time = time(work.since.elapsed())).into()
-}
-
 /// What the tab shows under its strip. `name`: its connection, unless that was deleted.
 pub fn page(
     view: &Entity<CollectionView>,
@@ -3138,25 +2866,10 @@ pub fn page(
     }
     let read = view.read(cx);
     let mut messages = Vec::new();
-    if let Some(problem) = &read.problem {
-        messages.push(message::plain(
-            "collection-problem",
-            Tone::Err,
-            problem.clone(),
-            cx,
-        ));
-    }
-    if let Some(capped) = read.status().and_then(capped_text) {
-        messages.push(message::plain("collection-capped", Tone::Warn, capped, cx));
-    }
-    let message = (!messages.is_empty()).then(|| {
-        v_flex()
-            .flex_none()
-            .border_b_1()
-            .border_color(color(tokens(cx).line))
-            .children(messages)
-            .into_any_element()
-    });
+    messages.extend(read.problem.clone().map(|text| problem_line(text, cx)));
+    let capped = read.status().and_then(capped_text);
+    messages.extend(capped.map(|text| capped_line(text, cx)));
+    let message = lines(messages, cx);
     let find = read.shown_find(cx);
     let no_match = read.no_match();
     let (body, panel, footer) = match (&read.shown, &read.work) {
@@ -3165,22 +2878,18 @@ pub fn page(
             (no_match_area(view, cx), None, Some(footer))
         }
         (Some(shown), _) => (
-            result_view::grid(None, &shown.table, menu, read.can_export(), cx),
+            result_view::grid(GridOf::Points, &shown.table, menu, read.can_export(), cx),
             panel,
             Some(footer(read, shown, cx)),
         ),
         (None, Some(work)) => {
             let note = t!("collection.waiting").into();
-            (
-                waiting(work, running_text(work), Some(note), cx),
-                None,
-                None,
-            )
+            (waiting(work, work.text(), Some(note), cx), None, None)
         }
         (None, None) if read.similar.is_some() && read.area == Area::NotLoaded => {
             (div().into_any_element(), None, None)
         }
-        (None, None) => (area(read, read.area, name, cx), None, None),
+        (None, None) => (area_of(read, read.area, name, cx), None, None),
     };
     let base = v_flex()
         .id("collection-page")
@@ -3194,6 +2903,7 @@ pub fn page(
         strip: None,
         body,
         panel,
+        note: None,
         footer,
     }
     .fill(base, cx)
@@ -3239,7 +2949,7 @@ fn footer(view: &CollectionView, shown: &Shown, cx: &Context<MainWindow>) -> Foo
     }
     let picked = grid.selected_rows().len();
     if picked > 1 {
-        let bar = result_view::selection_bar(None, view.can_export(), picked, cx);
+        let bar = result_view::selection_bar(None, Some(view.can_export()), picked, cx);
         return Footer::picked(bar);
     }
     let (points, elapsed) = footer_text(&shown.status);
@@ -3253,66 +2963,14 @@ fn footer(view: &CollectionView, shown: &Shown, cx: &Context<MainWindow>) -> Foo
     Footer::line(parts)
 }
 
-/// The first read of the tab, and Cancel.
-fn waiting(
-    work: &Work,
-    text: SharedString,
-    note: Option<SharedString>,
-    cx: &Context<MainWindow>,
-) -> AnyElement {
-    let label: SharedString = match &note {
-        Some(note) => format!("{text}\n{note}").into(),
-        None => text.clone(),
-    };
-    ui::empty::waiting("collection-waiting", text, cx)
-        .aria_label(label)
-        .children(note.map(|note| div().text_center().text_size(px(TEXT_SM)).child(note)))
-        .child(ui::button::off(
-            small_button(
-                "collection-cancel",
-                Some(IconName::Square),
-                t!("toolbar.cancel").into(),
-                cx,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
-            work.cancelling,
-        ))
-        .into_any_element()
-}
-
-fn area(
+fn area_of(
     view: &CollectionView,
     area: Area,
     name: Option<&str>,
     cx: &Context<MainWindow>,
 ) -> AnyElement {
-    let collection = view.collection();
-    let Some(name) = name else {
-        return ui::empty::empty("collection-load", t!("table.no_connection"), None, cx)
-            .into_any_element();
-    };
-    match area {
-        Area::NotLoaded => crate::table_tab::load(
-            ("collection-load", "collection-load-button"),
-            collection,
-            name,
-            cx,
-        ),
-        Area::Cancelled(after) => ui::empty::empty(
-            "collection-cancelled",
-            t!("result.cancelled_none", time = time(after)),
-            Some(t!("collection.cancelled_note").into()),
-            cx,
-        )
-        .into_any_element(),
-        Area::Gone => ui::empty::empty(
-            "collection-gone",
-            gone_text(collection, name),
-            Some(t!("collection.gone_note").into()),
-            cx,
-        )
-        .into_any_element(),
-    }
+    let cancelled = t!("collection.cancelled_note").into();
+    reading::area(area, view.collection(), name, cancelled, cx)
 }
 
 #[cfg(test)]

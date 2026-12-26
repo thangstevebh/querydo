@@ -2378,11 +2378,8 @@ impl QueryTab {
                         this.results.error = true;
                         if let Some(table) = this.shown_table() {
                             table.update(cx, |table, cx| {
-                                table.delegate_mut().edit.notice = Some(EditNotice {
-                                    tone: Tone::Err,
-                                    text,
-                                    discard: false,
-                                });
+                                table.delegate_mut().edit.notice =
+                                    Some(EditNotice::new(Tone::Err, text));
                                 cx.notify();
                             });
                         }
@@ -2566,17 +2563,17 @@ impl QueryTab {
         cx.notify();
     }
 
-    /// What `Cmd+C`, Copy and Copy with Headers of the grid put on the clipboard, and what they
-    /// took.
-    pub fn copy_text(&self, headers: bool, cx: &App) -> Option<(String, Pick)> {
+    /// What `Cmd+C`, or Copy and Copy with Headers of the grid's menu (`menu`), put on the
+    /// clipboard, and what they took.
+    pub fn copy_text(&self, headers: bool, menu: bool, cx: &App) -> Option<(String, Pick)> {
         if self.on_properties() {
-            return self.properties()?.read(cx).copy_text(headers, cx);
+            return self.properties()?.read(cx).copy_text(headers, menu, cx);
         }
         if self.on_visual() {
             return None;
         }
         let table = self.results.shown_slot()?.table.as_ref()?.read(cx);
-        let pick = ResultGrid::pick(table)?;
+        let pick = ResultGrid::pick(table, menu)?;
         Some((table.delegate().copy_text(&pick, headers), pick))
     }
 
@@ -2952,11 +2949,14 @@ impl QueryTab {
             no_similar: None,
             arrows: table_data::arrows(&sent.query.order, &names, self.kind),
             empty: empty.into(),
-            ask: Some(Rc::new(move |asked, window, cx| {
+            ask: Rc::new(move |asked, window, cx| {
                 let _ = tab.update(cx, |tab, cx| tab.data_asked(asked, window, cx));
-            })),
+            }),
+            unfilterable: Vec::new(),
             filtered: Vec::new(),
             unsortable: Vec::new(),
+            added: Vec::new(),
+            links: Vec::new(),
         })
     }
 
@@ -3663,11 +3663,7 @@ impl QueryTab {
             }
             Err(text) => {
                 table.update(cx, |table, cx| {
-                    table.delegate_mut().edit.notice = Some(EditNotice {
-                        tone: Tone::Err,
-                        text: text.into(),
-                        discard: false,
-                    });
+                    table.delegate_mut().edit.notice = Some(EditNotice::new(Tone::Err, text));
                     cx.notify();
                 });
                 Review::Refused
@@ -3693,11 +3689,8 @@ impl QueryTab {
         };
         let Session::Ready(session, _) = &self.session else {
             table.update(cx, |table, cx| {
-                table.delegate_mut().edit.notice = Some(EditNotice {
-                    tone: Tone::Err,
-                    text: t!("edit.not_connected").into(),
-                    discard: false,
-                });
+                table.delegate_mut().edit.notice =
+                    Some(EditNotice::new(Tone::Err, t!("edit.not_connected")));
                 cx.notify();
             });
             return;
@@ -3761,11 +3754,7 @@ impl QueryTab {
                 };
                 let text = edit::saved_text(&applied, &unread, kind.name(), name, saved.elapsed);
                 table.update(cx, |table, cx| {
-                    table.delegate_mut().edit.notice = Some(EditNotice {
-                        tone: Tone::Ok,
-                        text: text.into(),
-                        discard: false,
-                    });
+                    table.delegate_mut().edit.notice = Some(EditNotice::new(Tone::Ok, text));
                     cx.notify();
                 });
                 for (statement, done) in written {
@@ -3842,11 +3831,9 @@ impl QueryTab {
                 table.update(cx, |table, cx| {
                     let grid = table.delegate_mut();
                     grid.edit.failed = failed;
-                    grid.edit.notice = Some(EditNotice {
-                        tone: Tone::Err,
-                        text: text.clone(),
-                        discard,
-                    });
+                    let mut notice = EditNotice::new(Tone::Err, text.clone());
+                    notice.ways.discard = discard;
+                    grid.edit.notice = Some(notice);
                     cx.notify();
                 });
                 let number = self.results.next_number();
@@ -4166,12 +4153,12 @@ impl QueryTab {
                 .collect()
         });
         let (rows, via) = match (picked, &from, &self.session) {
-            (Some(picked), ..) => (Rows::Picked(picked), None),
+            (Some(picked), ..) => (Rows::Picked(run, picked), None),
             (None, ExportFrom::Again { via }, Session::Ready(session, _)) => (
                 Rows::Again(session.clone(), sql.clone(), data.clone()),
                 Some(*via),
             ),
-            (None, ..) => (Rows::Loaded, None),
+            (None, ..) => (Rows::Loaded(run), None),
         };
         let opening = match (via, &saved) {
             (Some(Via::NewConnection), Some(saved)) => Some(connect::open_session(
@@ -4185,8 +4172,8 @@ impl QueryTab {
         };
         let loaded = target.status.as_ref().map_or(0, |status| status.loaded);
         let total = match (&rows, &target.table) {
-            (Rows::Picked(picked), _) => picked.len(),
-            (Rows::Loaded, Some(table)) => {
+            (Rows::Picked(_, picked), _) => picked.len(),
+            (Rows::Loaded(_), Some(table)) => {
                 let (added, gone) = table.read(cx).delegate().edit.saved_rows();
                 (loaded + added).saturating_sub(gone)
             }
@@ -4199,7 +4186,7 @@ impl QueryTab {
         };
         // The sink counts the rows it is given: a value saved since the read goes by the place
         // of its row in the file.
-        if let Rows::Picked(picked) = &rows {
+        if let Rows::Picked(_, picked) = &rows {
             stored = picked
                 .iter()
                 .enumerate()
@@ -4208,7 +4195,7 @@ impl QueryTab {
         }
         // A file of the rows loaded leaves out those a save deleted, and has those saves added.
         let (gone, added) = match (&rows, &target.table) {
-            (Rows::Loaded, Some(table)) => {
+            (Rows::Loaded(_), Some(table)) => {
                 let grid = table.read(cx).delegate();
                 (grid.edit.gone_rows().clone(), grid.saved_added_rows())
             }
@@ -4225,7 +4212,6 @@ impl QueryTab {
             path: path.clone(),
             files,
             choices: (choices, insert),
-            run,
             shared: shared.clone(),
             stored,
             saved: (gone, added),
@@ -4586,14 +4572,16 @@ async fn run_one(
     cx: &mut AsyncWindowContext,
 ) {
     let started = Instant::now();
-    let Ok(number) = this.update(cx, |this, cx| {
+    let Ok((number, shown)) = this.update(cx, |this, cx| {
         this.results.progress = Some(Progress::Running(started));
         if let Some(slot) = this.results.slot_mut(slot) {
             slot.phase = Phase::Sent;
             slot.started = started;
         }
         cx.notify();
-        this.results.next_number()
+        let previous = this.table.iter().flat_map(|table| &table.previous);
+        let shown = previous.filter_map(Slot::buffer).next().cloned();
+        (this.results.next_number(), shown)
     }) else {
         return;
     };
@@ -4606,7 +4594,7 @@ async fn run_one(
     let sender = session.clone();
     let sent = runtime.spawn(async move {
         match (confirmed, table) {
-            (_, Some(query)) => sender.table_data(&query).await,
+            (_, Some(query)) => sender.table_data_instead(&query, shown.as_ref()).await,
             (Some(confirm), None) => sender.run_confirmed(confirm).await,
             (None, None) => sender.run(&sql).await,
         }

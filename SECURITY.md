@@ -18,7 +18,7 @@ Fixes go into the latest release only.
 
 Some examples of what we want to hear about:
 
-- a password, an API key or a row of data that ends up in a file, a log, the query history or an answer of the MCP server;
+- a password, an API key or a row or a value of a document that ends up in a file, a log, the query history or an answer of the MCP server;
 - a statement that writes on a connection marked read-only;
 - a dangerous statement that runs without the question;
 - TLS or an SSH host key accepted when it should be refused;

@@ -1852,8 +1852,8 @@ async fn expire(deadline: Option<Instant>) {
     }
 }
 
-pub(crate) enum Batch {
-    Rows(Vec<Row>),
+pub(crate) enum Batch<T = Vec<Row>> {
+    Rows(T),
     End,
 }
 

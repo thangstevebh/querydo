@@ -121,8 +121,13 @@ impl Form {
         )
     }
 
-    /// `insert`: the rows can go to SQL INSERT.
-    pub fn format_field<V: WithForm>(&self, insert: bool, cx: &mut Context<V>) -> Div {
+    /// `insert`: the rows can go to SQL INSERT. `hint`: what the file has in the format chosen.
+    pub fn format_field<V: WithForm>(
+        &self,
+        insert: bool,
+        hint: Option<SharedString>,
+        cx: &mut Context<V>,
+    ) -> Div {
         const FORMATS: [ExportFormat; 5] = [
             ExportFormat::Csv,
             ExportFormat::Tsv,
@@ -151,6 +156,8 @@ impl Form {
             true => choice.choice("format-insert", t!("export.insert")),
             false => choice,
         };
+        let hint = hint.map(|hint| note("export-format-hint", hint, tokens(cx).fg2));
+        let choice = v_flex().items_start().child(choice).children(hint);
         ui::field::field(t!("export.format"), choice, cx)
     }
 

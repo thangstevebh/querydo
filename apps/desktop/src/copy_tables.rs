@@ -213,7 +213,7 @@ impl CopyDialog {
             menu: None,
             list: UniformListScrollHandle::new(),
             fields: ScrollHandle::new(),
-            list_focus: cx.focus_handle().tab_stop(true),
+            list_focus: cx.focus_handle(),
             focus,
             read_work: None,
             schemas_work: None,

@@ -1,19 +1,19 @@
 //! `qd points`: reads a collection of a database that takes no SQL, through the engine's
 //! `PointsHandle`.
 
-use std::io::{self, BufWriter, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 
-use qd_core::{CollectionInfo, Error, PointFilter, PointOrder, PointQuery, Similar};
-use qd_engine::{Engine, ExportError, Outcome, PointsHandle, RunState};
+use qd_core::{CollectionInfo, PointFilter, PointOrder, PointQuery, Reads, Similar};
+use qd_engine::PointsHandle;
 
 use crate::cli::{Format, MOST_SIMILAR, PointsArgs, SIMILAR, pick_format};
 use crate::connect::{self, Target};
 use crate::exit::{Exit, Failure, fail};
 use crate::output::{End, Output, write_failed};
+use crate::reading::{self, Reading, failed};
 use crate::report;
 use crate::signals::Signals;
 use crate::ssh;
-use crate::table::write_table;
 
 pub async fn run(args: PointsArgs) -> Exit {
     let path = args.output.as_deref();
@@ -36,16 +36,7 @@ pub async fn run(args: PointsArgs) -> Exit {
 async fn read(args: &PointsArgs, format: Format, output: &Output) -> Result<End, Failure> {
     let ssh = ssh::route(&args.ssh)?;
     let target = Target::new(args.conn.as_deref(), args.url.as_deref(), ssh.as_ref())?;
-    let kind = connect::database_of(target, |_| {})?;
-    if kind.sql().is_some() {
-        return Err(Failure::new(
-            Exit::Usage,
-            format!(
-                "{} has tables, not collections of points; read one with `qd -e SQL`",
-                kind.products().join(" or ")
-            ),
-        ));
-    }
+    connect::check_reads(connect::database_of(target, |_| {})?, Reads::Points)?;
     let warn = |message: &str| eprintln!("warning: {message}");
     let mut prepared = connect::prepare(target, &warn).await?;
     let engine = connect::engine();
@@ -56,43 +47,40 @@ async fn read(args: &PointsArgs, format: Format, output: &Output) -> Result<End,
     let reader = Reader {
         args,
         format,
-        output,
-        engine: &engine,
         points: &points,
-        signals: &signals,
+        reading: Reading {
+            engine: &engine,
+            output,
+            signals: &signals,
+            null: args.rows.null.as_deref(),
+            quiet: args.quiet,
+            unit: "point",
+        },
     };
     let end = reader.run().await;
     let _ = points.close().await;
-    match (end, signals.received()) {
-        (Ok(end), _) if end.exit == Exit::BrokenPipe => Ok(end),
-        (_, Some(exit)) => {
-            eprintln!("cancelled");
-            Ok(End::stop(exit))
-        }
-        (end, None) => end,
-    }
+    reading::ended(end, &signals)
 }
 
 struct Reader<'a> {
     args: &'a PointsArgs,
     format: Format,
-    output: &'a Output,
-    engine: &'a Engine,
     points: &'a PointsHandle,
-    signals: &'a Signals,
+    reading: Reading<'a>,
 }
 
 impl Reader<'_> {
     async fn run(&self) -> Result<End, Failure> {
+        let signals = self.reading.signals;
         let info = self.points.collection(&self.args.collection);
-        let info = self.signals.until_done(info).await.map_err(failed)?;
+        let info = signals.until_done(info).await.map_err(failed)?;
         let query = query(self.args, &info)?;
         let mut left_out = 0;
-        if query.order.is_some() && self.signals.received().is_none() {
+        if query.order.is_some() && signals.received().is_none() {
             let count = self.points.left_out(info.clone(), query.clone());
-            left_out = self.signals.until_done(count).await.map_err(failed)?;
+            left_out = signals.until_done(count).await.map_err(failed)?;
         }
-        if self.signals.received().is_some() {
+        if signals.received().is_some() {
             return Ok(End::stop(Exit::Interrupted));
         }
         let end = match self.format {
@@ -110,67 +98,21 @@ impl Reader<'_> {
 
     async fn export(&self, info: CollectionInfo, query: PointQuery) -> Result<End, Failure> {
         let format = self.args.rows.format(self.format);
-        let sink = match self.output.sink(format.expect("a table is not exported")) {
-            Ok(sink) => sink,
-            Err(error) => return Ok(write_failed(&error)),
-        };
-        let export = self.points.export(info, query, sink);
-        match self.signals.until_done(export).await {
-            Ok(summary) => {
-                self.status(summary.rows, summary.elapsed);
-                Ok(done())
+        let format = format.expect("a table is not exported");
+        match self.reading.output.sink(format) {
+            Ok(sink) => {
+                let export = self.points.export(info, query, sink);
+                self.reading.written(export).await
             }
-            Err(ExportError::Write(error)) => Ok(write_failed(&error)),
-            Err(ExportError::Query(error)) => Err(failed(error)),
+            Err(error) => Ok(write_failed(&error)),
         }
     }
 
-    /// Read to the end, or to a memory cap, before the first line is laid out, as `qd` lays out
-    /// the rows of a statement.
     async fn table(&self, info: CollectionInfo, query: PointQuery) -> Result<End, Failure> {
         let mut run = self.points.read(info, query);
-        run.load_all();
-        let status = self.signals.until_done(run.finished()).await;
-        if let RunState::Failed(error) = status.state {
-            return Err(failed(error));
-        }
-        // Closed or cancelled under way: a table of a part would pass for the whole.
-        let whole = matches!(status.state, RunState::Done | RunState::CapReached(_));
-        let Some(Outcome::Rows { columns }) = status.outcome.as_ref().filter(|_| whole) else {
-            return Err(failed(Error::Cancelled));
-        };
-        let mut out = BufWriter::with_capacity(64 << 10, self.output.writer());
-        let rows = run.buffer().rows(0..status.loaded);
-        let null = self.args.rows.null.as_deref().unwrap_or("NULL");
-        let stopped = || self.signals.received().is_some();
-        let written = write_table(&mut out, columns, || rows.iter(), null, stopped)
-            .and_then(|whole| out.flush().map(|()| whole));
-        match written {
-            Ok(true) => {}
-            Ok(false) => return Ok(End::stop(Exit::Interrupted)),
-            Err(error) => return Ok(write_failed(&error)),
-        }
-        self.status(status.loaded as u64, status.elapsed);
-        if let RunState::CapReached(cap) = status.state {
-            let settings = self.engine.settings();
-            let line = report::cap_line(cap, settings, status.loaded, "point");
-            eprintln!("{line}");
-            return Ok(End::stop(Exit::Failed));
-        }
-        Ok(done())
-    }
-
-    fn status(&self, points: u64, elapsed: std::time::Duration) {
-        if !self.args.quiet {
-            eprintln!("{}", report::points_line(points, elapsed));
-        }
-    }
-}
-
-fn done() -> End {
-    End {
-        exit: Exit::Done,
-        keep: true,
+        let loaded = self.reading.load(&mut run).await?;
+        let rows = run.buffer().rows(0..loaded.count());
+        Ok(self.reading.print(&loaded, || rows.iter()))
     }
 }
 
@@ -287,16 +229,6 @@ fn left_out_line(points: u64, key: &str) -> String {
         "{} {have} no value to sort by in `{key}` and {are} left out",
         report::counted(points, "point")
     )
-}
-
-/// The connection is opened again when the server closed it, so it can fail to open here too.
-pub fn failed(error: Error) -> Failure {
-    let exit = match error {
-        Error::ConnectionLost { .. } | Error::Connect { .. } | Error::Tls { .. } => Exit::Connect,
-        Error::FilterJson(_) => Exit::Usage,
-        _ => Exit::Failed,
-    };
-    Failure::new(exit, error.to_string())
 }
 
 #[cfg(test)]

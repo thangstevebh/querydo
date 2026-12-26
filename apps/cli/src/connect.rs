@@ -3,11 +3,12 @@ use std::fs::OpenOptions;
 use std::io;
 
 use qd_core::{
-    ConnectErrorKind, ConnectionConfig, Database, DbKind, Error, ReachedBy, ServerInfo, SshHop,
-    SshRoute, SshStage, TlsConfig, TlsMode, TlsProblem,
+    ConnectErrorKind, ConnectionConfig, Database, DbKind, Error, HostPort, ReachedBy, Reads,
+    ServerInfo, SshHop, SshRoute, SshStage, TlsConfig, TlsMode, TlsProblem, UrlRead,
 };
 use qd_engine::{
-    Engine, KnownHosts, Metadata, PointsHandle, Secrets, SessionHandle, SessionOptions, Settings,
+    DocumentsHandle, Engine, KnownHosts, Metadata, PointsHandle, Secrets, SessionHandle,
+    SessionOptions, Settings,
 };
 use qd_store::{
     ConnectionStore, Folder, KEYCHAIN_WORD, PasswordStorage, Prompt, Safety, SavedConnection,
@@ -188,12 +189,56 @@ pub fn sql_kind(kind: Database) -> Result<DbKind, Failure> {
         Failure::new(
             Exit::Usage,
             format!(
-                "{} takes no SQL; `qd points COLLECTION` reads a collection, and -o writes it to \
-                 a file",
-                kind.name()
+                "{} takes no SQL; {} reads a collection, and -o writes it to a file",
+                kind.name(),
+                reading_command(kind.reads())
             ),
         )
     })
+}
+
+/// The command that reads what a database of this kind holds.
+fn reading_command(reads: Reads) -> &'static str {
+    match reads {
+        Reads::Statements => "`qd -e SQL`",
+        Reads::Points => "`qd points COLLECTION`",
+        Reads::Documents => "`qd documents DATABASE.COLLECTION`",
+    }
+}
+
+/// Refuses a database that the command for `wanted` does not read, before the keychain is asked.
+pub fn check_reads(kind: Database, wanted: Reads) -> Result<(), Failure> {
+    let reads = kind.reads();
+    if reads == wanted {
+        return Ok(());
+    }
+    let held = |reads| match reads {
+        Reads::Statements => "tables",
+        Reads::Points => "collections of points",
+        Reads::Documents => "collections of documents",
+    };
+    Err(Failure::new(
+        Exit::Usage,
+        format!(
+            "{} has {}, not {}; read one with {}",
+            kind.products().join(" or "),
+            held(reads),
+            held(wanted),
+            reading_command(reads)
+        ),
+    ))
+}
+
+pub fn not_supported(kind: Database) -> Failure {
+    let products = kind.products();
+    let are = if products.len() == 1 { "is" } else { "are" };
+    Failure::new(
+        Exit::Usage,
+        format!(
+            "{} {are} not supported in this build",
+            products.join(" and ")
+        ),
+    )
 }
 
 /// What the database calls the secret it logs in with. It is kept and read where a password is,
@@ -218,13 +263,17 @@ pub fn default_tls(config: &mut ConnectionConfig) -> bool {
     if is_file(config.kind) || config.tls.mode.is_some() {
         return false;
     }
-    match TlsMode::default_for(config.host.as_deref()) {
-        TlsMode::Disable => false,
-        mode => {
-            config.tls.mode = Some(mode);
-            true
-        }
+    let more = config.set.more.iter().map(|server| Some(&*server.host));
+    // One server elsewhere is enough: every server gets the same settings.
+    let mode = [config.host.as_deref()]
+        .into_iter()
+        .chain(more)
+        .map(TlsMode::default_for)
+        .find(|mode| *mode != TlsMode::Disable);
+    if mode.is_some() {
+        config.tls.mode = mode;
     }
+    mode.is_some()
 }
 
 /// The keychain comes first; `QD_PASSWORD`, `QD_SSH_PASSWORD` and `QD_SSH_JUMP_PASSWORD` cover a
@@ -271,16 +320,20 @@ pub fn kind_of(target: Target<'_>, warn: impl Fn(&str)) -> Result<DbKind, Failur
     sql_kind(database_of(target, warn)?)
 }
 
-/// The database of `--url` or `--conn`, read without connecting and without the keychain.
+/// The database of `--url` or `--conn`, read as [`config_of`] reads it.
 pub fn database_of(target: Target<'_>, warn: impl Fn(&str)) -> Result<Database, Failure> {
+    config_of(target, warn).map(|config| config.kind)
+}
+
+/// What `--url` or `--conn` says, read without connecting and without the keychain.
+pub fn config_of(target: Target<'_>, warn: impl Fn(&str)) -> Result<ConnectionConfig, Failure> {
     Ok(match target {
-        Target::Url { url, .. } => parse_url(url, warn)?.0.kind,
+        Target::Url { url, .. } => parse_url(url, warn)?.0,
         Target::Saved(name) => {
             store()?
                 .find(name)
                 .map_err(|error| store_failure(error, "qd conn list"))?
                 .config
-                .kind
         }
     })
 }
@@ -345,18 +398,29 @@ pub fn refused_hint(saved: &SavedConnection) -> String {
     )
 }
 
-/// `from_url`, with a warning when the URL holds the password.
+/// `read_url`, with a warning when the URL holds the password, and one for the options it leaves
+/// out.
 pub fn parse_url(
     url: &str,
     warn: impl Fn(&str),
 ) -> Result<(ConnectionConfig, Option<SecretString>), Failure> {
-    let (config, in_url) = ConnectionConfig::from_url(url)
+    let UrlRead {
+        config,
+        secret: in_url,
+        ignored,
+    } = ConnectionConfig::read_url(url)
         .map_err(|error| Failure::new(Exit::Usage, error.to_string()))?;
     if in_url.is_some() {
         warn(&format!(
             "the {} in --url ends up in shell history and in `ps`; \
              set QD_PASSWORD instead, or leave it out and type it when asked",
             secret_word(config.kind)
+        ));
+    }
+    if !ignored.is_empty() {
+        warn(&format!(
+            "left out of --url, as qd only reads: {}",
+            ignored.join(", ")
         ));
     }
     Ok((config, in_url))
@@ -410,19 +474,50 @@ pub async fn connect_points(
     .await
 }
 
+/// Opens a document database as [`connect`] opens a session, and warns when its server is older
+/// than those querydo is tested with.
+pub async fn connect_documents(
+    engine: &Engine,
+    prepared: &mut Prepared,
+) -> Result<DocumentsHandle, Failure> {
+    let documents = with_secrets(engine, prepared, async |config, secrets| {
+        engine.open_documents(config, secrets).await
+    })
+    .await?;
+    if let Some(oldest) = documents.untested() {
+        let server = documents.server();
+        eprintln!(
+            "warning: querydo is tested with {} {oldest} and newer, and this server is {}",
+            server.product, server.version
+        );
+    }
+    Ok(documents)
+}
+
 /// Opens the connection and closes it again, as `qd conn add` and `qd conn edit` try one.
 pub async fn try_out(prepared: &mut Prepared) -> Result<ServerInfo, Failure> {
     let engine = engine();
-    if prepared.config.kind.sql().is_none() {
-        let points = connect_points(&engine, prepared).await?;
-        let server = points.server().clone();
-        let _ = points.close().await;
-        return Ok(server);
-    }
-    let options = engine.session_options();
-    let session = connect(&engine, prepared, options).await?;
-    let server = session.server().clone();
-    let _ = session.close().await;
+    let server = match prepared.config.kind.reads() {
+        Reads::Statements => {
+            let options = engine.session_options();
+            let session = connect(&engine, prepared, options).await?;
+            let server = session.server().clone();
+            let _ = session.close().await;
+            server
+        }
+        Reads::Points => {
+            let points = connect_points(&engine, prepared).await?;
+            let server = points.server().clone();
+            let _ = points.close().await;
+            server
+        }
+        Reads::Documents => {
+            let documents = connect_documents(&engine, prepared).await?;
+            let server = documents.server().clone();
+            let _ = documents.close().await;
+            server
+        }
+    };
     Ok(server)
 }
 
@@ -433,16 +528,9 @@ async fn with_secrets<T>(
     prepared: &mut Prepared,
     open: impl AsyncFn(&ConnectionConfig, &Secrets) -> Result<T, Error>,
 ) -> Result<T, Failure> {
-    if !engine.has_driver(prepared.config.kind) {
-        let products = prepared.config.kind.products();
-        let are = if products.len() == 1 { "is" } else { "are" };
-        return Err(Failure::new(
-            Exit::Usage,
-            format!(
-                "{} {are} not supported in this build",
-                products.join(" and ")
-            ),
-        ));
+    let kind = prepared.config.kind;
+    if !engine.has_driver(kind) {
+        return Err(not_supported(kind));
     }
     let (mut trusted, mut asked_ssh, mut asked_database) = (Vec::new(), [false; 2], false);
     loop {
@@ -485,7 +573,11 @@ async fn with_secrets<T>(
             Error::Connect {
                 kind: ConnectErrorKind::Auth,
                 ..
-            } if prepared.secrets.database.is_none() && !asked_database && terminal_available() => {
+            } if prepared.secrets.database.is_none()
+                && !asked_database
+                && !needs_user(&prepared.config)
+                && terminal_available() =>
+            {
                 let typed = ask_password(prompt(&prepared.config)).await?;
                 prepared.secrets.database = Some(typed);
                 asked_database = true;
@@ -495,12 +587,26 @@ async fn with_secrets<T>(
     }
 }
 
+/// A password alone does not log in: without a user this database has no one to take it for, while
+/// the SQL databases have a user of their own to fall back to.
+fn needs_user(config: &ConnectionConfig) -> bool {
+    config.kind.reads() == Reads::Documents && config.user.is_none()
+}
+
 /// The error of a connection that failed, with the hint that fits it.
 fn connect_failure(error: Error, prepared: &Prepared, typed: bool) -> Failure {
     let hint = match &error {
         Error::Unsupported(_) | Error::InvalidConfig(_) => {
             return Failure::new(Exit::Usage, error.to_string());
         }
+        Error::Connect {
+            kind: ConnectErrorKind::Auth,
+            ..
+        } if needs_user(&prepared.config) => Some(format!(
+            "hint: the address names no user; write it as {}://USER@{}",
+            prepared.config.kind.schemes()[0],
+            place(&prepared.config)
+        )),
         Error::Connect {
             kind: ConnectErrorKind::Auth,
             ..
@@ -666,6 +772,11 @@ pub fn store_failure(error: StoreError, list_hint: &str) -> Failure {
         | StoreError::TlsModeNotOffered { .. }
         | StoreError::NoClientCertificate(_)
         | StoreError::NoUserName(_)
+        | StoreError::NotSaved(_)
+        | StoreError::OneServer(_)
+        | StoreError::DnsNamesServers
+        | StoreError::DirectToOne
+        | StoreError::NoLinks(_)
         | StoreError::NoDatabase(_)
         | StoreError::InvalidQueryName(_)
         | StoreError::QueryNotFound(_)
@@ -711,16 +822,29 @@ pub fn secret_word_first(kind: Database) -> String {
     word
 }
 
-/// `user@host:port`, as the password prompt names it.
+/// `user@host:port`, as the password prompt names it; every server when there are several, and no
+/// port when DNS names them.
 pub fn place(config: &ConnectionConfig) -> String {
     let mut place = String::new();
     if let Some(user) = &config.user {
         place.push_str(user);
         place.push('@');
     }
-    place.push_str(config.host.as_deref().unwrap_or("localhost"));
-    if let Some(port) = config.port.or(config.kind.reach().default_port) {
+    let host = config.host.as_deref().unwrap_or("localhost");
+    place.push_str(host);
+    if config.set.srv {
+        return place;
+    }
+    let default_port = config.kind.reach().default_port;
+    if let Some(port) = config.port.or(default_port) {
         place.push_str(&format!(":{port}"));
+    }
+    for server in &config.set.more {
+        let server = HostPort {
+            port: server.port.or(default_port),
+            ..server.clone()
+        };
+        place.push_str(&format!(",{server}"));
     }
     place
 }
@@ -740,6 +864,19 @@ mod tests {
         assert_eq!(prompt(&config), "Password for db.internal:5432: ");
         let (config, _) = ConnectionConfig::from_url("qdrant://vectors.internal").unwrap();
         assert_eq!(prompt(&config), "API key for vectors.internal:6333: ");
+        for (url, place) in [
+            (
+                "mongodb://app@db1,db2:27018,[::1]/shop",
+                "app@db1:27017,db2:27018,[::1]:27017",
+            ),
+            (
+                "mongodb+srv://app@c0.example.com/shop",
+                "app@c0.example.com",
+            ),
+        ] {
+            let (config, _) = ConnectionConfig::from_url(url).unwrap();
+            assert_eq!(prompt(&config), format!("Password for {place}: "));
+        }
     }
 
     #[tokio::test]
@@ -761,6 +898,10 @@ mod tests {
             (
                 "sqlserver://qd@127.0.0.1/app",
                 "SQL Server is not supported in this build",
+            ),
+            (
+                "mongodb+srv://qd@cluster0.example.com/app",
+                "MongoDB is not supported in this build",
             ),
         ] {
             let (config, _) = ConnectionConfig::from_url(url).unwrap();
@@ -789,6 +930,7 @@ mod tests {
             "mysql://qd@LOCALHOST/app",
             "sqlserver://qd@127.0.0.1/app",
             "sqlite:///tmp/app.db",
+            "mongodb://localhost,127.0.0.1:27018/app",
         ] {
             assert_eq!(tls_of(url), (false, None), "{url}");
         }
@@ -797,6 +939,7 @@ mod tests {
             "postgres://qd@10.0.3.12/app",
             "mysql://qd@db.example.com/shop",
             "sqlserver://qd@sql.example.com/app",
+            "mongodb://localhost,db2.internal/app",
         ] {
             assert_eq!(tls_of(url), (true, Some(TlsMode::VerifyFull)), "{url}");
         }
@@ -892,7 +1035,12 @@ mod tests {
             TlsProblem::Other,
         ];
         let mut said = String::new();
-        for url in ["postgres://db/app", "mysql://db/app", "sqlserver://db/app"] {
+        for url in [
+            "postgres://db/app",
+            "mysql://db/app",
+            "sqlserver://db/app",
+            "mongodb://db/app",
+        ] {
             for ca_file in [None, Some("/c/ca.pem".into())] {
                 for problem in problems {
                     let (mut config, _) = ConnectionConfig::from_url(url).unwrap();

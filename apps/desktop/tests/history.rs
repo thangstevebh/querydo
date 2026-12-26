@@ -533,6 +533,86 @@ async fn scrolling_reads_the_next_page(cx: &mut TestAppContext) {
     });
 }
 
+/// In the smallest window the buttons stay in sight, the list still goes to its last entry, and an
+/// error longer than the pane scrolls with the SQL under it; another entry starts at its top.
+#[gpui_kit::test]
+async fn it_fits_the_smallest_window(cx: &mut TestAppContext) {
+    const BUTTONS: [&str; 6] = [
+        "history-clear",
+        "history-delete",
+        "history-copy",
+        "history-insert",
+        "history-dismiss",
+        "history-open",
+    ];
+    let (_, saved, shop) = sqlite_shop();
+    let path = history_file();
+    {
+        let history = HistoryStore::open(&path).unwrap();
+        let sql = "select *\nfrom t\nwhere id = 1;\n".repeat(20);
+        let long = format!("ERROR 42703: {}", "column does not exist, ".repeat(60));
+        for n in 0..40 {
+            let (status, error) = match n {
+                0 => (Status::Error, Some(long.as_str())),
+                _ => (Status::Ok, None),
+            };
+            let entry = new_entry(shop.id, "shop", &sql, n, status, error);
+            history.record(entry).unwrap();
+        }
+    }
+    let window = open_with_history(cx, &saved, path);
+    settle(cx, window, "the row", |window, _| {
+        window.try_find(row(0)).is_some()
+    })
+    .await;
+    act(cx, window, |window, cx| keys(window, &["cmd-y"], cx));
+    settle(cx, window, "the first entry", |window, _| {
+        window.try_find(entry_row(0)).is_some() && shows(window, "history-error")
+    })
+    .await;
+    at_each_size(cx, window, |window, cx| {
+        fits(window, "history-dialog", &BUTTONS);
+        for id in ["history-search", "history-list", "history-pane"] {
+            holds(window, "history-dialog", id);
+        }
+        if roomy(window) {
+            assert_eq!(window.find("history-list").bounds().size.height, px(419.));
+            holds(window, "history-pane", "history-detail");
+            holds(window, "history-pane", "history-sql");
+        }
+        for (down, ix) in [(true, 39), (false, 0)] {
+            // The list measures its rows as it draws them, so one turn of the wheel is not enough.
+            for _ in 0..40 {
+                wheel(window, "history-list", down, cx);
+                if window.try_find(entry_row(ix)).is_some() {
+                    break;
+                }
+            }
+            wheel(window, "history-list", down, cx);
+            holds(window, "history-list", entry_row(ix));
+        }
+        wheel(window, "history-pane", true, cx);
+        holds(window, "history-pane", "history-sql");
+        keys(window, &["down"], cx);
+        assert!(!shows(window, "history-error"));
+        holds(window, "history-pane", "history-detail");
+        holds(window, "history-pane", "history-sql");
+        keys(window, &["up"], cx);
+        window.render_frame(cx);
+        holds(window, "history-pane", "history-detail");
+    });
+    act(cx, window, |window, cx| window.click("history-clear", cx));
+    settle(cx, window, "the question", |window, _| {
+        shows(window, "clear-dialog")
+    })
+    .await;
+    at_each_size(cx, window, |window, _| {
+        for id in ["clear-dialog", "clear-confirm", "clear-cancel"] {
+            holds(window, "history-dialog", id);
+        }
+    });
+}
+
 #[gpui_kit::test]
 async fn an_empty_history_says_so(cx: &mut TestAppContext) {
     let (_, saved, _) = sqlite_shop();

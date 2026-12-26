@@ -12,6 +12,8 @@ mod buffer;
 mod catalog;
 mod check;
 mod copy;
+mod document_edit;
+mod documents;
 mod edit;
 mod export;
 mod follow;
@@ -19,6 +21,7 @@ mod import;
 mod language;
 mod metadata;
 mod points;
+mod reading;
 mod run;
 mod safety;
 mod script;
@@ -33,7 +36,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use qd_core::{ConnectionConfig, Database, DbKind, Error, Result};
-use qd_driver::{Driver, PointDriver, Session};
+use qd_driver::{Direct, DocumentDriver, Driver, Paths, PointDriver, Session};
 
 use buffer::Budget;
 pub use buffer::{ResultBuffer, RowsView};
@@ -44,6 +47,12 @@ pub use copy::{
     CopySummary, CopyWay, MissingKey, MissingPart, PartKind, Side, TableCheck, TablesCopy,
     TargetState,
 };
+use document_edit::Saving;
+pub use document_edit::{
+    DeletedDocument, DocumentEdits, DocumentProblem, DocumentRow, DocumentSaveError,
+    DocumentSavePlan, DocumentsReadOnly, DocumentsSaved, EditedDocument, SavedDocument,
+};
+pub use documents::{DocumentShape, DocumentTexts, DocumentsHandle, FileDocument, TabMemory};
 pub use edit::{
     ColumnEdit, DeletedRow, EditTarget, Editable, EditedRow, Edits, InsertColumn, InsertedRow,
     KeyColumn, KeyType, MOST_DELETED, NewRow, NotEditable, ReadOnlyColumn, SaveError, SavePlan,
@@ -136,6 +145,7 @@ pub struct Engine {
     drivers: Vec<Arc<dyn Driver>>,
     /// For the databases read through requests instead of statements.
     point_drivers: Vec<Arc<dyn PointDriver>>,
+    document_drivers: Vec<Arc<dyn DocumentDriver>>,
     settings: Settings,
     budget: Arc<Budget>,
     tunnels: Arc<Tunnels>,
@@ -149,6 +159,7 @@ impl Engine {
         Self {
             drivers: drivers.into_iter().map(Arc::from).collect(),
             point_drivers: Vec::new(),
+            document_drivers: Vec::new(),
             budget: Arc::new(Budget::engine(settings.app_memory_cap)),
             settings,
             tunnels: Arc::new(Tunnels::new(
@@ -162,6 +173,13 @@ impl Engine {
     pub fn with_point_drivers(mut self, drivers: Vec<Box<dyn PointDriver>>) -> Self {
         self.point_drivers
             .extend(drivers.into_iter().map(Arc::<dyn PointDriver>::from));
+        self
+    }
+
+    /// Adds drivers of document databases.
+    pub fn with_document_drivers(mut self, drivers: Vec<Box<dyn DocumentDriver>>) -> Self {
+        self.document_drivers
+            .extend(drivers.into_iter().map(Arc::<dyn DocumentDriver>::from));
         self
     }
 
@@ -195,10 +213,11 @@ impl Engine {
         qd_tunnel::name_settings(name, self.tunnels.options()).await
     }
 
-    /// The drivers built in by cargo features: `postgres`, `sqlite`, `mysql`, `sqlserver` and
-    /// `qdrant` (all on by default).
+    /// The drivers built in by cargo features: `postgres`, `sqlite`, `mysql`, `sqlserver`,
+    /// `qdrant` and `mongodb` (all on by default).
     pub fn with_default_drivers(settings: Settings) -> Self {
         let points = qdrant_driver().into_iter().collect();
+        let documents = mongodb_driver().into_iter().collect();
         Self::new(
             [
                 postgres_driver(),
@@ -212,6 +231,7 @@ impl Engine {
             settings,
         )
         .with_point_drivers(points)
+        .with_document_drivers(documents)
     }
 
     /// False when this build has no driver for `kind`, so a shell can say so before
@@ -220,7 +240,9 @@ impl Engine {
         let database = kind.into();
         match database.sql() {
             Some(kind) => self.driver(kind).is_some(),
-            None => self.point_driver(database).is_some(),
+            None => {
+                self.point_driver(database).is_some() || self.document_driver(database).is_some()
+            }
         }
     }
 
@@ -277,15 +299,41 @@ impl Engine {
             .find(|driver| driver.database() == database)
     }
 
+    fn document_driver(&self, database: Database) -> Option<&Arc<dyn DocumentDriver>> {
+        self.document_drivers
+            .iter()
+            .find(|driver| driver.database() == database)
+    }
+
+    /// Reads what a user types for `database` before there is a connection to it; `None` when this
+    /// build has no driver that reads its documents.
+    pub fn document_texts(&self, database: Database) -> Option<DocumentTexts> {
+        self.document_driver(database)
+            .map(|driver| DocumentTexts::of(Arc::clone(driver)))
+    }
+
     fn check_point_driver(&self, config: &ConnectionConfig) -> Result<&Arc<dyn PointDriver>> {
-        if config.kind.sql().is_some() {
-            return Err(Error::Unsupported(format!(
-                "{} is read with SQL, not as points",
-                config.kind.name()
-            )));
-        }
         self.point_driver(config.kind)
-            .ok_or_else(|| Error::Unsupported(format!("no driver for {}", config.kind.name())))
+            .ok_or_else(|| self.unread(config.kind, "points"))
+    }
+
+    fn check_document_driver(&self, config: &ConnectionConfig) -> Result<&Arc<dyn DocumentDriver>> {
+        self.document_driver(config.kind)
+            .ok_or_else(|| self.unread(config.kind, "documents"))
+    }
+
+    fn unread(&self, database: Database, asked: &str) -> Error {
+        let name = database.name();
+        let read = if database.sql().is_some() {
+            "with SQL"
+        } else if self.point_driver(database).is_some() {
+            "as points"
+        } else if self.document_driver(database).is_some() {
+            "as documents"
+        } else {
+            return Error::Unsupported(format!("no driver for {name}"));
+        };
+        Error::Unsupported(format!("{name} is read {read}, not as {asked}"))
     }
 
     fn check_driver(&self, kind: DbKind) -> Result<&Arc<dyn Driver>> {
@@ -396,6 +444,82 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Connects to a document database and starts its actor on the current tokio runtime, through
+    /// the connection's SSH server when it has one: each server of a replica set over a tunnel of
+    /// its own, on one SSH session. It only reads; a [`save`](DocumentsHandle::save) opens a
+    /// connection of its own, which the read-only flag of `config` refuses.
+    pub async fn open_documents(
+        &self,
+        config: &ConnectionConfig,
+        secrets: &Secrets,
+    ) -> Result<DocumentsHandle> {
+        self.open_documents_in(config, secrets, self.tab_memory())
+            .await
+    }
+
+    /// As [`open_documents`](Self::open_documents), for a tab with more than one connection: what
+    /// they load counts toward the one memory cap of the tab.
+    pub async fn open_documents_in(
+        &self,
+        config: &ConnectionConfig,
+        secrets: &Secrets,
+        memory: TabMemory,
+    ) -> Result<DocumentsHandle> {
+        self.open_documents_on(config, secrets, true, memory).await
+    }
+
+    /// The memory cap of a tab, nothing loaded yet.
+    pub fn tab_memory(&self) -> TabMemory {
+        let cap = self.settings.memory_cap;
+        TabMemory(Arc::new(Budget::session(cap, Arc::clone(&self.budget))))
+    }
+
+    /// As [`open_documents`](Self::open_documents), on an SSH session of its own.
+    pub async fn open_documents_alone(
+        &self,
+        config: &ConnectionConfig,
+        secrets: &Secrets,
+    ) -> Result<DocumentsHandle> {
+        self.open_documents_on(config, secrets, false, self.tab_memory())
+            .await
+    }
+
+    async fn open_documents_on(
+        &self,
+        config: &ConnectionConfig,
+        secrets: &Secrets,
+        shared: bool,
+        memory: TabMemory,
+    ) -> Result<DocumentsHandle> {
+        let driver = self.check_document_driver(config)?;
+        let tunnel = self.tunnels.paths(config, secrets, shared).await?;
+        let paths: Arc<dyn Paths> = match &tunnel {
+            Some(tunnel) => tunnel.clone(),
+            None => Arc::new(Direct),
+        };
+        let session = driver
+            .connect(config, secrets.database.as_ref(), Arc::clone(&paths))
+            .await?;
+        let saving = Saving::new(
+            Arc::clone(driver),
+            config.clone(),
+            secrets.database.clone(),
+            paths,
+            tunnel.clone(),
+            session.has_transactions(),
+        );
+        Ok(DocumentsHandle::start(
+            session,
+            Arc::clone(driver),
+            self.settings.clone(),
+            memory,
+            tunnel,
+            saving,
+        ))
+    }
+}
+
 /// The SQL database of `config`, where a part of the engine that sends statements starts: past
 /// here the engine knows only [`DbKind`].
 pub(crate) fn sql_kind(config: &ConnectionConfig) -> Result<DbKind> {
@@ -428,6 +552,16 @@ fn qdrant_driver() -> Option<Box<dyn PointDriver>> {
 
 #[cfg(not(feature = "qdrant"))]
 fn qdrant_driver() -> Option<Box<dyn PointDriver>> {
+    None
+}
+
+#[cfg(feature = "mongodb")]
+fn mongodb_driver() -> Option<Box<dyn DocumentDriver>> {
+    Some(Box::new(qd_driver_mongodb::MongoDbDriver::default()))
+}
+
+#[cfg(not(feature = "mongodb"))]
+fn mongodb_driver() -> Option<Box<dyn DocumentDriver>> {
     None
 }
 

@@ -193,7 +193,7 @@ host = \"localhost\"
         [
             "Qdrant has no user name; remove `user`",
             "Qdrant names no database; remove `database`",
-            "kind `milvus` is not supported by this qd",
+            "kind `milvus` is not supported by this version",
         ]
     );
 

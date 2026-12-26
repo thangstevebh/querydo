@@ -132,6 +132,12 @@ pub struct Environment {
 }
 
 impl Environment {
+    /// The built-in Production, whatever it is named now, or one whose new connections start
+    /// read-only.
+    pub fn is_production(&self) -> bool {
+        self.id == EnvironmentId::PRODUCTION || self.read_only
+    }
+
     /// Production, Staging and Development, as a file without `environments` reads. Their ids are
     /// fixed, so every install agrees.
     pub fn built_in() -> [Self; 3] {
@@ -191,9 +197,7 @@ impl NotCopiedInto {
     /// Of a connection in `environment`, which may be gone, with its own Read-only flag.
     pub fn of(environment: Option<&Environment>, read_only: bool) -> Option<Self> {
         match environment {
-            Some(environment)
-                if environment.id == EnvironmentId::PRODUCTION || environment.read_only =>
-            {
+            Some(environment) if environment.is_production() => {
                 Some(Self::Environment(environment.name.clone()))
             }
             _ if read_only => Some(Self::ReadOnly),

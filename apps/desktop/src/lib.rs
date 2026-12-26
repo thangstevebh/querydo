@@ -12,6 +12,10 @@ pub mod copy_run;
 pub mod copy_tables;
 pub mod date_text;
 pub mod dialog;
+pub mod document_filter;
+pub mod document_filter_box;
+pub mod document_tree;
+pub mod documents_tab;
 pub mod edit;
 pub mod environments;
 pub mod export;
@@ -21,6 +25,7 @@ pub mod export_tables;
 pub mod file_panel;
 pub mod filter;
 pub mod filter_box;
+pub mod filter_field;
 pub mod find;
 pub mod find_bar;
 pub mod folders;
@@ -36,6 +41,7 @@ pub mod import_dialog;
 pub mod json_layout;
 pub mod json_suggest;
 pub mod key_links;
+pub mod link_dialog;
 pub mod logging;
 pub mod menu_bar;
 pub mod menu_row;
@@ -49,6 +55,9 @@ pub mod point_map;
 pub mod point_view;
 pub mod properties;
 pub mod queries;
+pub(crate) mod reader_export;
+pub(crate) mod reader_parts;
+pub(crate) mod reading;
 pub mod result;
 pub mod result_find;
 pub mod result_view;
@@ -148,6 +157,7 @@ actions!(
         FollowForeignKey,
         GoBack,
         ExpandField,
+        ChooseKind,
         SelectAllRows,
         ClearSelection,
         ExtendUp,

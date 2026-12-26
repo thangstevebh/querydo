@@ -29,6 +29,9 @@ use crate::ui::toggle::Checkbox;
 use crate::ui::{self, Size};
 use crate::watchdog;
 
+/// Room for the longest word of a timeout; with less beside them, the times go under the words.
+const TIMEOUT_WORDS_MIN: f32 = 96.;
+
 const fn minutes(count: u64) -> Option<Duration> {
     Some(Duration::from_secs(count * 60))
 }
@@ -144,6 +147,7 @@ pub struct EnvironmentsPage {
     /// Of the Settings dialog, which has the keys while nothing inside the page has them.
     focus: FocusHandle,
     list_focus: FocusHandle,
+    list_scroll: ScrollHandle,
     /// The question before a delete, and its Cancel, which has the focus when it opens.
     delete_focus: FocusHandle,
     cancel_focus: FocusHandle,
@@ -206,6 +210,7 @@ impl EnvironmentsPage {
             reading: None,
             focus,
             list_focus: cx.focus_handle(),
+            list_scroll: ScrollHandle::new(),
             delete_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -276,6 +281,7 @@ impl EnvironmentsPage {
             .update(cx, |state, cx| state.set_value(label.clone(), window, cx));
         self.typed_label = label;
         self.problem = None;
+        self.list_scroll.scroll_to_item(self.selected);
         cx.notify();
     }
 
@@ -287,7 +293,7 @@ impl EnvironmentsPage {
         self.selected = ix;
         self.close_menu(window, cx);
         self.show_selected(window, cx);
-        window.focus(&self.focus, cx);
+        window.focus(&self.list_focus, cx);
     }
 
     fn text(&self, field: Field, cx: &App) -> String {
@@ -597,14 +603,19 @@ impl EnvironmentsPage {
             .collect();
         let current = (!environments.is_empty()).then_some(self.selected);
         let list = ui::list::keys(
-            v_flex().id("environment-list").gap(px(1.)),
+            v_flex()
+                .id("environment-list")
+                .test_support()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.list_scroll)
+                .gap(px(1.)),
             &self.list_focus,
             tokens.side,
             labels,
             current,
             ui::listen_with(cx, |this: &mut Self, ix: usize, window, cx| {
                 this.select(ix, window, cx);
-                window.focus(&this.list_focus, cx);
             }),
             cx,
         )
@@ -620,6 +631,7 @@ impl EnvironmentsPage {
             .child(div().flex_1())
             .child(
                 h_flex()
+                    .flex_none()
                     .pt(px(10.))
                     .gap(px(8.))
                     .child(
@@ -729,8 +741,17 @@ impl EnvironmentsPage {
         v_flex()
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap(px(8.))
-                    .child(div().flex_1().min_w_0().child(text))
+                    .child(
+                        div()
+                            .id((id, 0usize))
+                            .test_support()
+                            .aria_label(text.clone())
+                            .flex_1()
+                            .min_w(px(TIMEOUT_WORDS_MIN))
+                            .child(text),
+                    )
                     .child(
                         div()
                             .relative()

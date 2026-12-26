@@ -32,17 +32,21 @@ pub enum CollectionPart {
 /// What an open node has none of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nothing {
+    Databases,
     Collections,
     Vectors,
     Indexes,
+    DocumentIndexes,
 }
 
 impl Nothing {
     pub fn text(self) -> Arc<str> {
         match self {
+            Self::Databases => t!("tree.no_databases"),
             Self::Collections => t!("tree.no_collections"),
             Self::Vectors => t!("tree.no_vectors"),
             Self::Indexes => t!("tree.no_payload_indexes"),
+            Self::DocumentIndexes => t!("tree.no_indexes"),
         }
         .as_ref()
         .into()
@@ -227,7 +231,7 @@ pub(super) fn matched(source: &Source, pattern: &str) -> Vec<Row> {
     rows
 }
 
-fn node(icon: Icon, name: Arc<str>, note: Note, open: Option<bool>) -> Line {
+pub(super) fn node(icon: Icon, name: Arc<str>, note: Note, open: Option<bool>) -> Line {
     Line::Node {
         icon,
         name,
@@ -332,7 +336,7 @@ fn index_row(
     }
 }
 
-fn nothing_row(key: NodeKey, depth: usize, nothing: Nothing) -> Row {
+pub(super) fn nothing_row(key: NodeKey, depth: usize, nothing: Nothing) -> Row {
     Row {
         key,
         depth,
@@ -435,6 +439,8 @@ mod tests {
                 phase: &self.phase,
                 catalog: None,
                 collections: self.read.as_ref(),
+                databases: None,
+                database: None,
                 errors: &errors,
             }];
             let item = QueryItem {

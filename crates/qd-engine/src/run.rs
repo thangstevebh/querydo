@@ -250,13 +250,17 @@ impl Run {
         let buffer = Arc::clone(&self.shared.buffer);
         let columns = columns.clone();
         let written = tokio::task::spawn_blocking(move || -> std::io::Result<u64> {
-            let rows = buffer.rows(0..buffer.len());
+            let loaded = buffer.len();
             sink.begin(&columns)?;
-            for chunk in rows.chunks() {
-                sink.rows(chunk)?;
+            // The cells of documents are read here, and all of them at once could take gigabytes.
+            for start in (0..loaded).step_by(WRITTEN_AT_ONCE) {
+                let rows = buffer.rows(start..loaded.min(start + WRITTEN_AT_ONCE));
+                for chunk in rows.chunks() {
+                    sink.rows(chunk)?;
+                }
             }
             sink.finish()?;
-            Ok(rows.len() as u64)
+            Ok(loaded as u64)
         })
         .await;
         let rows = match written {
@@ -298,6 +302,8 @@ impl Run {
             })
     }
 }
+
+const WRITTEN_AT_ONCE: usize = 10_000;
 
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct Demand {

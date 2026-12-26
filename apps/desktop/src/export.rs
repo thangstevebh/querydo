@@ -1,7 +1,7 @@
 //! Export of one result to a file: the Export Result dialog, where the rows come from, and the sink
 //! that counts them. SQL INSERT is its fifth format. A large export runs on a connection of its own
-//! and says the bytes written. The files may be compressed or split. The points of a collection
-//! have no SQL INSERT, and their vectors when asked.
+//! and says the bytes written. The files may be compressed or split. The points and the documents
+//! of a collection have no SQL INSERT; points have their vectors when asked.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
@@ -15,7 +15,7 @@ use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
-use qd_core::{Column, ColumnInfo, DbKind, Row, Value};
+use qd_core::{Column, ColumnInfo, DbKind, FileTools, Row, Value};
 use qd_engine::{RowSink, Written};
 pub use qd_export::file_size;
 use qd_export::{CsvOptions, InsertOptions, JsonLayout, KeepsNumbers, RowFormat, TsvOptions};
@@ -57,6 +57,7 @@ pub enum Source {
         rows: usize,
     },
     Points(PointsSource),
+    Documents(DocumentsSource),
 }
 
 /// Where the points of a collection come from.
@@ -133,6 +134,129 @@ impl PointsSource {
     }
 }
 
+/// Where the documents of a collection come from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocumentsSource {
+    /// Those of a read: from memory, or read again when there are `more`.
+    Read {
+        loaded: usize,
+        more: bool,
+        of: DocumentsOf,
+    },
+    /// Only those loaded: the connection to the others was deleted.
+    Deleted {
+        documents: usize,
+    },
+    Picked {
+        documents: usize,
+    },
+    /// Every one of a collection picked in the tree, none of them loaded.
+    Collection,
+}
+
+/// What a read of documents asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocumentsOf {
+    Collection,
+    Filter,
+    /// What the stages make. `after`: they ran up to one of them only.
+    Pipeline {
+        after: Option<AfterStage>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AfterStage {
+    /// Counted from 1.
+    pub stage: usize,
+    pub of: usize,
+    pub name: String,
+}
+
+impl DocumentsSource {
+    pub fn reads_again(&self) -> bool {
+        matches!(self, Self::Read { more: true, .. } | Self::Collection)
+    }
+
+    fn sentence(&self) -> String {
+        let one = |documents: usize, one: &'static str, many: &'static str| -> String {
+            match documents {
+                1 => t!(one).into(),
+                documents => t!(many, documents = count(documents)).into(),
+            }
+        };
+        match self {
+            Self::Read { loaded, more, of } => {
+                let piped = matches!(of, DocumentsOf::Pipeline { .. });
+                let mut said = vec![match (more, piped) {
+                    (true, _) => one(
+                        *loaded,
+                        "export_documents.loaded_one",
+                        "export_documents.loaded",
+                    ),
+                    (false, false) => one(
+                        *loaded,
+                        "export_documents.memory_one",
+                        "export_documents.memory",
+                    ),
+                    (false, true) => one(
+                        *loaded,
+                        "export_documents.piped_memory_one",
+                        "export_documents.piped_memory",
+                    ),
+                }];
+                if *more {
+                    said.push(match of {
+                        DocumentsOf::Collection => t!("export_documents.again").into(),
+                        DocumentsOf::Filter => t!("export_documents.again_filter").into(),
+                        DocumentsOf::Pipeline { .. } => {
+                            t!("export_documents.again_pipeline").into()
+                        }
+                    });
+                }
+                if let DocumentsOf::Pipeline { after: Some(after) } = of {
+                    said.push(
+                        t!(
+                            "export_documents.after",
+                            stage = after.stage,
+                            of = after.of,
+                            name = after.name
+                        )
+                        .into(),
+                    );
+                }
+                said.join(" ")
+            }
+            Self::Deleted { documents } => one(
+                *documents,
+                "export_documents.deleted_one",
+                "export_documents.deleted",
+            ),
+            Self::Picked { documents } => {
+                t!("export_documents.selection", documents = count(*documents)).into()
+            }
+            Self::Collection => t!("export_documents.whole").into(),
+        }
+    }
+
+    /// What the file of `format` has of a document.
+    fn format_hint(&self, format: ExportFormat, tools: Option<FileTools>) -> Option<SharedString> {
+        Some(match (format, self) {
+            (ExportFormat::Json | ExportFormat::JsonLines, _) => {
+                let tools = tools?;
+                t!(
+                    "export_documents.whole_documents",
+                    writes = tools.writes,
+                    reads = tools.reads
+                )
+                .into()
+            }
+            (_, Self::Collection) => t!("export_documents.first_columns").into(),
+            _ => t!("export_documents.shown_columns").into(),
+        })
+    }
+}
+
 /// Where Export… runs a statement again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Via {
@@ -201,12 +325,15 @@ impl Source {
                 format!("{why} {writes}")
             }
             Self::Points(points) => points.sentence(false),
+            Self::Documents(documents) => documents.sentence(),
         }
     }
 
     pub fn tone(&self) -> Tone {
         match self {
-            Self::Loaded { .. } | Self::Points(PointsSource::Deleted { .. }) => Tone::Warn,
+            Self::Loaded { .. }
+            | Self::Points(PointsSource::Deleted { .. })
+            | Self::Documents(DocumentsSource::Deleted { .. }) => Tone::Warn,
             _ => Tone::Info,
         }
     }
@@ -679,16 +806,19 @@ pub struct ExportDialog {
     form: Form,
     tab_title: SharedString,
     rows: FileRows,
-    /// None for the points of a collection, which make no INSERT.
+    /// None for a collection, which makes no INSERT.
     insert: Option<InsertFor>,
-    /// Of a collection only.
+    /// Of a collection of points only.
     points: Option<PointsFile>,
+    /// What reads a file of JSON back, for the documents of a collection.
+    tools: Option<FileTools>,
     table: Entity<InputState>,
     /// The columns of the result's table, once read: what the file leaves out.
     table_columns: Option<Vec<ColumnInfo>>,
     /// Export Selection… offers what Export… writes in place of the rows picked.
     every: Option<FileRows>,
     every_on: bool,
+    fields: ScrollHandle,
     focus: FocusHandle,
     _subscription: Subscription,
 }
@@ -734,21 +864,12 @@ impl ExportDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::of(
-            choices,
-            tab_title,
-            rows,
-            Some(insert),
-            None,
-            every,
-            window,
-            cx,
-        )
+        Self::of(choices, tab_title, rows, Some(insert), every, window, cx)
     }
 
     /// Of the points of a collection.
     pub fn of_points(
-        mut choices: ExportChoices,
+        choices: ExportChoices,
         collection: SharedString,
         rows: FileRows,
         points: PointsFile,
@@ -756,32 +877,40 @@ impl ExportDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        if choices.format == ExportFormat::Insert {
-            choices.format = ExportFormat::Csv;
+        Self {
+            points: Some(points),
+            ..Self::of(choices, collection, rows, None, every, window, cx)
         }
-        Self::of(
-            choices,
-            collection,
-            rows,
-            None,
-            Some(points),
-            every,
-            window,
-            cx,
-        )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn of(
+    /// Of the documents of a collection. `tools`: those of its database for a file of JSON.
+    pub fn of_documents(
         choices: ExportChoices,
-        tab_title: SharedString,
+        collection: SharedString,
         rows: FileRows,
-        insert: Option<InsertFor>,
-        points: Option<PointsFile>,
+        tools: Option<FileTools>,
         every: Option<FileRows>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self {
+            tools,
+            ..Self::of(choices, collection, rows, None, every, window, cx)
+        }
+    }
+
+    fn of(
+        mut choices: ExportChoices,
+        tab_title: SharedString,
+        rows: FileRows,
+        insert: Option<InsertFor>,
+        every: Option<FileRows>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        if insert.is_none() && choices.format == ExportFormat::Insert {
+            choices.format = ExportFormat::Csv;
+        }
         let shown = insert
             .as_ref()
             .and_then(|insert| Some(insert.table.as_ref()?.shown(insert.kind)))
@@ -804,11 +933,13 @@ impl ExportDialog {
             tab_title,
             rows,
             insert,
-            points,
+            points: None,
+            tools: None,
             table,
             table_columns: None,
             every,
             every_on: false,
+            fields: ScrollHandle::new(),
             focus,
             _subscription: subscription,
         }
@@ -943,11 +1074,9 @@ impl ExportDialog {
             .as_ref()
             .and_then(|insert| insert.table.as_ref());
         let table = typed.as_ref().or(known).map(|table| table.table.as_str());
-        file_name(
-            table.or(self.points.as_ref().map(|_| self.tab_title.as_ref())),
-            &self.tab_title,
-            self.form.format,
-        )
+        // The name of a collection may end with `.sql`.
+        let collection = self.insert.is_none().then_some(self.tab_title.as_ref());
+        file_name(table.or(collection), &self.tab_title, self.form.format)
     }
 
     /// What the files are called.
@@ -990,7 +1119,7 @@ impl ExportDialog {
 }
 
 impl Render for ExportDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = tokens(cx);
         let (problem, hint) = match self.choices(cx) {
             Ok(choices) => (None, self.files_hint(&choices, cx)),
@@ -1014,11 +1143,33 @@ impl Render for ExportDialog {
                         _ => t!("export_points.every", points = points),
                     }
                 }
+                (
+                    Source::Documents(DocumentsSource::Picked { documents }),
+                    Source::Documents(every),
+                ) => {
+                    let documents = count(*documents);
+                    let of = match every {
+                        DocumentsSource::Read { of, .. } => of,
+                        _ => &DocumentsOf::Collection,
+                    };
+                    match of {
+                        DocumentsOf::Collection => {
+                            t!("export_documents.every", documents = documents)
+                        }
+                        DocumentsOf::Filter => {
+                            t!("export_documents.every_filter", documents = documents)
+                        }
+                        DocumentsOf::Pipeline { .. } => {
+                            t!("export_documents.every_pipeline", documents = documents)
+                        }
+                    }
+                }
                 _ => return None,
             };
-            let title = match self.points {
-                Some(_) => t!("export_points.points"),
-                None => t!("export.rows"),
+            let title = match self.rows.source {
+                Source::Points(_) => t!("export_points.points"),
+                Source::Documents(_) => t!("export_documents.documents"),
+                _ => t!("export.rows"),
             };
             Some((title, label))
         });
@@ -1035,7 +1186,14 @@ impl Render for ExportDialog {
             );
             body = body.child(ui::field::field_24(title, every, cx));
         }
-        body = body.child(self.form.format_field(self.insert.is_some(), cx));
+        let hint_of_format = match &self.file_rows().source {
+            Source::Documents(documents) => documents.format_hint(self.form.format, self.tools),
+            _ => None,
+        };
+        let format = self
+            .form
+            .format_field(self.insert.is_some(), hint_of_format, cx);
+        body = body.child(format);
         let insert = self.form.format == ExportFormat::Insert;
         if insert {
             let table_problem = problem_of(problem, Field::Table);
@@ -1158,13 +1316,17 @@ impl Render for ExportDialog {
             ));
 
         dialog::panel("export-dialog-panel", 580., cx)
+            .max_h(dialog::max_height(window, cx))
             .key_context(dialog::CONTEXT)
             .on_action(cx.listener(|this, _: &Confirm, _, cx| this.export(cx)))
             .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.close(cx)))
             .test_support()
-            .child(dialog::heading().child(t!("export.title")))
+            .child(dialog::heading().child(match self.rows.source {
+                Source::Documents(DocumentsSource::Collection) => t!("export_documents.title"),
+                _ => t!("export.title"),
+            }))
             .child(dialog::rich_explanation("export-subtitle", &subtitle, cx))
-            .child(body)
+            .child(dialog::scrolling("export-fields", &self.fields, body))
             .child(footer)
             .focus_trap("export-dialog", &self.focus)
     }
@@ -1178,15 +1340,16 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use qd_core::{AutoKind, Column, ColumnInfo, DbKind, Generated, Row, Value};
+    use qd_core::{AutoKind, Column, ColumnInfo, DbKind, FileTools, Generated, Row, Value};
     use qd_engine::RowSink;
     use qd_export::{CsvOptions, TsvOptions};
     use qd_store::{ExportChoices, ExportFormat};
 
     use super::{
-        Claim, Counted, InsertFor, InsertTable, OnlyLoaded, PointsSource, Shared, Skipped, Source,
-        Via, all_names, csv_options, disk_full, file_name, insert_options, insert_sentence,
-        io_text, left_sentence, skipped_sentence, some_names, to_files, unsaved_sentence,
+        AfterStage, Claim, Counted, DocumentsOf, DocumentsSource, InsertFor, InsertTable,
+        OnlyLoaded, PointsSource, Shared, Skipped, Source, Via, all_names, csv_options, disk_full,
+        file_name, insert_options, insert_sentence, io_text, left_sentence, skipped_sentence,
+        some_names, to_files, unsaved_sentence,
     };
     use crate::ui::Tone;
 
@@ -1271,6 +1434,90 @@ mod tests {
                  back is left out: run the query again to export it."
             )
         );
+    }
+
+    #[test]
+    fn the_dialog_says_where_the_documents_come_from() {
+        let read = |loaded, more, of| DocumentsSource::Read { loaded, more, of };
+        let piped = |after: Option<(usize, usize)>| DocumentsOf::Pipeline {
+            after: after.map(|(stage, of)| AfterStage {
+                stage,
+                of,
+                name: "$match".into(),
+            }),
+        };
+        let read_again = "1 document is loaded, and the result has more.";
+        for (source, again, said) in [
+            (
+                read(1, false, DocumentsOf::Filter),
+                false,
+                "1 document is loaded. querydo writes it from memory and does not read the \
+                 collection again."
+                    .to_owned(),
+            ),
+            (
+                read(1, false, piped(None)),
+                false,
+                "1 document is loaded. querydo writes it from memory; the pipeline does not run \
+                 again."
+                    .to_owned(),
+            ),
+            (
+                read(1, true, DocumentsOf::Collection),
+                true,
+                format!(
+                    "{read_again} Export reads every document of the collection again and writes \
+                     it to the file. Documents may differ from what you see."
+                ),
+            ),
+            (
+                read(1, true, piped(Some((2, 3)))),
+                true,
+                format!(
+                    "{read_again} Export runs the pipeline again and writes every document it \
+                     gives to the file. Documents may differ from what you see. The file has the \
+                     documents after stage 2 of 3, $match."
+                ),
+            ),
+            (
+                DocumentsSource::Deleted { documents: 1 },
+                false,
+                "The connection was deleted, so querydo can't read the other documents. Export \
+                 writes the 1 document loaded."
+                    .to_owned(),
+            ),
+        ] {
+            assert_eq!(source.reads_again(), again, "{source:?}");
+            assert_eq!(source.sentence(), said);
+        }
+        assert!(DocumentsSource::Collection.reads_again());
+        assert!(!DocumentsSource::Picked { documents: 2 }.reads_again());
+        let deleted = Source::Documents(DocumentsSource::Deleted { documents: 1 });
+        assert_eq!(deleted.tone(), Tone::Warn);
+    }
+
+    /// The tools of a database that has none named are not made up.
+    #[test]
+    fn the_format_says_what_the_file_has_of_a_document() {
+        let tools = FileTools {
+            writes: "dumps",
+            reads: "loads",
+        };
+        let read = DocumentsSource::Picked { documents: 2 };
+        let hint = |source: &DocumentsSource, format, tools| {
+            source.format_hint(format, tools).map(String::from)
+        };
+        for format in [ExportFormat::Json, ExportFormat::JsonLines] {
+            assert_eq!(
+                hint(&read, format, Some(tools)).unwrap(),
+                "Extended JSON, as dumps writes it. loads reads it back."
+            );
+            assert_eq!(hint(&read, format, None), None);
+        }
+        let shown = hint(&read, ExportFormat::Tsv, None).unwrap();
+        assert!(shown.starts_with("The columns shown."), "{shown}");
+        let first = hint(&DocumentsSource::Collection, ExportFormat::Csv, None).unwrap();
+        assert!(first.starts_with("A column for each key"), "{first}");
     }
 
     #[test]

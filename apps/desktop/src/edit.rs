@@ -19,6 +19,10 @@ use crate::result;
 use crate::transaction;
 use crate::ui::Tone;
 
+pub mod documents;
+
+use documents::{DocumentTarget, Documents, Ways};
+
 /// Rows added in the grid count from here, rows read from 0: the two never meet, so edits,
 /// picked rows and Find keep both by one number.
 pub const NEW_ROW: usize = 1 << 48;
@@ -35,6 +39,8 @@ pub enum Added {
     New,
     /// Saved and read back: one value per result column, NULL where none was read back.
     Stored(Row),
+    /// Saved, where the rows are documents: the server's is in place of the one made here.
+    Document,
     /// Saved and not read back: the text typed, by result column; `None` for a cell not typed. It
     /// can't be edited or deleted until the query runs again.
     Unread(Vec<Option<Option<String>>>),
@@ -118,6 +124,8 @@ pub enum Editability {
     #[default]
     Checking,
     Yes(EditTarget),
+    /// The rows are documents of a collection.
+    Documents(DocumentTarget),
     /// What the footer says: `Read-only: columns come from 2 tables`.
     No(SharedString),
 }
@@ -137,8 +145,18 @@ pub enum Refusal {
 pub struct EditNotice {
     pub tone: Tone,
     pub text: SharedString,
-    /// Discard Edits next to it: the rows changed since they were read.
-    pub discard: bool,
+    /// The buttons next to it.
+    pub ways: Ways,
+}
+
+impl EditNotice {
+    pub fn new(tone: Tone, text: impl Into<SharedString>) -> Self {
+        Self {
+            tone,
+            text: text.into(),
+            ways: Ways::default(),
+        }
+    }
 }
 
 /// A change `Cmd+Z` takes back: the cell's edit before it, `None` for no edit.
@@ -154,6 +172,8 @@ pub struct CellEdits {
     pub state: Editability,
     /// (row, column of the result) to the new text; `None` sets NULL.
     cells: BTreeMap<(usize, usize), Option<String>>,
+    /// In place of `cells`, where the rows are documents.
+    documents: Documents,
     /// What the server stored for cells saved since the rows were read.
     stored: HashMap<(usize, usize), Value>,
     /// The row the server refused: red until it is edited again.
@@ -194,6 +214,7 @@ impl CellEdits {
     /// Nothing to save: no cell edited, no row added or marked to delete.
     pub fn is_empty(&self) -> bool {
         self.cells.is_empty()
+            && self.documents.is_empty()
             && self.deleted.is_empty()
             && !self.added.values().any(|added| *added == Added::New)
     }
@@ -225,6 +246,8 @@ impl CellEdits {
                 last = Some(row);
             }
         }
+        let changed = |row: usize| self.updates(row);
+        self.documents.count(&mut tally, changed);
         tally
     }
 
@@ -232,17 +255,39 @@ impl CellEdits {
     /// delete.
     fn updates(&self, row: usize) -> bool {
         !self.deleted.contains(&row)
-            && matches!(self.added.get(&row), None | Some(Added::Stored(_)))
+            && matches!(
+                self.added.get(&row),
+                None | Some(Added::Stored(_) | Added::Document)
+            )
     }
 
     pub fn edited(&self, row: usize, col: usize) -> Option<&Option<String>> {
         self.cells.get(&(row, col))
     }
 
+    /// The cell shows something else than the database has.
+    pub fn is_edited(&self, row: usize, col: usize) -> bool {
+        self.cells.contains_key(&(row, col)) || self.documents.is_edited(row, col)
+    }
+
+    /// The server refused what was typed in the cell. `path`: its key, in a document. In a new one
+    /// it can also name a key that is copied, or that is not there.
+    pub fn is_refused(&self, row: usize, col: usize, path: Option<&[String]>) -> bool {
+        let edited = self.is_edited(row, col);
+        match path {
+            Some(path) => {
+                (edited || self.is_new(row) && self.documents.names_refused())
+                    && self.refused_document(row, path)
+            }
+            None => edited && self.failed == Some(row),
+        }
+    }
+
     /// Rows with an edited cell, in order: the order of the `UPDATE` statements.
     pub fn rows(&self) -> Vec<usize> {
         let mut rows: Vec<usize> = self.cells.keys().map(|(row, _)| *row).collect();
         rows.dedup();
+        rows.extend(self.documents.rows());
         rows
     }
 
@@ -252,11 +297,12 @@ impl CellEdits {
             .keys()
             .chain(self.stored.keys())
             .copied()
+            .chain(self.documents.cells())
             .collect()
     }
 
     pub fn row_changed(&self, row: usize) -> bool {
-        self.cells.range((row, 0)..(row + 1, 0)).next().is_some()
+        self.cells.range((row, 0)..(row + 1, 0)).next().is_some() || self.documents.has(row)
     }
 
     /// The value the grid holds for a cell before edits: what the server stored at the last
@@ -290,7 +336,8 @@ impl CellEdits {
     pub fn check(&self, col: usize, columns: &[Column]) -> Result<(), Refusal> {
         match &self.state {
             Editability::Checking => Err(Refusal::Checking),
-            Editability::No(_) => Err(Refusal::Result),
+            // What a document takes only the document says.
+            Editability::No(_) | Editability::Documents(_) => Err(Refusal::Result),
             Editability::Yes(target) => match target.columns.get(col) {
                 Some(ColumnEdit::Editable { .. }) => Ok(()),
                 Some(ColumnEdit::ReadOnly(why)) => {
@@ -307,7 +354,7 @@ impl CellEdits {
     pub fn check_cell(&self, row: usize, col: usize, columns: &[Column]) -> Result<(), Refusal> {
         let target = match &self.state {
             Editability::Checking => return Err(Refusal::Checking),
-            Editability::No(_) => return Err(Refusal::Result),
+            Editability::No(_) | Editability::Documents(_) => return Err(Refusal::Result),
             Editability::Yes(target) => target,
         };
         if self.deleted.contains(&row) {
@@ -339,14 +386,17 @@ impl CellEdits {
             Editability::Checking => Err(Refusal::Checking),
             Editability::No(_) => Err(Refusal::Result),
             Editability::Yes(target) if target.insert.is_empty() => Err(Refusal::Result),
-            Editability::Yes(_) => Ok(()),
+            Editability::Yes(_) | Editability::Documents(_) => Ok(()),
         }
     }
 
     /// What the empty cell `col` of a new row says.
     pub fn unset(&self, col: usize) -> Unset {
-        let Editability::Yes(target) = &self.state else {
-            return Unset::Default;
+        let target = match &self.state {
+            Editability::Yes(target) => target,
+            // Of a new document only the id made for it is left out.
+            Editability::Documents(_) => return Unset::Auto,
+            Editability::Checking | Editability::No(_) => return Unset::Default,
         };
         match target.insert.get(col) {
             Some(InsertColumn::Auto { .. }) => Unset::Auto,
@@ -478,7 +528,7 @@ impl CellEdits {
         let mut count = |added: &Added| match added {
             Added::New => skipped.new += 1,
             Added::Unread(_) => skipped.unread += 1,
-            Added::Stored(_) => {}
+            Added::Stored(_) | Added::Document => {}
         };
         match rows {
             Some(rows) => rows
@@ -551,6 +601,7 @@ impl CellEdits {
         }
         self.added.remove(&row);
         self.take_cells(row);
+        self.documents.forget(row);
         self.undo.retain(|step| step.row != row);
         if self.failed == Some(row) {
             self.failed = None;
@@ -584,7 +635,7 @@ impl CellEdits {
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        !self.undo.is_empty() || self.documents.can_undo()
     }
 
     /// `Cmd+Z`: the last change to a cell goes back; the cell it was, if any.
@@ -604,6 +655,7 @@ impl CellEdits {
     pub fn discard(&mut self) {
         self.version += 1;
         self.cells.clear();
+        self.documents.clear();
         self.undo.clear();
         self.deleted.clear();
         let new: Vec<usize> = self
@@ -929,6 +981,10 @@ pub fn footer(state: &Editability) -> Option<(bool, SharedString)> {
                 table = format!("{}.{}", target.namespace, target.table)
             )
             .into(),
+        )),
+        Editability::Documents(target) => Some((
+            true,
+            t!("edit.editable", table = target.name.to_string()).into(),
         )),
         Editability::No(text) => Some((false, text.clone())),
     }

@@ -236,7 +236,7 @@ impl TablesDialog {
             menu: None,
             list: UniformListScrollHandle::new(),
             fields: ScrollHandle::new(),
-            list_focus: cx.focus_handle().tab_stop(true),
+            list_focus: cx.focus_handle(),
             focus,
             read_work: None,
             look_work: None,
@@ -1183,7 +1183,7 @@ impl Render for TablesDialog {
             .child(self.schema_field(cx).flex_none())
             .child(self.tables_field(cx))
             .child(self.folder_field(cx).flex_none())
-            .child(self.form.format_field(true, cx).flex_none())
+            .child(self.form.format_field(true, None, cx).flex_none())
             .children(
                 self.form
                     .option_fields(problem, None, cx)

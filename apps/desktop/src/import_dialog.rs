@@ -147,6 +147,7 @@ pub struct ImportDialog {
     /// The file column whose chooser is open.
     menu: Option<(usize, Entity<MenuState>)>,
     stage: Stage,
+    fields: ScrollHandle,
     focus: FocusHandle,
     main_focus: FocusHandle,
     load_work: Option<Task<()>>,
@@ -192,6 +193,7 @@ impl ImportDialog {
             menu: None,
             stage: Stage::Preview,
             focus,
+            fields: ScrollHandle::new(),
             main_focus: cx.focus_handle(),
             load_work: None,
             preview_work: None,
@@ -1609,7 +1611,7 @@ fn size_text(bytes: u64) -> String {
 }
 
 impl Render for ImportDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _doing = watchdog::doing("render the import dialog");
         let preview = matches!(self.stage, Stage::Preview);
         let subtitle: SharedString = {
@@ -1755,6 +1757,7 @@ impl Render for ImportDialog {
         let width = if preview { PREVIEW_WIDTH } else { RESULT_WIDTH };
         let title: SharedString = t!("import.title", table = self.target.table).into();
         dialog::panel("import-dialog-panel", width, cx)
+            .max_h(dialog::max_height(window, cx))
             .key_context(dialog::CONTEXT)
             .on_action(cx.listener(|this, _: &Confirm, window, cx| this.confirm(window, cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
@@ -1772,7 +1775,7 @@ impl Render for ImportDialog {
                     .test_support()
                     .aria_label(subtitle),
             )
-            .child(body)
+            .child(dialog::scrolling("import-fields", &self.fields, body))
             .child(footer)
             .focus_trap("import-dialog", &self.focus)
     }

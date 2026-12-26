@@ -7,12 +7,12 @@ use gpui_kit::component::theme::ThemeMode;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     Action as _, AnyWindowHandle, App, AppContext as _, ElementId, KeyBinding, TestAppContext,
-    Window,
+    Window, px, size,
 };
 use qd_desktop::ShowSettings;
 use qd_desktop::fonts;
 use qd_desktop::settings::{self, AppSettings};
-use qd_desktop::shortcuts::{self, SHORTCUTS};
+use qd_desktop::shortcuts::{self, Group, SHORTCUTS};
 use qd_desktop::theme::{self, Pinned};
 
 #[allow(dead_code)]
@@ -838,6 +838,201 @@ async fn the_key_search_takes_names_words_and_signs(cx: &mut TestAppContext) {
     act(cx, window, |window, _| {
         assert_eq!(names(window).len(), SHORTCUTS.len());
         assert!(window.try_find("no-shortcuts").is_none());
+    });
+}
+
+/// In the smallest window Done stays in sight on every page, and each page scrolls to its end.
+#[gpui_kit::test]
+async fn it_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let dir = empty_dir();
+    let window = open_with(cx, &dir, |_| {});
+    open_settings(cx, window).await;
+    for ix in 0..PAGES.len() {
+        act(cx, window, |window, cx| show_page(window, ix, cx));
+        settle(cx, window, "the page", |window, _| {
+            ix < 3 || window.try_find(("environment", 2usize)).is_some()
+        })
+        .await;
+        at_each_size(cx, window, |window, cx| {
+            fits(window, "settings-dialog", &["settings-done"]);
+            for page in 0..PAGES.len() {
+                holds(window, "settings-body", self::page(page));
+            }
+            match ix {
+                0 => scrolls(
+                    window,
+                    "settings-page-body",
+                    "theme-light",
+                    "ui-font-hint",
+                    cx,
+                ),
+                1 => scrolls(
+                    window,
+                    "settings-page-body",
+                    "font-picker",
+                    ("preview-line", 2usize),
+                    cx,
+                ),
+                2 => {
+                    holds(window, "settings-body", "keys-search");
+                    let last = SHORTCUTS
+                        .iter()
+                        .rposition(|shortcut| shortcut.group == Group::Lists)
+                        .unwrap();
+                    wheel(window, "shortcut-list", true, cx);
+                    holds(window, "shortcut-list", ("shortcut", last));
+                }
+                _ => {
+                    for id in ["add-environment", "remove-environment"] {
+                        holds(window, "settings-body", id);
+                    }
+                    wheel(window, "environment-editor", true, cx);
+                    let editor = window.find("environment-editor").bounds();
+                    let last = window.find("timeout-rollback").bounds();
+                    assert!(last.bottom() <= editor.bottom(), "{last:?} in {editor:?}");
+                }
+            }
+        });
+    }
+}
+
+/// With many environments the list scrolls, its two buttons stay, and a new environment comes into
+/// sight.
+#[gpui_kit::test]
+async fn many_environments_scroll_in_a_low_window(cx: &mut TestAppContext) {
+    const LAST: usize = 23;
+    let dir = empty_dir();
+    let window = open_with(cx, &dir, |_| {});
+    cx.simulate_window_resize(window, size(px(720.), px(420.)));
+    open_settings(cx, window).await;
+    act(cx, window, |window, cx| show_page(window, 3, cx));
+    settle(cx, window, "the environments", |window, _| {
+        window.try_find(("environment", 2usize)).is_some()
+    })
+    .await;
+    for ix in 3..=LAST {
+        act(cx, window, |window, cx| window.click("add-environment", cx));
+        act(cx, window, |window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find(("environment", ix)).selected(), Some(true));
+            holds(window, "environment-list", ("environment", ix));
+        });
+    }
+    at_each_size(cx, window, |window, cx| {
+        fits(window, "settings-dialog", &["settings-done"]);
+        for id in ["add-environment", "remove-environment"] {
+            holds(window, "settings-body", id);
+        }
+        for (down, ix) in [(true, LAST), (false, 0)] {
+            wheel(window, "environment-list", down, cx);
+            holds(window, "environment-list", ("environment", ix));
+        }
+    });
+}
+
+fn shown_page(window: &Window) -> Option<usize> {
+    (0..PAGES.len()).find(|ix| window.find(page(*ix)).selected() == Some(true))
+}
+
+fn chosen_environment(window: &Window) -> Option<usize> {
+    (0..3usize).find(|ix| window.find(("environment", *ix)).selected() == Some(true))
+}
+
+async fn environments_read(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    settle(cx, window, "the environments", |window, _| {
+        window.try_find(("environment", 2usize)).is_some()
+    })
+    .await;
+}
+
+/// After a click on another row of either list the keys go on from it; Enter is still Done.
+#[gpui_kit::test]
+async fn the_keys_go_on_from_the_row_clicked(cx: &mut TestAppContext) {
+    let window = open_with(cx, &empty_dir(), |_| {});
+    open_settings(cx, window).await;
+    act(cx, window, |window, cx| {
+        show_page(window, 1, cx);
+        for (key, at) in [("down", 2), ("up", 1), ("a", 0), ("end", 3)] {
+            keys(window, &[key], cx);
+            assert_eq!(shown_page(window), Some(at), "after {key}");
+        }
+    });
+    environments_read(cx, window).await;
+    act(cx, window, |window, cx| {
+        window.click(("environment", 1usize), cx);
+        window.render_frame(cx);
+        for (key, at) in [("down", 2), ("home", 0), ("s", 1)] {
+            keys(window, &[key], cx);
+            assert_eq!(chosen_environment(window), Some(at), "after {key}");
+        }
+        assert_eq!(shown_page(window), Some(3), "the pages stay");
+        assert_eq!(window.find("environment-name").value(), Some("Staging"));
+        keys(window, &["enter"], cx);
+    });
+    settle(cx, window, "Done", |window, _| {
+        !shows(window, "settings-dialog")
+    })
+    .await;
+}
+
+/// Tab stops at the list of pages, then at the list of environments.
+#[gpui_kit::test]
+async fn tab_reaches_both_lists(cx: &mut TestAppContext) {
+    let window = open_with(cx, &empty_dir(), |_| {});
+    open_settings(cx, window).await;
+    act(cx, window, |window, cx| {
+        keys(window, &["tab", "end"], cx);
+        assert_eq!(shown_page(window), Some(3));
+    });
+    environments_read(cx, window).await;
+    act(cx, window, |window, cx| {
+        keys(window, &["tab", "down"], cx);
+        assert_eq!(chosen_environment(window), Some(1));
+        assert_eq!(shown_page(window), Some(3));
+        keys(window, &["shift-tab", "home"], cx);
+        assert_eq!(shown_page(window), Some(0));
+    });
+}
+
+/// The focus ring is 4 px around a list: it has that room inside the dialog and beside the page.
+#[gpui_kit::test]
+async fn the_rings_of_the_lists_stay_in_the_dialog(cx: &mut TestAppContext) {
+    let window = open_with(cx, &empty_dir(), |_| {});
+    open_settings(cx, window).await;
+    act(cx, window, |window, cx| show_page(window, 3, cx));
+    environments_read(cx, window).await;
+    at_each_size(cx, window, |window, _| {
+        let dialog = window.find("settings-dialog").bounds();
+        let body = window.find("settings-body").bounds();
+        let page = window.find("settings-content").bounds();
+        let pages = window.find("settings-nav").bounds();
+        let environments = window.find("environment-list").bounds();
+        assert!(pages.left() - dialog.left() >= px(4.), "{pages:?}");
+        assert!(page.left() - pages.right() >= px(4.), "{pages:?}");
+        assert!(environments.left() - page.left() >= px(4.));
+        for list in [pages, environments] {
+            assert!(list.top() - body.top() >= px(4.), "{list:?}");
+            assert!(body.bottom() - list.bottom() >= px(4.), "{list:?}");
+        }
+    });
+}
+
+/// In a narrow window the two times go under their words, which are never cut inside a word; a
+/// wider one has them on one line.
+#[gpui_kit::test]
+async fn the_words_of_the_timeouts_stay_whole(cx: &mut TestAppContext) {
+    let window = open_with(cx, &empty_dir(), |_| {});
+    open_settings(cx, window).await;
+    act(cx, window, |window, cx| show_page(window, 3, cx));
+    environments_read(cx, window).await;
+    at_each_size(cx, window, |window, _| {
+        for id in ["timeout-close", "timeout-rollback"] {
+            let words = window.find((id, 0usize)).bounds();
+            let time = window.find(id).bounds();
+            assert!(words.size.width >= px(96.), "{id}: {words:?}");
+            let under = time.top() >= words.bottom();
+            assert_eq!(under, !roomy(window), "{id}: {time:?}, {words:?}");
+        }
     });
 }
 

@@ -51,7 +51,9 @@ pub use insert::{
     INSERT_BYTES, INSERT_ROWS, Insert, InsertTarget, SQLSERVER_INSERT_VALUES, insert_statements,
     rows_per_insert,
 };
-pub use inspect::{changes_schema, changes_session_view, contains_password, leading_words};
+pub use inspect::{
+    changes_schema, changes_session_view, contains_password, leading_words, names_password,
+};
 pub use keywords::{
     Dialect, Offered, Phrase, Place, is_keyword, is_reserved, keywords, offered, reserved,
 };

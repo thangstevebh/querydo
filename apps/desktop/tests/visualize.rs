@@ -429,6 +429,28 @@ async fn a_dot_shows_its_point_from_what_was_read(cx: &mut TestAppContext) {
     });
 }
 
+/// With no dot picked the open panel asks for a point: there is no cell or row on the map.
+#[gpui_kit::test]
+async fn the_empty_panel_asks_for_what_the_page_has(cx: &mut TestAppContext) {
+    let server = Server::with(30, |_| {});
+    let window = products(cx, &server).await;
+    act(cx, window, |window, cx| {
+        window.click("value-panel-button", cx)
+    });
+    let of_grid = "Select a cell or a row to see its value.\nA row picked on its number shows as \
+                   JSON. Several rows show no value.";
+    label_starting(cx, window, "value-select", of_grid).await;
+    drawn(cx, window).await;
+    check(cx, window, |window, _| {
+        assert_eq!(
+            label(window, "value-select"),
+            "Select a point to see its values."
+        );
+    });
+    click(cx, window, "page-data");
+    label_starting(cx, window, "value-select", of_grid).await;
+}
+
 /// The fake's `rank` of an even id, as the payload writes it.
 fn rank(id: &str) -> String {
     let id: u64 = id.parse().unwrap();

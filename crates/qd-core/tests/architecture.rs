@@ -252,6 +252,43 @@ fn the_engine_reads_a_query_only_through_its_language() {
     }
 }
 
+/// Only the desktop changes documents, after its review dialog.
+const ONLY_READ_DOCUMENTS: [&str; 2] = ["apps/cli/src", "crates/qd-mcp/src"];
+/// A save needs a plan, and only the first of these makes one. The others write without it.
+const CHANGES_DOCUMENTS: [&str; 4] = [
+    "prepare_save",
+    "DocumentSavePlan",
+    "DocumentEdits",
+    "DocumentWriter",
+];
+
+fn changing_documents(source: &str) -> Vec<(usize, &str)> {
+    code(source)
+        .into_iter()
+        .filter(|(_, line)| {
+            line.split(|c: char| !c.is_alphanumeric() && c != '_')
+                .any(|word| CHANGES_DOCUMENTS.contains(&word))
+        })
+        .collect()
+}
+
+#[test]
+fn the_command_line_and_the_agents_change_no_document() {
+    for dir in ONLY_READ_DOCUMENTS {
+        let files = sources(dir);
+        assert!(!files.is_empty(), "{dir} moved");
+        for (file, source) in files {
+            let found = changing_documents(&source);
+            assert!(found.is_empty(), "{dir}/{file}: {found:?}");
+        }
+    }
+    let engine = sources(ENGINE);
+    for name in CHANGES_DOCUMENTS {
+        let known = engine.iter().any(|(_, source)| source.contains(name));
+        assert!(known, "the engine has no {name} any more");
+    }
+}
+
 /// HTTP goes through the one crate that sends only reads (4th layer).
 const HTTP_CRATES: [&str; 3] = ["hyper", "hyper-util", "http-body-util"];
 const SPEAKS_HTTP: &str = "crates/qd-driver-qdrant";

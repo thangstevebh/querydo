@@ -5,15 +5,18 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use qd_core::{ConnectionConfig, Error, Result};
+use qd_core::{ConnectionConfig, Error, Result, SshRoute, TlsProblem};
+use qd_driver::{OpenPath, Path, Paths};
 use qd_tunnel::{
-    KnownHosts, Route, SshSecrets, SshSession, Target, Tunnel, TunnelOptions, WeakSession,
+    KnownHosts, Route, SshSecrets, SshSession, Target, Tunnel, TunnelOptions, TunnelWatch,
+    WeakSession,
 };
 use secrecy::SecretString;
 
 /// The secrets of one connection, as the shell read them from the keychain, the environment or a
-/// prompt. The engine never keeps them: the database password goes to the driver, the SSH password
-/// or passphrase to the tunnel.
+/// prompt. The database password goes to the driver, the SSH password or passphrase to the tunnel.
+/// The engine keeps none of them, except the password of a document database for as long as its
+/// handle: each save connects.
 #[derive(Clone, Default)]
 pub struct Secrets {
     pub database: Option<SecretString>,
@@ -106,12 +109,7 @@ impl Tunnels {
             host: config.host.clone().unwrap_or_else(|| "localhost".into()),
             port,
         };
-        let route = Route::resolve(ssh, &self.options).await?;
-        let session = if shared {
-            self.shared_session(route, secrets).await?
-        } else {
-            self.session(&route, secrets).await?
-        };
+        let session = self.through(ssh, secrets, shared).await?;
         let tunnel = session.forward(&target)?;
         let mut routed = config.clone();
         routed.host = Some(tunnel.local_addr().ip().to_string());
@@ -120,6 +118,33 @@ impl Tunnels {
         // The certificate names the database host, not the tunnel's address.
         routed.tls.server_name = Some(config.host.clone().unwrap_or_else(|| "localhost".into()));
         Ok((Cow::Owned(routed), Some(tunnel)))
+    }
+
+    /// The way to each server of a database that runs on several: from this computer, or on one SSH
+    /// session for all of them.
+    pub(crate) async fn paths(
+        &self,
+        config: &ConnectionConfig,
+        secrets: &Secrets,
+        shared: bool,
+    ) -> Result<Option<Arc<SshPaths>>> {
+        let Some(ssh) = &config.ssh else {
+            return Ok(None);
+        };
+        let session = self.through(ssh, secrets, shared).await?;
+        Ok(Some(Arc::new(SshPaths {
+            session,
+            last: Mutex::default(),
+        })))
+    }
+
+    async fn through(&self, ssh: &SshRoute, secrets: &Secrets, shared: bool) -> Result<SshSession> {
+        let route = Route::resolve(ssh, &self.options).await?;
+        if shared {
+            self.shared_session(route, secrets).await
+        } else {
+            self.session(&route, secrets).await
+        }
     }
 
     /// Two callers for the same route wait for one session rather than opening two.
@@ -161,10 +186,133 @@ fn live(slot: &Option<WeakSession>) -> Option<SshSession> {
     slot.as_ref().and_then(WeakSession::upgrade)
 }
 
+/// The servers of one database, by the names the SSH server knows them by.
+pub(crate) struct SshPaths {
+    session: SshSession,
+    last: Mutex<Option<TunnelWatch>>,
+}
+
+impl SshPaths {
+    /// A connection lost with the SSH session says so, and so does one that cannot be made again
+    /// because of it.
+    pub(crate) fn explain(&self, error: Error) -> Error {
+        let last = self.last.lock().unwrap();
+        lost_with_ssh(error, last.as_ref().and_then(TunnelWatch::lost_message))
+    }
+}
+
+/// `lost` is what to say of the SSH session when it is over. A driver whose TLS hello meets a
+/// closed socket takes the server for one without TLS.
+fn lost_with_ssh(error: Error, lost: Option<String>) -> Error {
+    match (error, lost) {
+        (
+            Error::ConnectionLost { .. }
+            | Error::Connect { .. }
+            | Error::Tls {
+                problem: TlsProblem::NoTls,
+                ..
+            },
+            Some(message),
+        ) => Error::ConnectionLost { message },
+        (error, _) => error,
+    }
+}
+
+impl Paths for SshPaths {
+    fn open<'a>(&'a self, host: &'a str, port: u16) -> OpenPath<'a> {
+        Box::pin(async move {
+            let target = Target {
+                host: host.to_owned(),
+                port,
+            };
+            let tunnel = self.session.forward(&target)?;
+            *self.last.lock().unwrap() = Some(tunnel.watch());
+            let address = tunnel.local_addr();
+            Ok(Box::new(SshPath {
+                host: address.ip().to_string(),
+                port: address.port(),
+                tunnel,
+            }) as Box<dyn Path>)
+        })
+    }
+}
+
+struct SshPath {
+    host: String,
+    port: u16,
+    tunnel: Tunnel,
+}
+
+impl Path for SshPath {
+    fn address(&self) -> (&str, u16) {
+        (&self.host, self.port)
+    }
+
+    fn refusal(&self) -> Option<Error> {
+        self.tunnel.take_refusal()
+    }
+}
+
 /// The driver saw a closed socket; the tunnel knows why the server closed it.
 pub(crate) fn explain(tunnel: Option<&Tunnel>, error: Error) -> Error {
     match tunnel {
         Some(tunnel) => tunnel.take_refusal().unwrap_or(error),
         None => error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use qd_core::ConnectErrorKind;
+
+    use super::*;
+
+    const LOST: &str = "the SSH connection to bastion closed (the server closed it)";
+
+    fn tls(problem: TlsProblem) -> Error {
+        Error::Tls {
+            problem,
+            message: "a handshake that failed".into(),
+        }
+    }
+
+    #[test]
+    fn a_connection_that_went_with_the_ssh_session_says_so() {
+        for error in [
+            Error::ConnectionLost {
+                message: "the server closed the connection".into(),
+            },
+            Error::Connect {
+                kind: ConnectErrorKind::Network,
+                message: "connection refused".into(),
+            },
+            tls(TlsProblem::NoTls),
+        ] {
+            let said = lost_with_ssh(error, Some(LOST.into()));
+            assert!(
+                matches!(&said, Error::ConnectionLost { message } if message == LOST),
+                "{said:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_ssh_session_leaves_the_error_as_it_is() {
+        let said = lost_with_ssh(tls(TlsProblem::NoTls), None);
+        assert!(matches!(
+            said,
+            Error::Tls {
+                problem: TlsProblem::NoTls,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_certificate_the_driver_saw_stays_the_reason() {
+        for problem in [TlsProblem::UnknownCa, TlsProblem::WrongName] {
+            let said = lost_with_ssh(tls(problem), Some(LOST.into()));
+            assert!(matches!(said, Error::Tls { .. }), "{said:?}");
+        }
     }
 }

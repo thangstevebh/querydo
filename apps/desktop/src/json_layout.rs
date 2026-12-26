@@ -49,7 +49,11 @@ pub fn outside(text: &str) -> Option<Outside> {
 /// Where the caret goes in a box that opens: the end of the last line inside the object that holds
 /// more than closing brackets, so what is typed lands in it.
 pub fn caret_inside(text: &str) -> Option<usize> {
-    let object = object(text)?;
+    object(text).map(|object| caret_in(text, &object))
+}
+
+/// The same for an object of any notation with braces and brackets, at `object` of the text.
+pub fn caret_in(text: &str, object: &Range<usize>) -> usize {
     let start = object.start + 1;
     let close = object.end - 1;
     let inner = &text[start..close];
@@ -58,10 +62,10 @@ pub fn caret_inside(text: &str) -> Option<usize> {
         let line_start = inner[..end].rfind('\n').map_or(0, |at| at + 1);
         let line = &inner[line_start..end];
         if !line.trim().chars().all(|c| matches!(c, ']' | '}')) {
-            return Some(start + line_start + line.trim_end().len());
+            return start + line_start + line.trim_end().len();
         }
         if line_start == 0 {
-            return Some(close);
+            return close;
         }
         end = line_start - 1;
     }

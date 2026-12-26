@@ -3,6 +3,7 @@
 //! rules are tested on their own.
 
 mod collections;
+mod documents;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -11,14 +12,15 @@ use std::sync::Arc;
 
 use qd_core::{
     ColumnInfo, Database, DbKind, Error, FkAction, IndexInfo, KeyInfo, KeyKind, MetadataLimit,
-    Namespace, Reference, Relation, RelationDetails, RelationKind, RelationProperties, TableSize,
-    TriggerEvent, TriggerInfo, TriggerTiming,
+    Namespace, Reads, Reference, Relation, RelationDetails, RelationKind, RelationProperties,
+    TableSize, TriggerEvent, TriggerInfo, TriggerTiming,
 };
 use qd_engine::{Catalog, Load, Node};
 use qd_store::{ConnectionFolder, ConnectionId, FolderId, QueryId};
 use rust_i18n::t;
 
 pub use collections::{CollectionPart, Collections, Nothing, is_gone, vector_text};
+pub use documents::{Databases, index_text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Group {
@@ -95,6 +97,12 @@ pub enum NodeKey {
     /// `None`: the one vector of a collection that names none.
     Vector(ConnectionId, Arc<str>, Option<Arc<str>>),
     PayloadIndex(ConnectionId, Arc<str>, Arc<str>),
+    /// A database of a document database, a collection in it, and the branch and the rows of the
+    /// collection's indexes.
+    Database(ConnectionId, Arc<str>),
+    Documents(ConnectionId, Arc<str>, Arc<str>),
+    DocumentIndexes(ConnectionId, Arc<str>, Arc<str>),
+    DocumentIndex(ConnectionId, Arc<str>, Arc<str>, Arc<str>),
 }
 
 impl NodeKey {
@@ -111,7 +119,11 @@ impl NodeKey {
             | Self::Collection(id, _)
             | Self::CollectionPart(id, ..)
             | Self::Vector(id, ..)
-            | Self::PayloadIndex(id, ..) => Some(*id),
+            | Self::PayloadIndex(id, ..)
+            | Self::Database(id, _)
+            | Self::Documents(id, ..)
+            | Self::DocumentIndexes(id, ..)
+            | Self::DocumentIndex(id, ..) => Some(*id),
             Self::Queries(group) | Self::Query(group, _) => *group,
             Self::NoConnection | Self::Folder(_) | Self::NewFolder(_) => None,
         }
@@ -135,6 +147,27 @@ impl NodeKey {
         }
     }
 
+    /// The database of a document database the node is, or is inside.
+    pub fn database(&self) -> Option<&Arc<str>> {
+        match self {
+            Self::Database(_, database)
+            | Self::Documents(_, database, _)
+            | Self::DocumentIndexes(_, database, _)
+            | Self::DocumentIndex(_, database, ..) => Some(database),
+            _ => None,
+        }
+    }
+
+    /// The database and the name of the collection of documents the node is, or is inside.
+    pub fn documents(&self) -> Option<(&Arc<str>, &Arc<str>)> {
+        match self {
+            Self::Documents(_, database, name)
+            | Self::DocumentIndexes(_, database, name)
+            | Self::DocumentIndex(_, database, name, _) => Some((database, name)),
+            _ => None,
+        }
+    }
+
     pub fn query(&self) -> Option<QueryId> {
         match self {
             Self::Query(_, id) => Some(*id),
@@ -153,7 +186,11 @@ impl NodeKey {
             | Self::Collection(..)
             | Self::CollectionPart(..)
             | Self::Vector(..)
-            | Self::PayloadIndex(..) => None,
+            | Self::PayloadIndex(..)
+            | Self::Database(..)
+            | Self::Documents(..)
+            | Self::DocumentIndexes(..)
+            | Self::DocumentIndex(..) => None,
             Self::Namespace(_, ns)
             | Self::Group(_, ns, _)
             | Self::Relation(_, ns, _)
@@ -194,8 +231,25 @@ impl NodeKey {
             | Self::Collection(..)
             | Self::CollectionPart(..)
             | Self::Vector(..)
-            | Self::PayloadIndex(..) => None,
+            | Self::PayloadIndex(..)
+            | Self::Database(..)
+            | Self::Documents(..)
+            | Self::DocumentIndexes(..)
+            | Self::DocumentIndex(..) => None,
         }
+    }
+
+    /// Whether Refresh of the menu bar reads it again.
+    pub fn can_refresh(&self) -> bool {
+        self.refresh().is_some()
+            || matches!(
+                self,
+                Self::Collection(..)
+                    | Self::CollectionPart(..)
+                    | Self::Database(..)
+                    | Self::Documents(..)
+                    | Self::DocumentIndexes(..)
+            )
     }
 
     /// The node that owns the read Refresh starts, where its error shows.
@@ -216,9 +270,14 @@ impl NodeKey {
             | Self::Folder(_)
             | Self::NewFolder(_)
             | Self::Vector(..)
-            | Self::PayloadIndex(..) => None,
+            | Self::PayloadIndex(..)
+            | Self::DocumentIndex(..) => None,
             Self::Collection(id, name) | Self::CollectionPart(id, name, _) => {
                 Some(Self::Collection(*id, name.clone()))
+            }
+            Self::Database(..) => Some(self.clone()),
+            Self::Documents(id, database, name) | Self::DocumentIndexes(id, database, name) => {
+                Some(Self::Documents(*id, database.clone(), name.clone()))
             }
         }
     }
@@ -239,6 +298,8 @@ impl NodeKey {
             Self::Relation(_, ns, rel) => self.relation() == Some((ns, rel)),
             Self::Queries(_) => matches!(self, Self::Queries(_) | Self::Query(..)),
             Self::Collection(_, name) => self.collection() == Some(name),
+            Self::Database(_, name) => self.database() == Some(name),
+            Self::Documents(_, database, name) => self.documents() == Some((database, name)),
             _ => self == node,
         }
     }
@@ -260,6 +321,11 @@ pub enum Want {
     /// Of a database without SQL: the names of its collections, and what one of them holds.
     Collections,
     Collection(Arc<str>),
+    /// Of a document database: the names of its databases, the collections of one, and the indexes
+    /// of a collection.
+    Databases,
+    DocumentCollections(Arc<str>),
+    DocumentIndexes(Arc<str>, Arc<str>),
 }
 
 impl Want {
@@ -278,6 +344,11 @@ impl Want {
             Self::Sizes(ns) => NodeKey::Group(id, ns.clone(), Group::Tables),
             Self::Collections => NodeKey::Connection(id),
             Self::Collection(name) => NodeKey::Collection(id, name.clone()),
+            Self::Databases => NodeKey::Connection(id),
+            Self::DocumentCollections(name) => NodeKey::Database(id, name.clone()),
+            Self::DocumentIndexes(database, name) => {
+                NodeKey::Documents(id, database.clone(), name.clone())
+            }
         }
     }
 }
@@ -406,6 +477,10 @@ pub struct Source<'a> {
     pub catalog: Option<&'a Catalog>,
     /// Of a database without SQL, once the tree asked for them.
     pub collections: Option<&'a Collections>,
+    /// The same of a document database.
+    pub databases: Option<&'a Databases>,
+    /// The database the settings name.
+    pub database: Option<&'a str>,
     /// Errors of reads the cache does not keep, such as a lost connection, by owner.
     pub errors: &'a HashMap<NodeKey, Arc<str>>,
 }
@@ -796,8 +871,10 @@ fn connection_rows(
     wants: &mut Vec<(ConnectionId, Want)>,
 ) {
     let (open, queries) = (shown.open, shown.queries);
-    if source.db.sql().is_none() {
-        return collections::connection_rows(source, open, rows, wants);
+    match source.db.reads() {
+        Reads::Statements => {}
+        Reads::Points => return collections::connection_rows(source, open, rows, wants),
+        Reads::Documents => return documents::connection_rows(source, open, rows, wants),
     }
     let id = source.id;
     let key = NodeKey::Connection(id);
@@ -1712,6 +1789,34 @@ fn matched_queries(
     rows
 }
 
+/// What the filter cannot search yet: schemas whose tables are not read, and databases whose
+/// collections are not.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NotLoaded {
+    pub schemas: usize,
+    pub databases: usize,
+    /// No open connection has schemas.
+    pub only_databases: bool,
+}
+
+impl NotLoaded {
+    /// The line under the filter.
+    pub fn text(self) -> String {
+        match (self.schemas, self.databases) {
+            (0, 0) if self.only_databases => t!("tree.searching_databases"),
+            (0, 0) => t!("tree.searching_loaded"),
+            (1, 0) => t!("tree.searching_loaded_one"),
+            (count, 0) => t!("tree.searching_loaded_some", count = count),
+            (0, 1) => t!("tree.searching_databases_one"),
+            (0, count) => t!("tree.searching_databases_some", count = count),
+            (schemas, databases) => {
+                t!("tree.searching_both_some", count = schemas + databases)
+            }
+        }
+        .into_owned()
+    }
+}
+
 /// The rows that match `pattern` in what is loaded, with their parents, and how many schemas are
 /// not loaded yet. Columns count only where the table was opened. Query names match on every
 /// connection, connected or not. Connection and folder names match in closed folders too: the
@@ -1723,8 +1828,15 @@ pub fn filtered(
     pattern: &str,
     queries: &Queries,
     open: &HashSet<NodeKey>,
-) -> (Vec<Row>, usize) {
-    let mut not_loaded = 0;
+) -> (Vec<Row>, NotLoaded) {
+    let mut not_loaded = NotLoaded {
+        only_databases: sources.iter().any(|source| {
+            source
+                .databases
+                .is_some_and(|read| read.names.loaded().is_some())
+        }) && sources.iter().all(|source| source.catalog.is_none()),
+        ..NotLoaded::default()
+    };
     let blocks: HashMap<ConnectionId, Vec<Row>> = sources
         .iter()
         .filter_map(|source| {
@@ -1849,13 +1961,16 @@ fn connection_matches(
     source: &Source,
     pattern: &str,
     queries: &Queries,
-    not_loaded: &mut usize,
+    not_loaded: &mut NotLoaded,
 ) -> Vec<Row> {
     let mut rows = Vec::new();
     {
         let id = source.id;
         let mut connection = matched_queries(Some(id), 1, queries, pattern);
         connection.extend(collections::matched(source, pattern));
+        let (databases, unread) = documents::matched(source, pattern);
+        connection.extend(databases);
+        not_loaded.databases += unread;
         let loaded = source
             .catalog
             .and_then(|catalog| match catalog.namespaces() {
@@ -1868,7 +1983,7 @@ fn connection_matches(
         {
             let ns: Arc<str> = namespace.name.as_str().into();
             let Load::Loaded(relations) = catalog.relations(&ns) else {
-                *not_loaded += 1;
+                not_loaded.schemas += 1;
                 continue;
             };
             let sizes = catalog.sizes(&ns);
@@ -2889,6 +3004,8 @@ mod tests {
                 phase: &Phase::Closed,
                 catalog: None,
                 collections: None,
+                databases: None,
+                database: None,
                 errors,
             })
             .collect()

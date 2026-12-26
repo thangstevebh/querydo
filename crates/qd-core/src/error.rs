@@ -35,6 +35,9 @@ pub enum Error {
         verb: String,
         turns_off: bool,
     },
+    /// A write on a connection with the read-only flag, where there is no statement to name.
+    #[error("this connection is read-only in querydo; nothing was sent to the server")]
+    ReadOnlyConnection,
     /// The statement asks before it runs and was run without the confirmation; nothing of the run
     /// was sent.
     #[error(
@@ -75,6 +78,22 @@ pub enum Error {
     /// product and version, as "Qdrant 1.12".
     #[error("this needs {needs} or later")]
     ServerTooOld { needs: String },
+    /// The server reached is not the primary of its replica set, and the one it names cannot be
+    /// reached. `reason` is why.
+    #[error(
+        "cannot connect: the server named {primary} as the primary, and that address cannot be \
+         reached from here ({reason})"
+    )]
+    PrimaryUnreachable { primary: String, reason: String },
+    /// The server closed a result that was not read for a while; what was read stays valid.
+    #[error("the server dropped this result, as it does after 10 minutes without reading it")]
+    ResultDropped,
+    /// The collection went away while it was read.
+    #[error("the collection `{0}` no longer exists")]
+    NoSuchCollection(String),
+    /// A pipeline is checked stage by stage before anything is sent.
+    #[error("{0}")]
+    Stage(StageProblem),
     /// The server refused to write in the read-only transaction table data is read in: a function
     /// in the WHERE or ORDER BY text writes.
     #[error("table data only reads; the server refused: {0}")]
@@ -340,6 +359,57 @@ impl fmt::Display for FilterProblem {
     }
 }
 
+/// A stage of a pipeline that querydo does not send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageProblem {
+    pub kind: StageProblemKind,
+    /// Where the stage is: its number from 0, then the names and numbers on the way into a pipeline
+    /// inside a stage, as `["1", "$lookup", "pipeline", "0"]`.
+    pub path: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StageProblemKind {
+    /// It writes to a collection.
+    Writes(String),
+    /// It waits for changes and never ends.
+    NeverEnds(String),
+    /// Not a stage querydo knows to read only. `near` is the known one with almost its name.
+    Unknown {
+        stage: String,
+        near: Option<&'static str>,
+    },
+    /// A stage is an object with one key.
+    NotOneKey,
+}
+
+impl fmt::Display for StageProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}; nothing was sent to the server", self.kind)
+    }
+}
+
+impl fmt::Display for StageProblemKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Writes(stage) => write!(
+                f,
+                "{stage} writes to a collection, and querydo only reads from MongoDB"
+            ),
+            Self::NeverEnds(stage) => {
+                write!(f, "{stage} never ends, so querydo does not run it")
+            }
+            Self::Unknown { stage, near } => {
+                write!(f, "querydo does not know {stage}")?;
+                near.map_or(Ok(()), |near| write!(f, " (did you mean {near}?)"))
+            }
+            Self::NotOneKey => {
+                f.write_str("a stage is an object with one key, the name of the stage")
+            }
+        }
+    }
+}
+
 /// `Auth` stands apart so the user is told "wrong password", not "cannot connect".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConnectErrorKind {
@@ -361,7 +431,8 @@ impl fmt::Display for ConnectErrorKind {
 /// An error the server returned for one statement, word for word.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DbError {
-    /// SQLSTATE (PostgreSQL), error number (MySQL) or extended result code (SQLite).
+    /// SQLSTATE (PostgreSQL), error number (MySQL), extended result code (SQLite) or the name of the
+    /// error (MongoDB).
     pub code: Option<String>,
     pub message: String,
     pub detail: Option<String>,
@@ -533,6 +604,42 @@ mod tests {
         assert_eq!(
             Error::NoSuchPoint(PointId::Number(9)).to_string(),
             "the collection has no point 9"
+        );
+    }
+
+    #[test]
+    fn document_errors_say_what_happened_to_the_result_or_the_stage() {
+        assert_eq!(
+            Error::PrimaryUnreachable {
+                primary: "db2.internal:27017".into(),
+                reason: "no address found".into(),
+            }
+            .to_string(),
+            "cannot connect: the server named db2.internal:27017 as the primary, and that address \
+             cannot be reached from here (no address found)"
+        );
+        let stage = |kind| {
+            Error::Stage(StageProblem {
+                kind,
+                path: vec!["0".into()],
+            })
+            .to_string()
+        };
+        assert_eq!(
+            stage(StageProblemKind::Writes("$out".into())),
+            "$out writes to a collection, and querydo only reads from MongoDB; nothing was sent \
+             to the server"
+        );
+        assert_eq!(
+            stage(StageProblemKind::Unknown {
+                stage: "$grop".into(),
+                near: Some("$group"),
+            }),
+            "querydo does not know $grop (did you mean $group?); nothing was sent to the server"
+        );
+        assert_eq!(
+            stage(StageProblemKind::NeverEnds("$changeStream".into())),
+            "$changeStream never ends, so querydo does not run it; nothing was sent to the server"
         );
     }
 

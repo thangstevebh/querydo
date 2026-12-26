@@ -5,7 +5,7 @@ use qd_core::{CollectionInfo, PayloadIndex, Row, Value, VectorInfo};
 
 use crate::connect::{self, Target};
 use crate::exit::{Exit, Failure};
-use crate::points;
+use crate::reading::failed;
 use crate::schema::{Request, Set, columns, count, text_or_null};
 
 pub async fn sets(request: &Request<'_>, target: Target<'_>) -> Result<Vec<Set>, Failure> {
@@ -30,7 +30,7 @@ pub async fn sets(request: &Request<'_>, target: Target<'_>) -> Result<Vec<Set>,
         None => handle.collections().await.map(|names| vec![list(names)]),
     };
     let _ = handle.close().await;
-    sets.map_err(points::failed)
+    sets.map_err(failed)
 }
 
 fn list(names: Vec<String>) -> Set {

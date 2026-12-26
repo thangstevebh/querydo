@@ -5,17 +5,17 @@ use std::path::Path;
 use crate::cli::{Cli, usage};
 use crate::exit::{Exit, Failure};
 
-/// The SQL to run and where it came from, for error messages.
+/// A text to run, SQL or a pipeline, and where it came from, for error messages.
 pub struct Input {
     pub text: String,
-    /// `script.sql` or `<stdin>`; `None` for `-e`.
+    /// `script.sql` or `<stdin>`; `None` for the text of a flag.
     pub label: Option<String>,
     /// The text started with a UTF-8 byte order mark, left out of `text`.
     pub bom: bool,
 }
 
 pub fn read(cli: &Cli, stdin_is_terminal: bool) -> Result<Input, Failure> {
-    read_sql(
+    read_text(
         cli.execute.as_deref(),
         cli.file.as_deref(),
         stdin_is_terminal,
@@ -25,14 +25,14 @@ pub fn read(cli: &Cli, stdin_is_terminal: bool) -> Result<Input, Failure> {
 
 /// `-e` text, a file, or standard input (`-f -`, or a pipe); `nothing` is the usage error when
 /// there is none of them.
-pub fn read_sql(
+pub fn read_text(
     execute: Option<&str>,
     file: Option<&Path>,
     stdin_is_terminal: bool,
     nothing: &str,
 ) -> Result<Input, Failure> {
-    let (bytes, label) = if let Some(sql) = execute {
-        (sql.as_bytes().to_vec(), None)
+    let (bytes, label) = if let Some(text) = execute {
+        (text.as_bytes().to_vec(), None)
     } else if let Some(path) = file.filter(|path| *path != Path::new("-")) {
         let label = path.display().to_string();
         let bytes = fs::read(path)

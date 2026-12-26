@@ -69,10 +69,14 @@ objc2-foundation.workspace = true
 objc2-uniform-type-identifiers.workspace = true
 
 [dev-dependencies]
+bson.workspace = true
+data-encoding.workspace = true
 flate2.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 insta.workspace = true
+qd-driver-mongodb.workspace = true
 qd-store = { workspace = true, features = ["testing"] }
+ring.workspace = true
 tokio = { workspace = true, features = ["io-util", "net"] }
 ttf-parser.workspace = true
 

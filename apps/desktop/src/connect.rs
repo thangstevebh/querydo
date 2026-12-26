@@ -8,17 +8,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{App, SharedString, Task};
-use qd_core::{ConnectErrorKind, ConnectionConfig, Error, ReachedBy, ServerInfo};
+use qd_core::{ConnectErrorKind, ConnectionConfig, Error, ReachedBy, Reads, ServerInfo};
 use qd_engine::{
-    CopyCheck, CopyError, CopySide, CopySummary, CopyWay, KnownHosts, Metadata, MoreConnections,
-    PointsHandle, Secrets, SessionHandle, SessionOptions, Side, TablesCopy, TablesExport,
-    TablesSummary,
+    CopyCheck, CopyError, CopySide, CopySummary, CopyWay, DocumentsHandle, Engine, KnownHosts,
+    Metadata, MoreConnections, PointsHandle, Secrets, SessionHandle, SessionOptions, Side,
+    TabMemory, TablesCopy, TablesExport, TablesSummary,
 };
 use qd_export::TableFiles;
 use qd_store::{ConnectionStore, MySqlProduct, Prompt, Safety, SavedConnection, SecretError};
 use rust_i18n::t;
 use secrecy::SecretString;
 use tokio::runtime::Handle;
+use tokio::task::AbortHandle;
 
 use crate::bridge::EngineBridge;
 use crate::host_key::{HostKeyQuestions, UnknownKey};
@@ -155,28 +156,49 @@ fn whole(failure: Failure) -> Failure {
             kind: ConnectErrorKind::Auth | ConnectErrorKind::Other,
             message,
         }) => reason(sentences(message)),
+        Some(Error::Connect { message, .. }) if message.starts_with("DNS ") => {
+            reason(sentences(message))
+        }
+        Some(Error::PrimaryUnreachable { primary, .. }) => {
+            t!("connection.primary_unreachable", primary = primary).into()
+        }
         _ => failure.reason,
     };
     Failure { reason, ..failure }
 }
 
-/// `this server runs Qdrant 1.9.7; querydo needs 1.10 or newer` as two sentences. The app's name
-/// starts one in lower case.
+/// Why settings were refused before connecting, as sentences with their full stop.
+pub fn whole_sentence(error: &Error) -> SharedString {
+    let text = match error {
+        Error::InvalidConfig(message) => message.clone(),
+        _ => error.to_string(),
+    };
+    let mut said = String::new();
+    push_sentence(&mut said, &sentences(&text));
+    format!("{}.", reason(said)).into()
+}
+
+/// `this server runs Qdrant 1.9.7; querydo needs 1.10 or newer` as two sentences.
 fn sentences(message: &str) -> String {
     let mut parts = message.split("; ");
     let mut text = parts.next().unwrap_or_default().to_owned();
     for part in parts {
         text.push_str(". ");
-        let mut letters = part.chars();
-        match letters.next() {
-            Some(first) if !part.starts_with("querydo") => {
-                text.extend(first.to_uppercase());
-                text.push_str(letters.as_str());
-            }
-            _ => text.push_str(part),
-        }
+        push_sentence(&mut text, part);
     }
     text
+}
+
+/// The app's name starts a sentence in lower case.
+fn push_sentence(text: &mut String, sentence: &str) {
+    let mut letters = sentence.chars();
+    match letters.next() {
+        Some(first) if !sentence.starts_with("querydo") => {
+            text.extend(first.to_uppercase());
+            text.push_str(letters.as_str());
+        }
+        _ => text.push_str(sentence),
+    }
 }
 
 pub struct Connected {
@@ -184,6 +206,8 @@ pub struct Connected {
     pub product: Option<MySqlProduct>,
     /// "Connected to PostgreSQL 18.1 in 23 ms."
     pub message: SharedString,
+    /// That querydo is not tested with a server this old.
+    pub warning: Option<SharedString>,
 }
 
 /// Opens a session, asks the server who it is, and closes the session. The SSH login is tried again
@@ -196,13 +220,17 @@ pub fn try_connection(
     let runtime = cx.global::<EngineBridge>().runtime();
     let options = cx.global::<EngineBridge>().engine().session_options();
     let through = config.ssh.as_ref().map(|ssh| ssh.host().to_owned());
-    if config.kind.sql().is_none() {
-        let opening = open_points_on(config, credentials, SshSession::Own, cx);
+    if config.kind.reads() != Reads::Statements {
+        let opening = open_reader_on(config, credentials, SshSession::Own, cx);
         return cx.background_executor().spawn(async move {
-            let (points, elapsed) = opening.await?;
-            let server = points.server().clone();
-            let _ = runtime.spawn(points.close()).await;
-            Ok(connected(&server, elapsed, through.as_deref()))
+            let (reader, elapsed) = opening.await?;
+            let server = reader.server().clone();
+            let warning = reader.untested().map(|oldest| untested(&server, oldest));
+            let _ = runtime.spawn(async move { reader.close().await }).await;
+            Ok(Connected {
+                warning,
+                ..connected(&server, elapsed, through.as_deref())
+            })
         });
     }
     let opening = open_session_on(config, credentials, None, options, SshSession::Own, cx);
@@ -292,33 +320,144 @@ pub fn is_lost(error: &Error) -> bool {
     )
 }
 
-/// Closes connections whose tab or branch is gone, without waiting for them. A request under way
-/// is dropped, since the connection closes only after it.
-pub fn close_points(points: impl IntoIterator<Item = PointsHandle>, cx: &App) {
-    for points in points {
-        drop(cx.global::<EngineBridge>().spawn(async move {
-            let _ = points.cancel().await;
-            points.close().await
-        }));
+/// A connection to a database without SQL, read through requests of its own.
+#[derive(Clone)]
+pub enum Reader {
+    Points(PointsHandle),
+    Documents(DocumentsHandle),
+}
+
+impl From<PointsHandle> for Reader {
+    fn from(points: PointsHandle) -> Self {
+        Self::Points(points)
     }
 }
 
-/// A connection for reading points on its way, and how long it takes.
-pub type Opening = Task<Result<(PointsHandle, Duration), Failure>>;
-
-/// Opens a connection to a database read through requests of its own, with the time it took: one
-/// for a tab, one for the tree.
-pub fn open_points(saved: &SavedConnection, cx: &App) -> Opening {
-    let credentials = Credentials::saved(saved);
-    open_points_on(saved.config.clone(), credentials, SshSession::Shared, cx)
+impl From<DocumentsHandle> for Reader {
+    fn from(documents: DocumentsHandle) -> Self {
+        Self::Documents(documents)
+    }
 }
 
-fn open_points_on(
+impl Reader {
+    pub fn server(&self) -> &ServerInfo {
+        match self {
+            Self::Points(points) => points.server(),
+            Self::Documents(documents) => documents.server(),
+        }
+    }
+
+    /// The oldest release querydo is tested with, when this server is older.
+    fn untested(&self) -> Option<&'static str> {
+        match self {
+            Self::Points(_) => None,
+            Self::Documents(documents) => documents.untested(),
+        }
+    }
+
+    async fn close(self) {
+        let _ = match self {
+            Self::Points(points) => points.close().await,
+            Self::Documents(documents) => documents.close().await,
+        };
+    }
+
+    /// Drops the request under way first, since the connection closes only after it.
+    pub async fn stop(self) {
+        let _ = match &self {
+            Self::Points(points) => points.cancel().await,
+            Self::Documents(documents) => documents.cancel().await,
+        };
+        self.close().await
+    }
+}
+
+/// Closes connections whose tab or branch is gone, without waiting for them.
+pub fn close_readers(readers: impl IntoIterator<Item = impl Into<Reader>>, cx: &App) {
+    for reader in readers {
+        let reader: Reader = reader.into();
+        drop(cx.global::<EngineBridge>().spawn(reader.stop()));
+    }
+}
+
+/// A connection for reading on its way, and how long it takes.
+pub type Opening<H = PointsHandle> = Task<Result<(H, Duration), Failure>>;
+
+/// Opens a connection of a tab to a database that keeps points, with the time it took.
+pub fn open_points(saved: &SavedConnection, cx: &App) -> Opening {
+    let credentials = Credentials::saved(saved);
+    open_on(
+        saved.config.clone(),
+        credentials,
+        cx,
+        |engine, config, secrets| async move { engine.open_points(&config, &secrets).await },
+    )
+}
+
+/// The same for a database that keeps documents. What it reads counts toward `memory`, with the
+/// other connection of the tab.
+pub fn open_documents(
+    saved: &SavedConnection,
+    memory: TabMemory,
+    cx: &App,
+) -> Opening<DocumentsHandle> {
+    let credentials = Credentials::saved(saved);
+    open_on(
+        saved.config.clone(),
+        credentials,
+        cx,
+        move |engine, config, secrets| {
+            let memory = memory.clone();
+            async move { engine.open_documents_in(&config, &secrets, memory).await }
+        },
+    )
+}
+
+/// The same for the tree, whatever the database keeps.
+pub fn open_reader(saved: &SavedConnection, cx: &App) -> Opening<Reader> {
+    let credentials = Credentials::saved(saved);
+    open_reader_on(saved.config.clone(), credentials, SshSession::Shared, cx)
+}
+
+fn open_reader_on(
     config: ConnectionConfig,
     credentials: Credentials,
     ssh: SshSession,
     cx: &App,
-) -> Opening {
+) -> Opening<Reader> {
+    open_on(
+        config,
+        credentials,
+        cx,
+        move |engine, config, secrets| async move {
+            Ok(match (config.kind.reads(), ssh) {
+                (Reads::Documents, SshSession::Shared) => {
+                    engine.open_documents(&config, &secrets).await?.into()
+                }
+                (Reads::Documents, SshSession::Own) => {
+                    engine.open_documents_alone(&config, &secrets).await?.into()
+                }
+                (Reads::Points | Reads::Statements, SshSession::Shared) => {
+                    engine.open_points(&config, &secrets).await?.into()
+                }
+                (Reads::Points | Reads::Statements, SshSession::Own) => {
+                    engine.open_points_alone(&config, &secrets).await?.into()
+                }
+            })
+        },
+    )
+}
+
+fn open_on<H, F>(
+    config: ConnectionConfig,
+    credentials: Credentials,
+    cx: &App,
+    open: impl Fn(Arc<Engine>, Arc<ConnectionConfig>, Arc<Secrets>) -> F + Send + Sync + 'static,
+) -> Opening<H>
+where
+    H: Send + 'static,
+    F: Future<Output = Result<H, Error>> + Send + 'static,
+{
     let bridge = cx.global::<EngineBridge>();
     let runtime = bridge.runtime();
     let engine = bridge.engine().clone();
@@ -328,14 +467,10 @@ fn open_points_on(
         let (secrets, name) = read_secrets(credentials, store.as_deref())?;
         let (config, secrets) = (Arc::new(config), Arc::new(secrets));
         opening(runtime, trust, name, move || {
-            let (engine, config, secrets) = (engine.clone(), config.clone(), secrets.clone());
+            let reading = open(engine.clone(), config.clone(), secrets.clone());
             async move {
                 let started = Instant::now();
-                let points = match ssh {
-                    SshSession::Shared => engine.open_points(&config, &secrets).await?,
-                    SshSession::Own => engine.open_points_alone(&config, &secrets).await?,
-                };
-                Ok((points, started.elapsed()))
+                Ok((reading.await?, started.elapsed()))
             }
         })
         .await
@@ -551,7 +686,9 @@ where
     // One question for each SSH server on the way.
     let mut asked = Vec::new();
     loop {
-        let error = match runtime.spawn(open()).await {
+        let running = runtime.spawn(open());
+        let _stop = StopOnDrop(running.abort_handle());
+        let error = match running.await {
             Ok(Ok(opened)) => return Ok(opened),
             Ok(Err(error)) => error,
             Err(_) => return Err(Failure::stopped()),
@@ -568,6 +705,16 @@ where
             continue;
         }
         return Err(Failure::of(error, name.as_deref()));
+    }
+}
+
+/// Dropping a `JoinHandle` leaves its task running: a connection given up would stay until the
+/// server answers it, or for good.
+struct StopOnDrop(AbortHandle);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
@@ -705,7 +852,20 @@ fn connected(server: &ServerInfo, elapsed: Duration, through: Option<&str>) -> C
     Connected {
         product: MySqlProduct::from_server(server),
         message: message.into(),
+        warning: None,
     }
+}
+
+/// `oldest`: the oldest release querydo is tested with, newer than `server`.
+pub fn untested(server: &ServerInfo, oldest: &str) -> SharedString {
+    let release: Vec<&str> = short_version(&server.version).split('.').take(2).collect();
+    t!(
+        "connection.untested",
+        product = server.product,
+        oldest = oldest,
+        version = release.join(".")
+    )
+    .into()
 }
 
 /// `host:port`, with an IPv6 address in brackets.
@@ -902,5 +1062,60 @@ mod tests {
         );
         assert_eq!(place("::1", 2222), "[::1]:2222");
         assert_eq!(home_as_tilde(&home), home.display().to_string());
+    }
+
+    #[test]
+    fn a_warning_names_the_release_and_not_the_build() {
+        let server = |version: &str| ServerInfo {
+            product: "MongoDB".into(),
+            version: version.into(),
+            tls: None,
+        };
+        for (version, short) in [("6.0.28", "6.0"), ("6.0", "6.0"), ("5.0.33-rc1", "5.0")] {
+            assert_eq!(
+                untested(&server(version), "7.0"),
+                format!(
+                    "querydo is tested with MongoDB 7.0 and newer. Reading from {short} should \
+                     work, but it is not in the tests."
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_words_of_a_driver_without_sql_are_whole_sentences() {
+        let said = |error: Error| whole_reason(&error).to_string();
+        let connect = |kind, message: &str| Error::Connect {
+            kind,
+            message: message.into(),
+        };
+        assert_eq!(
+            said(connect(
+                ConnectErrorKind::Network,
+                "DNS has no servers for db.example.com; check the host name"
+            )),
+            "DNS has no servers for db.example.com. Check the host name"
+        );
+        assert_eq!(
+            said(connect(
+                ConnectErrorKind::Network,
+                "cannot reach db1:27017: refused"
+            )),
+            "network error: cannot reach db1:27017: refused"
+        );
+        assert_eq!(
+            said(Error::PrimaryUnreachable {
+                primary: "db2.internal:27017".into(),
+                reason: "no address found".into(),
+            }),
+            "the server named db2.internal:27017 as the primary, and that address cannot be \
+             reached from here"
+        );
+        assert_eq!(
+            whole_sentence(&Error::InvalidConfig(
+                "option `tls` takes true or false".into()
+            )),
+            "Option `tls` takes true or false."
+        );
     }
 }

@@ -341,6 +341,28 @@ async fn a_server_that_refuses_the_list_says_so_and_retries(cx: &mut TestAppCont
     tree_shows(cx, window, &["vectors", "products"]).await;
 }
 
+/// Refresh of the menu bar and its key read the collection picked, or a part of it, again.
+#[gpui_kit::test]
+async fn the_refresh_key_reads_the_collection_picked(cx: &mut TestAppContext) {
+    let server = Server::start(3);
+    let (window, _saved) = tree(cx, &server).await;
+    let part = ["vectors", "products", "Vectors"];
+    act(cx, window, |window, cx| open_node(window, &part[..2], cx));
+    tree_shows(cx, window, &part).await;
+    for path in [&part[..2], &part[..]] {
+        let before = server.paths().len();
+        act(cx, window, |window, cx| {
+            let ix = place(window, cx, path);
+            let id = reveal(window, ix, cx);
+            window.click(id, cx);
+            window.press(&common::key("cmd-r"), cx);
+        });
+        settle(cx, window, "the read", |_, _| server.paths().len() > before).await;
+        tree_shows(cx, window, &part).await;
+        assert_eq!(server.paths()[before..], ["GET /collections/products"]);
+    }
+}
+
 #[gpui_kit::test]
 async fn a_collection_opens_its_first_points_and_scrolls_for_more(cx: &mut TestAppContext) {
     let server = Server::start(1200);
@@ -562,6 +584,45 @@ async fn the_points_stay_while_a_run_again_waits_or_stops(cx: &mut TestAppContex
     act(cx, window, |window, _| {
         assert!(!shows(window, "collection-problem"))
     });
+}
+
+/// The points on the screen stay until those of the next read come, which take their room too.
+#[gpui_kit::test]
+async fn a_full_tab_reads_again_as_far_as_before(cx: &mut TestAppContext) {
+    let server = Server::start(200_000);
+    let saved = store(&[("vectors", &server.url())]);
+    let window = open_with_memory_cap(cx, &saved, 200_000);
+    list(cx, window).await;
+    double_click(cx, window, &["vectors", "products"]);
+    label_starting(cx, window, "result-rows", "200 points loaded").await;
+    let full = scrolled_to_the_cap(cx, window).await;
+    press(cx, window, "cmd-enter");
+    label_starting(cx, window, "result-rows", "200 points loaded").await;
+    act(cx, window, |window, _| {
+        assert!(!shows(window, "collection-capped"));
+    });
+    assert_eq!(scrolled_to_the_cap(cx, window).await, full);
+}
+
+/// Scrolls until the tab is full; the line under the points then.
+async fn scrolled_to_the_cap(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    for _ in 0..60 {
+        act(cx, window, |window, cx| {
+            let down = ScrollDelta::Pixels(point(px(0.), px(-4000.)));
+            window.scroll("result-grid", down, cx);
+            window.render_frame(cx);
+        });
+        let full = cx
+            .update_window(window, |_, window, _| {
+                shows(window, "collection-capped").then(|| label(window, "result-rows"))
+            })
+            .unwrap();
+        if let Some(full) = full {
+            return full;
+        }
+        pause(cx).await;
+    }
+    panic!("the tab is not full");
 }
 
 #[gpui_kit::test]
@@ -1267,6 +1328,60 @@ async fn conditions_read_again_and_their_chips_edit_them(cx: &mut TestAppContext
     assert_only_reads(&server.fake.seen());
 }
 
+/// A range typed as JSON with an end left out is not widened by a box that is only opened and
+/// applied.
+#[gpui_kit::test]
+async fn a_chips_range_keeps_the_end_it_leaves_out(cx: &mut TestAppContext) {
+    let server = Server::start(3);
+    let (window, _saved) = products(cx, &server).await;
+    click_on(cx, window, "points-json");
+    let field = check(cx, window, |window, cx| {
+        view(window, cx).read(cx).json_field().clone()
+    });
+    write_at(
+        cx,
+        window,
+        &field,
+        r#"{"must":[{"key":"rank","range":{"gt":0,"lt":2}}]}|"#,
+    );
+    click_on(cx, window, "points-form");
+    label_starting(cx, window, ("point-chip", 0usize), "rank > 0 and < 2").await;
+    let open = async |cx: &mut TestAppContext| {
+        click_on(cx, window, ("point-chip", 0usize));
+        settle(cx, window, "the chip's box", |window, _| {
+            shows(window, "point-filter-box")
+        })
+        .await;
+    };
+    let range = || last_read(&server)["filter"]["must"][0]["range"].clone();
+    let note =
+        |cx: &mut TestAppContext| check(cx, window, |window, _| label(window, "point-filter-note"));
+
+    open(cx).await;
+    assert_eq!(note(cx), "The first and the second value are not included.");
+    let reads = point_reads(&server).len();
+    click_on(cx, window, "point-filter-apply");
+    read_after(cx, window, &server, reads).await;
+    assert_eq!(range(), json!({ "gt": 0, "lt": 2 }));
+    label_starting(cx, window, ("point-chip", 0usize), "rank > 0 and < 2").await;
+
+    // Chosen again, it is the one of the menu.
+    open(cx).await;
+    click_on(cx, window, "point-filter-op");
+    act(cx, window, |window, cx| {
+        let row = |ix: usize| ElementId::from(("point-filter-op-item", ix));
+        let mut items = (0usize..).map_while(|ix| window.try_find(row(ix)));
+        let between = items.position(|item| item.label() == Some("is between"));
+        window.click(row(between.expect("is between")), cx);
+        window.render_frame(cx);
+    });
+    assert_eq!(note(cx), "Both ends included.");
+    let reads = point_reads(&server).len();
+    click_on(cx, window, "point-filter-apply");
+    read_after(cx, window, &server, reads).await;
+    assert_eq!(range(), json!({ "gte": 0, "lte": 2 }));
+}
+
 /// Filter… of a head opens a box under it with the key chosen.
 #[gpui_kit::test]
 async fn filter_of_a_head_opens_the_box_of_its_key(cx: &mut TestAppContext) {
@@ -1496,6 +1611,46 @@ async fn the_json_field_reads_on_cmd_enter_and_says_what_is_wrong(cx: &mut TestA
         assert_eq!(window.find("points-form").disabled(), Some(true))
     });
     assert_only_reads(&server.fake.seen());
+}
+
+/// The grid still has the points read without the filter the server refused, so the refusal stays
+/// when the filter changes between Form and JSON; an edit or a read takes it away.
+#[gpui_kit::test]
+async fn a_refusal_stays_between_form_and_json(cx: &mut TestAppContext) {
+    const SAID: &str = "Qdrant refused the filter: unknown field `musst`";
+    let server = Server::start(3);
+    let (window, _saved) = products(cx, &server).await;
+    add_condition(cx, window, "name", REFUSED).await;
+    label_starting(cx, window, "points-filter-problem", SAID).await;
+    let reads = point_reads(&server).len();
+    for form in ["points-json", "points-form", "points-json"] {
+        click_on(cx, window, form);
+        pause(cx).await;
+        check(cx, window, |window, _| {
+            assert!(shows(window, "points-filter-problem"), "after {form}");
+            assert!(label(window, "points-filter-problem").starts_with(SAID));
+            assert_eq!(label(window, "result-rows"), "3 points");
+        });
+    }
+    assert_eq!(point_reads(&server).len(), reads, "nothing is read again");
+
+    let field = check(cx, window, |window, cx| {
+        view(window, cx).read(cx).json_field().clone()
+    });
+    act(cx, window, |window, cx| {
+        field.update(cx, |editor, cx| {
+            editor.focus(window, cx);
+            let end = editor.value().len();
+            editor.set_selected_range(end..end, cx);
+        });
+        type_text(window, " ", cx);
+        window.render_frame(cx);
+    });
+    check(cx, window, |window, _| {
+        assert!(!shows(window, "points-filter-problem"), "an edit")
+    });
+    press(cx, window, "cmd-enter");
+    label_starting(cx, window, "points-filter-problem", SAID).await;
 }
 
 /// A press on the FILTER field opens it laid out; `↵` writes a new line and `⌘↵` reads; a paste

@@ -3,6 +3,7 @@
 
 mod general;
 pub mod hint;
+mod servers;
 mod ssh;
 mod tls;
 
@@ -15,7 +16,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qd_core::{
-    Capabilities, ConnectionConfig, Database, DbKind, EXACT_FLOATS, Login, Reach, ReachedBy,
+    Capabilities, ConnectionConfig, Database, DbKind, EXACT_FLOATS, Login, Reach, ReachedBy, Reads,
     SshHop, SshRoute,
 };
 use qd_store::{
@@ -38,6 +39,7 @@ use crate::ui::menu::MenuState;
 use crate::watchdog;
 
 pub use hint::{Fix, Hint};
+use servers::Servers;
 use ssh::{Auth, NameLook, ServerFields, Way};
 use tls::TlsChoice;
 
@@ -78,6 +80,10 @@ impl Kind {
         }
     }
 
+    fn first(db: Database) -> Self {
+        Self { db, product: 0 }
+    }
+
     fn reach(self) -> Reach {
         self.db.reach()
     }
@@ -88,6 +94,11 @@ impl Kind {
 
     fn takes_sql(self) -> bool {
         self.db.sql().is_some()
+    }
+
+    /// Without a user, a client certificate also logs in.
+    fn certificate_logs_in(self) -> bool {
+        self.db.reads() == Reads::Documents
     }
 
     fn is_file(self) -> bool {
@@ -151,6 +162,9 @@ impl Page {
 pub enum Field {
     Name,
     Host,
+    User,
+    /// The database that keeps the user, on a server with several databases of users.
+    LoginDatabase,
     SshHost,
     SshUser,
     SshPassword,
@@ -170,7 +184,7 @@ pub enum Field {
 impl Field {
     pub fn page(self) -> Page {
         match self {
-            Self::Name | Self::Host => Page::General,
+            Self::Name | Self::Host | Self::User | Self::LoginDatabase => Page::General,
             Self::TlsMode => Page::Tls,
             _ => Page::Ssh,
         }
@@ -220,6 +234,8 @@ enum Status {
     Working(SharedString),
     /// With the way out of an error.
     Shown(Tone, SharedString, Option<Hint>),
+    /// Test Connection worked, and what to know of the server.
+    Connected(SharedString, Option<SharedString>),
 }
 
 /// What happens to a password, a passphrase or an API key in the keychain on Save.
@@ -272,9 +288,13 @@ pub struct ConnectionDialog {
     name: Entity<InputState>,
     host: Entity<InputState>,
     port: Entity<InputState>,
+    /// In place of the port while DNS gives it.
+    dns_port: Entity<InputState>,
+    servers: Servers,
     database: Entity<InputState>,
     user: Entity<InputState>,
     password: Entity<InputState>,
+    login_database: Entity<InputState>,
     file: Entity<InputState>,
     /// In the order of the Environments dialog.
     environments: Vec<Environment>,
@@ -354,9 +374,10 @@ impl ConnectionDialog {
             .or(kind.reach().default_port)
             .map(|port| port.to_string());
         let host = match config {
-            Some(config) => text(config.host.clone()),
+            Some(config) => servers::host_text(config),
             None => "localhost".to_owned(),
         };
+        let servers = Servers::new(kind, config, &host);
         let keeps_password = editing
             .as_ref()
             .is_some_and(|saved| saved.password == PasswordStorage::Keychain);
@@ -396,6 +417,7 @@ impl ConnectionDialog {
         );
         let host = input(host, window, cx);
         let port = input(text(port), window, cx);
+        let dns_port = input("DNS".to_owned(), window, cx);
         let database = with_placeholder(
             text(config.and_then(|c| c.database.clone())),
             general::database_placeholder(kind),
@@ -405,6 +427,12 @@ impl ConnectionDialog {
         let user = input(text(config.and_then(|c| c.user.clone())), window, cx);
         let file = input(text(path(config.and_then(|c| c.path.as_ref()))), window, cx);
         let password = secret(keeps_password, window, cx);
+        let login_database = with_placeholder(
+            text(config.and_then(|c| c.set.auth_database.clone())),
+            "admin".into(),
+            window,
+            cx,
+        );
         let ssh = ServerFields::new(server, keeps_ssh_secret, window, cx);
         let jump_fields = ServerFields::new(jump, keeps_jump_secret, window, cx);
         let ssh_name = input(text(alias.clone()), window, cx);
@@ -437,7 +465,7 @@ impl ConnectionDialog {
             window,
             cx,
         );
-        let mut typing: Vec<Subscription> = [&host, &port, &ssh.host, &jump_fields.host]
+        let mut typing: Vec<Subscription> = [&port, &ssh.host, &jump_fields.host]
             .into_iter()
             .map(|input| {
                 cx.subscribe(input, |_, _, event: &InputEvent, cx| {
@@ -455,6 +483,15 @@ impl ConnectionDialog {
                 }
             }),
         );
+        typing.push(cx.subscribe_in(
+            &host,
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.host_changed(window, cx),
+                InputEvent::Blur => this.host_left(window, cx),
+                InputEvent::PressEnter { .. } | InputEvent::Focus => {}
+            },
+        ));
         let environment = editing
             .as_ref()
             .and_then(|saved| saved.environment)
@@ -475,9 +512,12 @@ impl ConnectionDialog {
             name,
             host,
             port,
+            dns_port,
+            servers,
             database,
             user,
             password,
+            login_database,
             file,
             environments,
             environment,
@@ -680,6 +720,8 @@ impl ConnectionDialog {
         match field {
             Field::Name => Some(&self.name),
             Field::Host => Some(&self.host),
+            Field::User => Some(&self.user),
+            Field::LoginDatabase => Some(&self.login_database),
             Field::SshHost => Some(&self.ssh.host),
             Field::SshUser => Some(&self.ssh.user),
             Field::SshPassword => Some(&self.ssh.password),
@@ -783,6 +825,7 @@ impl ConnectionDialog {
         });
         self.tls = self.tls.offered(kind.db);
         self.kind = kind;
+        self.servers.filled = None;
         let kept = self.keeps_password() && self.password_found;
         self.password.update(cx, |state, cx| {
             state.set_placeholder(secret_placeholder(kept), window, cx)
@@ -806,13 +849,9 @@ impl ConnectionDialog {
         }
         let mut config = ConnectionConfig::new(self.kind.db);
         // Test Connection and the try before Save open the session as the connection will.
-        config.read_only = self.read_only && self.kind.takes_sql();
+        config.read_only = self.read_only && config.kind.takes_writes();
         // Options the dialog does not show stay with the connection.
-        if let Some(saved) = &self.editing
-            && saved.config.kind == config.kind
-        {
-            config.options = saved.config.options.clone();
-        }
+        config.options = self.servers.options(config.kind);
         if self.kind.can().is_some_and(|can| can.exact_floats_option) && !self.exact_floats {
             config
                 .options
@@ -830,6 +869,10 @@ impl ConnectionDialog {
             config.path = Some(expand_home(&file));
         } else {
             config.host = some(self.text(&self.host, cx));
+            let reach = self.kind.reach();
+            if !reach.server_set {
+                refuse_address(config.host.as_deref(), Field::Host)?;
+            }
             config.port =
                 match some(self.text(&self.port, cx)) {
                     None => None,
@@ -837,7 +880,6 @@ impl ConnectionDialog {
                         Problem::new(t!("connection.bad_port"), Some(Field::Host))
                     })?),
                 };
-            let reach = self.kind.reach();
             if reach.names_database {
                 config.database = some(self.text(&self.database, cx));
             }
@@ -847,6 +889,12 @@ impl ConnectionDialog {
             let typed = self.password.read(cx).value();
             if !typed.is_empty() {
                 password = Some(SecretString::from(typed.to_string()));
+            }
+            if reach.server_set {
+                self.fill_servers(&mut config, cx)?;
+                if config.user.is_none() && password.is_some() {
+                    return Err(Problem::new(t!("connection.need_user"), Some(Field::User)));
+                }
             }
             if self.ssh_on {
                 let (ssh, secret, jump_secret) = self.ssh_route(cx)?;
@@ -860,11 +908,13 @@ impl ConnectionDialog {
             .editing
             .as_ref()
             .is_some_and(|saved| saved.config.kind.reach().login != self.kind.reach().login);
+        // A certificate alone, or nobody: a password without a user is refused.
+        let no_user = self.kind.reach().server_set && config.user.is_none();
         Ok(Form {
             name,
             password: match password {
                 Some(password) => FormSecret::Set(password),
-                None if other_login && !self.kind.is_file() => FormSecret::Remove,
+                None if (other_login && !self.kind.is_file()) || no_user => FormSecret::Remove,
                 None => FormSecret::Keep,
             },
             config,
@@ -937,6 +987,7 @@ impl ConnectionDialog {
         if self.working() {
             return;
         }
+        self.host_left(window, cx);
         self.close_menus(window, cx);
         let form = match self.form(cx) {
             Ok(form) => form,
@@ -950,7 +1001,10 @@ impl ConnectionDialog {
         self.work = Some(cx.spawn_in(window, async move |this, cx| {
             let result = attempt.await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(connected) => this.show(Tone::Ok, connected.message, cx),
+                Ok(connected) => {
+                    this.set_status(Status::Connected(connected.message, connected.warning));
+                    cx.notify();
+                }
                 Err(failure) => this.failed(failure, &config, false, cx),
             });
         }));
@@ -961,6 +1015,7 @@ impl ConnectionDialog {
         if self.working() {
             return;
         }
+        self.host_left(window, cx);
         if let Err(problem) = self.form(cx) {
             return self.refuse(problem, window, cx);
         }
@@ -1052,6 +1107,10 @@ impl ConnectionDialog {
                 self.tls = TlsChoice::Chosen(qd_core::TlsMode::VerifyCa);
                 self.test(window, cx);
             }
+            Fix::ThisServerOnly => {
+                self.servers.direct = true;
+                self.test(window, cx);
+            }
             Fix::UsePort(port) => {
                 self.port.update(cx, |state, cx| {
                     state.set_value(port.to_string(), window, cx)
@@ -1063,12 +1122,14 @@ impl ConnectionDialog {
 
     fn fix_label(fix: Fix) -> SharedString {
         match fix {
+            Fix::Field(Field::LoginDatabase) => t!("fix.edit_login_database").into(),
             Fix::Field(field) => field.page().open(),
             Fix::Hop(SshHop::Jump, _) => t!("fix.edit_jump_host").into(),
             Fix::Hop(SshHop::Last, _) => t!("fix.edit_ssh_host").into(),
             Fix::EnterDetails => t!("fix.enter_details").into(),
             Fix::ChooseCa => t!("fix.choose_ca").into(),
             Fix::UseVerifyCa => t!("fix.use_verify_ca").into(),
+            Fix::ThisServerOnly => t!("fix.this_server_only").into(),
             Fix::UsePort(port) => t!("fix.use_port", port = port).into(),
         }
     }
@@ -1257,10 +1318,24 @@ impl ConnectionDialog {
             }))
     }
 
+    /// What to know of the server that Test Connection reached.
+    fn status_warning(&self, cx: &App) -> Option<AnyElement> {
+        match &self.status {
+            Status::Connected(_, Some(warning)) => Some(ui::message::plain(
+                "dialog-warning",
+                Tone::Warn,
+                warning.clone(),
+                cx,
+            )),
+            _ => None,
+        }
+    }
+
     /// The result of Test Connection or Save, under the fields of every tab.
     fn status_message(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (tone, text, hint) = match &self.status {
             Status::Idle => return None,
+            Status::Connected(text, _) => (Tone::Ok, text.clone(), None),
             Status::Working(text) => (Tone::Info, text.clone(), None),
             Status::Shown(tone, text, hint) => (*tone, text.clone(), hint.clone()),
         };
@@ -1295,6 +1370,14 @@ fn folder_choice(folder: Option<FolderId>) -> FolderChoice<'static> {
     match folder {
         Some(id) => FolderChoice::Id(id),
         None => FolderChoice::Top,
+    }
+}
+
+/// An address has a password in it, and the host goes to the file as it is typed.
+fn refuse_address(host: Option<&str>, field: Field) -> Result<(), Problem> {
+    match host.is_some_and(|host| host.contains("://") || host.contains('@')) {
+        true => Err(Problem::new(t!("connection.whole_address"), Some(field))),
+        false => Ok(()),
     }
 }
 
@@ -1426,7 +1509,8 @@ impl Render for ConnectionDialog {
             Page::Ssh => self.ssh_page(working, cx),
             Page::Tls => self.tls_page(working, cx),
         }
-        .children(self.status_message(cx));
+        .children(self.status_message(cx))
+        .children(self.status_warning(cx));
         // A low window scrolls the fields; the buttons stay.
         let body = div()
             .id("connection-dialog-body")
@@ -1504,6 +1588,7 @@ mod tests {
     #[test]
     fn every_field_opens_its_tab() {
         assert_eq!(Field::Host.page(), Page::General);
+        assert_eq!(Field::LoginDatabase.page(), Page::General);
         assert_eq!(Field::Passphrase.page(), Page::Ssh);
         assert_eq!(Field::TlsMode.page(), Page::Tls);
     }

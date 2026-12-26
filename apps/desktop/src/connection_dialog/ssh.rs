@@ -16,7 +16,9 @@ use qd_store::PasswordStorage;
 use rust_i18n::t;
 use secrecy::SecretString;
 
-use super::{ConnectionDialog, Field, FormSecret, Pick, Problem, SecretKind, parse_port};
+use super::{
+    ConnectionDialog, Field, FormSecret, Pick, Problem, SecretKind, parse_port, refuse_address,
+};
 use crate::bridge::EngineBridge;
 use crate::connect;
 use crate::dialog;
@@ -301,6 +303,7 @@ impl ConnectionDialog {
             };
             return Err(Problem::new(text, Some(field(Field::SshHost))));
         }
+        refuse_address(Some(&host), field(Field::SshHost))?;
         let port = self.text(&fields.port, cx);
         let port = match port.as_str() {
             "" => None,

@@ -193,6 +193,45 @@ pub fn path_of(text: &str) -> Vec<String> {
     text.trim().split('.').map(str::to_owned).collect()
 }
 
+/// The ends `is between` leaves out. Its menu item takes both; a filter typed by hand can leave out
+/// one, `>= 1` and `< 5`, and keeps it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    pub low: bool,
+    pub high: bool,
+}
+
+impl LeftOut {
+    pub fn of(range: &Range) -> Self {
+        Self {
+            low: range.gt.is_some(),
+            high: range.lt.is_some(),
+        }
+    }
+
+    pub fn range(self, low: String, high: String) -> Range {
+        let mut range = Range::default();
+        match self.low {
+            true => range.gt = Some(low),
+            false => range.gte = Some(low),
+        }
+        match self.high {
+            true => range.lt = Some(high),
+            false => range.lte = Some(high),
+        }
+        range
+    }
+
+    pub fn note(self) -> Cow<'static, str> {
+        match (self.low, self.high) {
+            (false, false) => t!("filter.both_ends"),
+            (true, false) => t!("filter.first_left_out"),
+            (false, true) => t!("filter.second_left_out"),
+            (true, true) => t!("filter.both_left_out"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
     Equals,
@@ -296,7 +335,12 @@ pub struct Problem {
 
 /// The condition the box makes: the values are checked against the key's kind first, as the server
 /// finds no point for a value of another kind and says nothing.
-pub fn condition(key: &Key, op: Op, texts: &[&str]) -> Result<Condition, Problem> {
+pub fn condition(
+    key: &Key,
+    op: Op,
+    texts: &[&str],
+    left_out: LeftOut,
+) -> Result<Condition, Problem> {
     let wanted = match op.values() {
         Values::None => 0,
         Values::One => 1,
@@ -353,11 +397,7 @@ pub fn condition(key: &Key, op: Op, texts: &[&str]) -> Result<Condition, Problem
             lte: Some(one()),
             ..Range::default()
         }),
-        Op::Between => range(Range {
-            gte: Some(one()),
-            lte: Some(values[1].clone()),
-            ..Range::default()
-        }),
+        Op::Between => range(left_out.range(one(), values[1].clone())),
         Op::True => FilterOp::Equals("true".into()),
         Op::False => FilterOp::Equals("false".into()),
         Op::Empty => FilterOp::Empty,
@@ -380,8 +420,8 @@ fn over(kind: Option<ValueKind>, low: &str, high: &str) -> bool {
     }
 }
 
-/// The comparison and the values a condition shows with in its box. A range the form does not
-/// make itself, `> 1` and `< 5` read from JSON, is `is between` its two ends.
+/// The comparison and the values a condition shows with in its box; [`LeftOut::of`] has the ends of
+/// a range.
 pub fn op_of(condition: &Condition, array: bool) -> (Op, Vec<String>) {
     let bool_key = matches!(
         condition.key,
@@ -413,8 +453,8 @@ pub fn op_of(condition: &Condition, array: bool) -> (Op, Vec<String>) {
         FilterOp::Empty => (Op::Empty, vec![]),
         FilterOp::NotEmpty => (Op::NotEmpty, vec![]),
         FilterOp::Range(range) => {
-            let low = range.gte.clone().or_else(|| range.gt.clone());
-            let high = range.lte.clone().or_else(|| range.lt.clone());
+            let low = range.gt.clone().or_else(|| range.gte.clone());
+            let high = range.lt.clone().or_else(|| range.lte.clone());
             match (low, high) {
                 (Some(low), Some(high)) => (Op::Between, vec![low, high]),
                 (Some(low), None) if range.gt.is_some() => (Op::Greater, vec![low]),
@@ -505,11 +545,13 @@ pub fn chip(condition: &Condition, array: bool, text: TextMatch) -> String {
 }
 
 /// The line under the fields that says what the comparison finds, when it is not plain.
-pub fn note(key: &Key, op: Op, text: TextMatch, first: &str) -> Option<String> {
+pub fn note(key: &Key, op: Op, left_out: LeftOut, text: TextMatch, first: &str) -> Option<String> {
     let name = key.name();
     Some(match (op, key.kind()) {
-        (Op::Between, Some(ValueKind::Datetime)) => t!("point_filter.both_ends_date").into(),
-        (Op::Between, _) => t!("filter.both_ends").into(),
+        (Op::Between, Some(ValueKind::Datetime)) => {
+            format!("{} {}", left_out.note(), t!("point_filter.date_note"))
+        }
+        (Op::Between, _) => left_out.note().into(),
         (Op::Contains, _) => match text {
             TextMatch::Words => t!("point_filter.words_note").into(),
             TextMatch::Letters => t!("point_filter.letters_note").into(),
@@ -542,6 +584,10 @@ mod tests {
 
     fn text_key(name: &str) -> Key {
         Key::payload(vec![name.into()], ValueKind::Text, false)
+    }
+
+    fn condition(key: &Key, op: Op, texts: &[&str]) -> Result<Condition, Problem> {
+        super::condition(key, op, texts, LeftOut::default())
     }
 
     #[test]
@@ -780,6 +826,11 @@ mod tests {
             op_of(&read, false),
             (Op::Between, vec!["1".to_owned(), "5".to_owned()])
         );
+        let FilterOp::Range(range) = &read.op else {
+            unreachable!()
+        };
+        let again = super::condition(&price, Op::Between, &["1", "5"], LeftOut::of(range));
+        assert_eq!(again, Ok(read.clone()), "its ends stay left out");
         assert_eq!(chip(&read, false, TextMatch::Words), "price > 1 and < 5");
     }
 

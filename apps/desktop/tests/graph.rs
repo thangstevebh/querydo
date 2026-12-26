@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ElementId, Entity, Modifiers, MouseButton, Pixels,
-    Point, TestAppContext, VisualTestContext, Window, point, px, size,
+    Point, Size, TestAppContext, VisualTestContext, Window, point, px, size,
 };
 use qd_core::PointId;
 use qd_desktop::collection_tab::CollectionView;
@@ -1234,8 +1234,8 @@ async fn labels_and_the_tip_move_with_their_dots_in_the_same_frame(cx: &mut Test
     });
 }
 
-/// In a narrow window a picker of the strip wraps with its name, and a note too long for the chart
-/// ends inside it, cut short, instead of running under the panel.
+/// In a narrow window a picker of the strip wraps with its name, and the notes by Find go on to
+/// further lines, whole, instead of being cut or running under the panel.
 #[gpui_kit::test]
 async fn a_narrow_window_keeps_names_by_their_pickers_and_notes_inside(cx: &mut TestAppContext) {
     let server = Server::with(1200);
@@ -1246,6 +1246,10 @@ async fn a_narrow_window_keeps_names_by_their_pickers_and_notes_inside(cx: &mut 
     click(cx, window, "graph-links-tree");
     placed(cx, window, "the tree").await;
     click(cx, window, "graph-group-other-eye");
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(1900.), px(760.)));
+    let one_line = check(cx, window, |window, _| {
+        NOTES.map(|note| window.find(note).bounds().size)
+    });
     VisualTestContext::from_window(window, cx).simulate_resize(size(px(1200.), px(760.)));
     act(cx, window, |window, _| {
         let strip = window.find("map-controls").bounds();
@@ -1256,19 +1260,53 @@ async fn a_narrow_window_keeps_names_by_their_pickers_and_notes_inside(cx: &mut 
             picker.origin.x - strip.origin.x > px(40.),
             "Label goes down with its picker"
         );
-        let chart = window.find("map-chart").bounds();
         assert!(shows(window, "graph-tree-note") && shows(window, "graph-hidden-note"));
-        for note in ["graph-tree-note", "graph-hidden-note"] {
-            let bounds = window.find(note).bounds();
-            assert!(
-                bounds.origin.x + bounds.size.width <= chart.origin.x + chart.size.width,
-                "{note}"
-            );
-        }
+        notes_are_whole(window, "graph-find", one_line);
         assert_eq!(
             label(window, "graph-hidden-note"),
             "Hidden: Other · 8 of 100 points",
             "the whole note for a screen reader"
         );
     });
+    click(cx, window, "value-close");
+    click(cx, window, "graph-find");
+    act(cx, window, |window, cx| {
+        type_text(window, "p1105", cx);
+        window.render_frame(cx);
+    });
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(700.)));
+    act(cx, window, |window, _| {
+        assert!(shows(window, "map-find-count"));
+        notes_are_whole(window, "map-find", one_line);
+    });
+}
+
+const NOTES: [&str; 2] = ["graph-tree-note", "graph-hidden-note"];
+
+/// Inside the chart, clear of `find`, and on one line when the chart has the width for it.
+fn notes_are_whole(window: &Window, find: &'static str, one_line: [Size<Pixels>; 2]) {
+    let chart = window.find("map-chart").bounds();
+    let find = window.find(find).bounds();
+    for (note, one_line) in NOTES.into_iter().zip(one_line) {
+        let bounds = window.find(note).bounds();
+        assert!(
+            bounds.origin.x >= chart.origin.x
+                && bounds.origin.x + bounds.size.width <= chart.origin.x + chart.size.width,
+            "{note} is inside: {bounds:?}, {chart:?}"
+        );
+        assert!(
+            bounds.origin.x >= find.origin.x + find.size.width
+                || bounds.origin.y >= find.origin.y + find.size.height,
+            "{note} is clear of Find: {bounds:?}, {find:?}"
+        );
+        let lines = if one_line.width + px(20.) <= chart.size.width {
+            1.
+        } else {
+            2.
+        };
+        assert!(
+            bounds.size.height <= one_line.height * lines + px(1.),
+            "{note} is on {lines} lines at most: {bounds:?}, {one_line:?} on one line"
+        );
+    }
 }

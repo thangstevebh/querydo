@@ -6,7 +6,7 @@
 set -eu
 
 forward() {
-    for port in 55432 53306 53307 51433 56333 56334 52222; do
+    for port in 55432 53306 53307 51433 56333 56334 57017 52222; do
         socat "TCP-LISTEN:$port,bind=127.0.0.1,fork,reuseaddr" \
             "TCP:host.docker.internal:$port" &
     done

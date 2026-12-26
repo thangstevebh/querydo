@@ -13,6 +13,7 @@
 - [Import, export, copy](#import-export-copy)
 - [Format](#format)
 - [Qdrant](#qdrant)
+- [MongoDB](#mongodb)
 - [Exit codes](#exit-codes)
 
 ## Run SQL
@@ -34,6 +35,7 @@ The URL for each database:
 | SQL Server | `sqlserver://ann@localhost:1433/shop` |
 | SQLite | `sqlite:///Users/ann/shop.db` |
 | Qdrant | `qdrant://localhost:6333` |
+| MongoDB | `mongodb://ann@localhost:27017/shop`, `mongodb+srv://ann@cluster.example.com/shop` |
 
 Rows go to standard output. The line after them, such as `(3 rows, 12 ms)`, goes to standard error, so pipes and files stay clean; `-q` leaves it out.
 
@@ -95,6 +97,7 @@ TLS is set in the URL, with the names each database uses:
 | MySQL, MariaDB | `ssl_mode`, `ssl_ca`, `ssl_cert`, `ssl_key` |
 | SQL Server | `encrypt`, `trustServerCertificate`, `trustServerCertificateCA` |
 | Qdrant | `sslmode`, `sslrootcert` |
+| MongoDB | `tls`, `tlsCAFile`, `tlsCertificateKeyFile`, `tlsAllowInvalidCertificates`, `tlsAllowInvalidHostnames` |
 
 A URL that names no mode connects without TLS to this computer, and checks the certificate and the host name everywhere else.
 
@@ -179,6 +182,24 @@ qd points products --conn vectors --like 42     # the 20 points most similar to 
 ```
 
 `--vectors` adds the vectors, in every format but the table. Qdrant is only read. Its API key goes where a password does.
+
+## MongoDB
+
+```sh
+qd conn add shop --url 'mongodb://ann@db.example.com/shop'
+qd schema --conn shop                           # the databases
+qd schema --conn shop shop                      # the collections and views of one
+qd schema --conn shop shop.orders               # its indexes, and about how many documents it has
+qd documents shop.orders --conn shop --filter '{status: "paid", total: {$gt: 100}}' --sort placed_at --desc --limit 100
+qd documents shop.orders --conn shop --pipeline '[{$group: {_id: "$status", n: {$sum: 1}}}]'
+qd documents shop.orders --conn shop -o orders.jsonl.gz
+```
+
+- Filters and pipelines are written as in `mongosh`: `ObjectId("…")`, `ISODate("…")`, `NumberDecimal("…")`, keys without quotes. Put them between single quotes, because between double quotes the shell replaces `$gt`. A mistake is shown at its place, and nothing is sent.
+- `-f FILE` reads the pipeline from a file, and `--to-stage 2` runs its first two stages only.
+- JSON and JSON Lines hold whole documents, written as `mongoexport` writes them, so `mongoimport` can load them again. In a table, CSV and TSV each key is a column; `--columns _id,total,address.city` chooses them.
+- `qd` only reads MongoDB: `$out` and `$merge` are refused. The app can edit documents over a connection saved here; `--read-only` with `qd conn add` or `qd conn edit` stops that too.
+- Tested with MongoDB 7.0 and newer. Servers from 4.4 on are read too, with a warning. The login is by password or by client certificate; not yet with AWS, OIDC, LDAP or Kerberos.
 
 ## Exit codes
 

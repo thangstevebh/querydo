@@ -150,6 +150,7 @@ shortcuts:
   edit_cell: Edit Cell
   set_null: Set to NULL
   undo_edit: Undo Cell Edit
+  choose_kind: Change the Type of a Value
   add_row: Add Row
   duplicate_row: Duplicate Row
   delete_row: Delete Row, Restore Row
@@ -225,6 +226,16 @@ toolbar:
 connection:
   title: Connections
   none_yet: No connections yet.
+  unreadable:
+    title: The saved connections cannot be read.
+    broken: "%{file}, line %{line}, column %{column}: %{reason}"
+    newer: "%{file} was written by a newer querydo. This one cannot read it."
+    skipped_one: 1 connection cannot be read.
+    skipped_some: "%{count} connections cannot be read. The first:"
+    entry_one: 1 entry cannot be read.
+    entries_some: "%{count} entries cannot be read. The first:"
+    where: "%{file}, %{entry}"
+    retry: Retry
   new: New Connection
   edit: Edit Connection
   page:
@@ -239,6 +250,9 @@ connection:
     user: User
     password: Password
     api_key: API key
+    login_database: Login database
+    dns: Find the servers through DNS (mongodb+srv)
+    this_server: Connect to this server only
     file: File
     folder: Folder
     environment: Environment
@@ -274,10 +288,15 @@ connection:
     api_key_linux: Saved in the keyring. Leave empty if the server needs none.
     keep_api_key_linux: Leave empty to keep the API key in the keyring.
     keep_password_linux: Leave empty to keep the password in the keyring.
+    several_servers: Several servers of one replica set. querydo connects to the first one that answers, then to the primary it names.
+    this_server: Reads from this server even when it is not the primary. Its data can be a little behind.
+    database_in_tree: Opens in the tree when you connect. Can be left empty.
+    login_database: Where this user was created. Usually admin.
     file_exists: The file must already exist.
     environment: Shown on tabs and in the toolbar.
     read_only: Blocks writes from querydo. A read-only database account is still safer.
     read_only_not_told: "querydo blocks statements that write. %{database} is not told, so a read-only login is the real guard."
+    read_only_role: "Blocks writes from querydo. It does not replace a %{database} user with the read role."
     only_reads: "querydo only reads from %{database}. It has no command that writes."
     exact_floats: "Each new query that returns rows takes one more round trip to the server. Off: FLOAT columns show 6 digits, as the server sends them."
     seen_from: As seen from %{ssh}.
@@ -317,12 +336,21 @@ connection:
   connected_through: Connected to %{product} %{version} through %{ssh} in %{ms} ms.
   tls_verified: "%{version}, certificate verified."
   tls_not_checked: "%{version}, certificate not checked."
+  untested: "querydo is tested with %{product} %{oldest} and newer. Reading from %{version} should work, but it is not in the tests."
+  primary_unreachable: the server named %{primary} as the primary, and that address cannot be reached from here
   not_connected: "Could not connect: %{reason}."
   not_saved: "Could not connect: %{reason}. Nothing was saved."
   save_failed: "Could not save: %{reason}."
   need_name: Enter a name.
   need_file: Choose a file.
   bad_port: The port is a number from 1 to 65535.
+  need_user: Enter the user this password is for.
+  one_dns_name: Enter one host name without a port. DNS names the servers.
+  address_in_host: Enter host names, not a whole address.
+  whole_address: Enter a host name, not a whole address.
+  address_password: "The address cannot be read. In a password, write / as %2F, ? as %3F and # as %23."
+  filled: Filled in from the address you pasted.
+  filled_left_out: "Filled in from the address you pasted. Left out, because they do not change reading: %{options}."
   need_ssh_host: Enter the SSH host.
   need_ssh_user: Enter the SSH user.
   need_jump_host: Enter the jump host.
@@ -364,6 +392,7 @@ tls:
   client_cert: Client cert
   client_key: Client key
   client_hint: Only when the server asks for a client certificate.
+  client_logs_in: With User and Password empty, the certificate also logs you in (X.509).
   no_client: Not available for %{database}.
 
 fix:
@@ -405,6 +434,8 @@ fix:
   choose_ca: Choose CA File…
   use_verify_ca: Use Verify CA
   use_port: Use %{port}
+  edit_login_database: Edit Login Database
+  this_server_only: Connect to This Server Only
 
 host_key:
   title: Trust %{host}?
@@ -427,6 +458,7 @@ menu:
   sort_by_size: Sort by Size
   open_table: Open Table
   open_collection: Open Collection
+  open_pipeline: Open Pipeline
   no_sql: "%{database} has no SQL. Open a collection to read it."
   open_properties: Open Properties
   open_relation: Open %{relation}
@@ -435,6 +467,7 @@ menu:
   copy_name: Copy Name
   import_csv: Import CSV…
   export_table: Export Table…
+  export_collection: Export Collection…
   export_tables: Export Tables…
   copy_table: Copy Table To…
   copy_tables: Copy Tables To…
@@ -478,6 +511,12 @@ tree:
   payload_indexes: Payload Indexes
   vector_sparse: sparse
   vector_many: "many × %{size}"
+  system: system
+  time_series: time series
+  view: view
+  view_on: view on %{name}
+  no_databases: No databases.
+  no_indexes: No indexes.
   no_collections: No collections.
   no_vectors: No vectors.
   no_payload_indexes: No payload indexes.
@@ -499,6 +538,10 @@ tree:
   queries_unreadable: "Could not read the saved queries: %{reason}"
   searching_loaded_one: Searching loaded schemas only. 1 schema is not loaded yet.
   searching_loaded_some: Searching loaded schemas only. %{count} schemas are not loaded yet.
+  searching_databases: Searching loaded databases only.
+  searching_databases_one: Searching loaded databases only. 1 database is not loaded yet.
+  searching_databases_some: Searching loaded databases only. %{count} databases are not loaded yet.
+  searching_both_some: Searching loaded schemas and databases only. %{count} are not loaded yet.
   no_match: No loaded table, view or column matches.
   no_connections: No connections.
   new_folder: New Folder
@@ -677,6 +720,39 @@ follow:
   unread_row: Run the query again to read the row first.
   back_tip: "Back to %{tab}"
 
+link:
+  follow: Follow Link
+  choose: Follow Link…
+  is_null: The value is NULL, so no document matches.
+  no_ids: The array holds no id.
+  too_many: "The array holds %{ids} ids. querydo follows at most %{most}."
+  not_an_id: No _id can hold this value.
+  no_column: Show the key as a column to follow it.
+  changed: The stages changed the documents, so this key may hold something else.
+  gone: "%{collection} no longer exists. Choose another collection."
+  title: "Where does %{key} point?"
+  filter: Filter
+  collections_of: "Collections of %{database}"
+  databases: Databases
+  near: name matches
+  hint: "querydo looks for this value in _id, and remembers the collection for %{name}."
+  hint_key: "querydo looks for the values of this key in _id, and remembers the collection for %{name}."
+  hint_many: "querydo looks for these values in _id, and remembers the collection for %{name}."
+  other_database: Other Database…
+  show_collections: Show Collections
+  open: Open
+  save: Save
+  reading: Reading the names…
+  none: No collections here.
+  nothing: 'No names match "%{text}".'
+  failed: "Could not save the link: %{reason}"
+  links_to: "Links to %{collection}"
+  change: Change…
+  remove: Remove Link
+  not_there: "No document in %{collection} has this _id."
+  none_there: "No document in %{collection} has one of these _ids."
+  may_differ: "The link from %{key} may point to another collection."
+
 table:
   load: Load
   not_loaded: "%{relation} is not loaded."
@@ -724,6 +800,137 @@ collection:
     dense: dense
     sparse: sparse
     multi: multivector
+
+documents:
+  waiting: Waiting for the first documents.
+  none: This collection has no documents.
+  cancelled_note: querydo closed the connection, so the server stops too.
+  cancelled_shown: Cancelled after %{time}. The grid shows the documents read before.
+  dropped: The server dropped this result after 10 minutes without scrolling. The %{documents} loaded documents stay here.
+  loaded: "%{documents} documents loaded"
+  loaded_more: "%{documents} documents loaded · scroll for more"
+  loaded_of_more: "%{documents} of about %{about} documents loaded · scroll for more"
+  loaded_of_counted: "%{documents} of %{all} documents loaded · scroll for more"
+  one: 1 document
+  count: "%{documents} documents"
+  cancelled: "%{documents} documents · cancelled"
+  capped: "%{documents} documents · memory limit reached"
+  capped_of: "%{documents} of %{all} documents · memory limit reached"
+  closed: "%{documents} documents · closed"
+  cap_session: Stopped at this tab's 256 MB memory limit, with %{documents} documents loaded.
+  cap_app: Stopped at querydo's 1 GB memory limit, shared by all tabs, with %{documents} documents loaded. Close result tabs you no longer need, then run again.
+  cap_shared: Data and Pipeline share this limit.
+  cap_filter: Add a filter to read fewer documents.
+  count_all: Count
+  index: index
+  indexed: "%{kind} · index"
+  missing: This document has no %{key}.
+  "null": "%{key} is NULL."
+  no_index: "No index on %{key}: the server reads the whole collection."
+  no_index_read: "%{key} has no index, so the server reads all %{documents} documents to sort them."
+  no_index_sorts: "No index sorts by %{keys}: the server reads the whole collection."
+  no_index_sorts_read: "No index sorts by %{keys}, so the server reads all %{documents} documents to sort them."
+  no_sort: No sort can name this key.
+  remove_column: Remove Column
+  about: "About %{documents} documents"
+  about_one: About 1 document
+  average: "%{size} a document on average"
+  time_series: Time Series
+  view_on: "View on %{name}"
+  no_definition: The server tells this account only the name of the view.
+  not_listed: The server does not list this collection.
+  read_only_not_listed: "Read-only: the server does not list this collection"
+  several_keys: "%{column} holds several keys. Edit them in the panel."
+  kind: "Type: %{kind}"
+  at_line: "Line %{line}: %{message}"
+  no_value: nothing
+  changed_by_others: "Someone changed this from %{before} to %{now}. Yours: %{yours}."
+  changed_one: 1 document changed
+  changed: "%{documents} documents changed"
+  review_one: "1 command on **%{place}**."
+  review_together: "%{count} commands on **%{place}**, in one transaction: all of them are saved, or none."
+  review_in_turn: "%{count} commands on **%{place}**, one after another."
+  reads_one: querydo first reads the document again; if it changed, nothing is saved.
+  reads: "querydo first reads the %{documents} documents again; if one changed, nothing is saved."
+  no_transactions: This server has no transactions. If it refuses one command, the ones before it stay saved.
+  production: "This writes to %{environment} at once. %{database} has no Commit or Rollback to press afterwards."
+  save_production: "Save to %{environment}"
+  run_one: Run 1 Command
+  run: "Run %{count} Commands"
+  new_one: 1 new document
+  new: "%{documents} new documents"
+  to_delete_one: 1 document to delete
+  to_delete: "%{documents} documents to delete"
+  too_many: "%{documents} documents to delete. One save deletes up to %{most}."
+  deleted_one: 1 document deleted
+  deleted: "%{documents} documents deleted"
+  saved: "Saved %{table} in %{time}: %{done}."
+  shows_stored: The grid shows what the server stored.
+  outside_it: It does not match the filter, so it leaves the grid at the next load.
+  outside_one: 1 new document does not match the filter, so it leaves the grid at the next load.
+  outside: "%{documents} new documents do not match the filter, so they leave the grid at the next load."
+  not_connected: Not connected, so nothing was saved. Your edits are kept.
+  read_again_button: Read Again
+  check_again: Check Again
+  read_again: "Row %{row} is as the server has it now. Your edits are kept."
+  read_again_same: "Row %{row} is as the server has it now, which is what you typed. Nothing is left to save there."
+  read_again_lost: "Row %{row} is as the server has it now. Your edits of %{keys} can't be made in it any more."
+  read_again_to_delete: "Row %{row} is as the server has it now. It is still marked to delete."
+  read_again_gone: "Row %{row} was deleted by someone else. Your edits are kept."
+  remove_key: Remove Key
+  edit_value: Edit Value
+  revert: Revert
+  add_key: Add Key
+  add_key_after: Add Key After
+  new_key_name: key
+  new_key_value: value
+  key_unnamed: Type a name for the key.
+  key_there: "There is a key %{key} in this object already."
+  changes_one: 1 change
+  changes: "%{changes} changes"
+  unsaved_title_one: Save changes to 1 document of %{table}?
+  unsaved_title: Save changes to %{documents} documents of %{table}?
+  unsaved_again: Reading the documents again replaces them. Unsaved edits are lost.
+  unsaved_close: Unsaved edits are lost when the tab closes.
+  quit_row_one: 1 document not saved
+  quit_row: "%{documents} documents not saved"
+  column:
+    name: Name
+    keys: Keys
+    unique: Unique
+    options: Options
+    size: Size
+
+pipeline:
+  pipeline: Pipeline
+  title: PIPELINE
+  stages_none: No stages
+  stages_one: 1 stage
+  stages: "%{count} stages"
+  run_to_stage: Run to Stage
+  to_cursor: Run to Stage runs up to the stage at the cursor.
+  no_stage: Put the cursor in a stage to run up to it.
+  run_first: Run stage 1 and show what comes out.
+  run_upto: "Run stages 1–%{to} and show what comes out."
+  after: "Documents after stage %{sent} of %{of}, %{stage}."
+  after_short: "After stage %{sent} of %{of}, %{stage}."
+  not_run_one: "Stage %{from} did not run."
+  not_run_two: "Stages %{from} and %{to} did not run."
+  not_run_more: "Stages %{from}–%{to} did not run."
+  results: Results appear here.
+  not_run: "Run %{run} runs every stage. Run to Stage %{to_stage} stops at the cursor."
+  none: No documents came out of these stages.
+  no_sort: Sort with a stage.
+  no_filter: Filter with a stage.
+  cap_stage: Add a stage that keeps fewer documents.
+  unknown: "querydo does not know %{stage}."
+  unknown_unsent: "querydo does not know %{stage}, so it was not sent."
+  near: "Did you mean %{stage}?"
+  use_stage: Use %{stage}
+  start: Start from Filter
+  start_tip: Put the filter and the sort of Data before the stages.
+  start_off: The filter of Data cannot be read.
+  refused: "%{database} refused the pipeline: %{reason}"
 
 similar:
   find: Find Similar Points
@@ -886,6 +1093,7 @@ result:
   continue: Continue from Statement %{number}
   copy: Copy
   copy_headers: Copy with Headers
+  copy_for: "Copy for %{shell}"
 
 messages:
   connected: Connected to %{name}.
@@ -904,6 +1112,7 @@ status:
   not_connected: Not connected
   connecting: Connecting…
   connected: Connected
+  untested: not in querydo's tests
   read_only: Read-only
   plain_text: "Plain text: file over 1 MB"
   open_failed: "Could not open %{name}: %{reason}."
@@ -932,6 +1141,7 @@ suggest:
   connecting: "Keywords only while connecting to %{name}…"
   connect_failed: "Couldn't connect to %{name}: %{reason}"
   keys_after_read: The keys are known once points are read.
+  keys_after_documents: The keys are known once documents are read.
   loading_names: Loading names…
   loading_tables: Loading tables of %{of}…
   loading_columns: Loading columns of %{of}…
@@ -982,8 +1192,14 @@ history:
   no_filter: No filter.
   sort_ascending: sort %{key} ascending
   sort_descending: sort %{key} descending
+  sort: sort %{keys}
+  ascending: "%{key} ascending"
+  descending: "%{key} descending"
+  to_stage: to stage %{stage}
   points: "%{points} points · %{time}"
   one_point: "1 point · %{time}"
+  documents: "%{documents} documents · %{time}"
+  one_document: "1 document · %{time}"
   script: Script
   rows: "%{rows} rows · %{time}"
   one_row: "1 row · %{time}"
@@ -1137,10 +1353,13 @@ reconnect:
   run: "You disconnected from **%{name}**. Run connects again, then runs the statement."
   run_script: "You disconnected from **%{name}**. Run Script connects again, then runs the script."
   read: "You disconnected from **%{name}**. Run connects again, then reads the collection."
+  stages: "You disconnected from **%{name}**. Run connects again, then runs the pipeline."
   save: "You disconnected from **%{name}**. Save connects again, then shows the statements that save your edits."
+  names: "You disconnected from **%{name}**. Connect again to list its collections."
   connect_run: Connect and Run
   connect_run_script: Connect and Run Script
   connect_save: Connect and Save
+  connect_names: Connect
 
 environments:
   title: Environments
@@ -1359,16 +1578,22 @@ export:
   exporting: Exporting to %{file}
   exporting_rows: Exporting to %{file} · %{rows} rows · %{size}
   exporting_points: Exporting to %{file} · %{points} points · %{size}
+  exporting_documents: Exporting to %{file} · %{documents} documents · %{size}
   of_rows: "%{done} of %{total} rows · %{size}"
   of_points: "%{done} of %{total} points · %{size}"
+  of_documents: "%{done} of %{total} documents · %{size}"
   done: Exported %{rows} rows (%{size}) to %{file} in %{time}.
   done_one: Exported 1 row (%{size}) to %{file} in %{time}.
   done_points: Exported %{points} points (%{size}) to %{file} in %{time}.
   done_point: Exported 1 point (%{size}) to %{file} in %{time}.
+  done_documents: Exported %{documents} documents (%{size}) to %{file} in %{time}.
+  done_document: Exported 1 document (%{size}) to %{file} in %{time}.
   cancelled: Export cancelled after %{rows} rows (%{size}). %{nothing}
   cancelled_one: Export cancelled after 1 row (%{size}). %{nothing}
   cancelled_points: Export cancelled after %{points} points (%{size}). %{nothing}
   cancelled_point: Export cancelled after 1 point (%{size}). %{nothing}
+  cancelled_documents: Export cancelled after %{documents} documents (%{size}). %{nothing}
+  cancelled_document: Export cancelled after 1 document (%{size}). %{nothing}
   cancelled_none: Export cancelled. %{nothing}
   failed: "Export failed: %{reason} %{nothing}"
   not_written: "%{file} was not written."
@@ -1414,6 +1639,31 @@ export_points:
   left_out_one: 1 point has no number in **%{key}**, so the file leaves it out. Clear the sort to export it too.
   left_out_date: "%{points} points have no date in **%{key}**, so the file leaves them out. Clear the sort to export them too."
   left_out_one_date: 1 point has no date in **%{key}**, so the file leaves it out. Clear the sort to export it too.
+
+export_documents:
+  title: Export Collection
+  subtitle_selection: "%{documents} selected documents of %{of}"
+  documents: Documents
+  every: Every document of the collection, not only the %{documents} selected
+  every_filter: Every document of this filter, not only the %{documents} selected
+  every_pipeline: Every document the pipeline gives, not only the %{documents} selected
+  whole_documents: Extended JSON, as %{writes} writes it. %{reads} reads it back.
+  shown_columns: The columns shown. A key without a column goes to the last one, other keys.
+  first_columns: A column for each key of the first documents. Any other key goes to the last one, other keys.
+  memory: All %{documents} documents are loaded. querydo writes them from memory and does not read the collection again.
+  memory_one: 1 document is loaded. querydo writes it from memory and does not read the collection again.
+  piped_memory: All %{documents} documents are loaded. querydo writes them from memory; the pipeline does not run again.
+  piped_memory_one: 1 document is loaded. querydo writes it from memory; the pipeline does not run again.
+  loaded: "%{documents} documents are loaded, and the result has more."
+  loaded_one: 1 document is loaded, and the result has more.
+  again: Export reads every document of the collection again and writes it to the file. Documents may differ from what you see.
+  again_filter: Export reads every document of this filter again and writes it to the file. Documents may differ from what you see.
+  again_pipeline: Export runs the pipeline again and writes every document it gives to the file. Documents may differ from what you see.
+  after: The file has the documents after stage %{stage} of %{of}, %{name}.
+  whole: Export reads every document of the collection, without a filter, and writes it to the file.
+  deleted: The connection was deleted, so querydo can't read the other documents. Export writes the %{documents} documents loaded.
+  deleted_one: The connection was deleted, so querydo can't read the other documents. Export writes the 1 document loaded.
+  selection: querydo writes the %{documents} selected documents from memory, in the order they show.
 
 export_tables:
   title: Export Tables
@@ -1679,10 +1929,15 @@ toast:
   copied_row: Copied 1 row.
   copied_cell: Copied 1 cell.
   copied_cells: "Copied %{cells} cells."
+  copied_nothing: "Nothing was copied: these documents do not have the key."
   copied_figure: "Copied %{figure}"
   copied_name: Copied the name.
   copied_json: Copied the JSON.
+  copied_filter: Copied the filter.
+  copied_pipeline: Copied the pipeline.
+  copied_definition: Copied the definition.
   copied_statement: Copied the statement.
+  copied_path: Copied the path.
   copied_value: Copied the value.
   copied_values: "Copied %{count} values."
   copied_one_value: Copied 1 value.
@@ -1726,6 +1981,9 @@ filter:
   high: Second value
   op: Comparison
   both_ends: Both ends included.
+  first_left_out: The first value is not included.
+  second_left_out: The second value is not included.
+  both_left_out: The first and the second value are not included.
   both_ends_zoned: "Both ends included. Times are in %{offset}, as the values."
   equals: equals
   not_equals: does not equal
@@ -1777,7 +2035,6 @@ point_filter:
   letters_note: The same letters, with the same capitals.
   without_key: Includes points without %{key}.
   has_note: Finds points where one of the values is %{value}.
-  both_ends_date: Both ends included. A date alone means 00:00 UTC.
   date_note: A date alone means 00:00 UTC.
   chip_equals: "%{key} = %{value}"
   chip_not_equals: "%{key} != %{value}"
@@ -1826,6 +2083,18 @@ point_filter:
   left_out_date: "%{points} points have no date in %{key}. Sorted by it, they are not in the list."
   left_out_one_date: 1 point has no date in %{key}. Sorted by it, it is not in the list.
   ties: Stopped after %{most} points with the same %{key}. Add a condition to read the others.
+
+document_filter:
+  missing: is missing
+  null_or_missing: is NULL or missing
+  not_missing: is not missing
+  without_key: Includes documents without %{key}.
+  any_note: "5 is a number, '5' is text."
+  not_read: The text of the filter cannot be read. Correct it first.
+  no_key: No filter can name this key.
+  no_match: No documents match this filter.
+  compares_text: "%{key} holds %{kind} values here, and the filter compares it with text."
+  use_kind: Use %{kind}
 
 date_picker:
   form_date: "Not a date: write it as YYYY-MM-DD."
@@ -1925,8 +2194,20 @@ value:
   row_json: A row shows as JSON.
   select: Select a cell or a row to see its value.
   select_hint: A row picked on its number shows as JSON. Several rows show no value.
+  select_point: Select a point to see its values.
   text: Text
   json: JSON
+  tree: Tree
+  show_more: "Show %{next} more of %{rest}"
+  copy_value: Copy Value
+  copy_path: Copy Path
+  show_column: "Show %{key} as Column"
+  is_column: It is a column already.
+  no_column: A key inside an array of arrays has no column.
+  copy_json_note: Copy writes Extended JSON.
+  row_changed: "%{row}, changed"
+  row_added: "%{row}, added"
+  row_removed: "%{row}, removed"
   hex: Hex
   wrap: Wrap
   not_json: The value is not JSON.

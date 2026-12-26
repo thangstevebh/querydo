@@ -11,12 +11,12 @@ use gpui_kit::component::input::{InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qd_core::{Condition, TextMatch, ValueKind};
+use qd_core::{Condition, FilterOp, TextMatch, ValueKind};
 use rust_i18n::t;
 
 use crate::dialog::{self, Confirm, Dismiss};
 use crate::filter_box::WIDTH;
-use crate::point_filter::{self, Guess, Key, Op, Values};
+use crate::point_filter::{self, Guess, Key, LeftOut, Op, Values};
 use crate::theme::{HIT_LG, ICON_SM, TEXT, TEXT_SM, TEXT_XS, code_font, color, tokens};
 use crate::ui::button::{Look, off, regular};
 use crate::ui::menu::{Menu, MenuItem, MenuState};
@@ -83,6 +83,8 @@ pub struct PointFilterBox {
     /// Opened from a condition: Clear shows.
     had: bool,
     op: Op,
+    /// Of `is between`, until the comparison is chosen from the menu.
+    left_out: LeftOut,
     fields: Vec<Entity<InputState>>,
     /// The fields the focus left, or `Enter` was pressed in.
     checked: Vec<bool>,
@@ -122,6 +124,7 @@ impl PointFilterBox {
             target: Target::None,
             had: current.is_some(),
             op: Op::Equals,
+            left_out: LeftOut::default(),
             fields: Vec::new(),
             checked: Vec::new(),
             menu: None,
@@ -149,8 +152,11 @@ impl PointFilterBox {
                     _ => (Op::Equals, Vec::new()),
                 };
                 this.take_guess(guess, current, window, cx);
-                if current.is_some() {
+                if let Some(current) = current {
                     this.op = op;
+                    if let FilterOp::Range(range) = &current.op {
+                        this.left_out = LeftOut::of(range);
+                    }
                 }
                 this.set_fields(&values, window, cx);
             }
@@ -445,7 +451,8 @@ impl PointFilterBox {
         }
         let texts = self.texts(cx);
         let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
-        point_filter::condition(&key, self.op, &texts).map(|condition| (condition, key.array))
+        point_filter::condition(&key, self.op, &texts, self.left_out)
+            .map(|condition| (condition, key.array))
     }
 
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -488,6 +495,7 @@ impl PointFilterBox {
 
     fn choose_op(&mut self, op: Op, window: &mut Window, cx: &mut Context<Self>) {
         self.op = op;
+        self.left_out = LeftOut::default();
         let kept = self.texts(cx);
         self.set_fields(&kept, window, cx);
         self.focus(window, cx);
@@ -561,7 +569,8 @@ impl PointFilterBox {
             .first()
             .map(|field| field.read(cx).value().to_string())
             .unwrap_or_default();
-        point_filter::note(&key, self.op, (self.text_match)(&key), &first).map(Into::into)
+        let text = (self.text_match)(&key);
+        point_filter::note(&key, self.op, self.left_out, text, &first).map(Into::into)
     }
 
     fn key_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

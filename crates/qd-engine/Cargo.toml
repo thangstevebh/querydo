@@ -7,17 +7,19 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["postgres", "sqlite", "mysql", "sqlserver", "qdrant"]
+default = ["postgres", "sqlite", "mysql", "sqlserver", "qdrant", "mongodb"]
 postgres = ["dep:qd-driver-postgres"]
 sqlite = ["dep:qd-driver-sqlite"]
 mysql = ["dep:qd-driver-mysql"]
 sqlserver = ["dep:qd-driver-sqlserver"]
 qdrant = ["dep:qd-driver-qdrant"]
+mongodb = ["dep:qd-driver-mongodb"]
 
 [dependencies]
 futures-util.workspace = true
 qd-core.workspace = true
 qd-driver.workspace = true
+qd-driver-mongodb = { workspace = true, optional = true }
 qd-driver-mysql = { workspace = true, optional = true }
 qd-driver-postgres = { workspace = true, optional = true }
 qd-driver-qdrant = { workspace = true, optional = true }
@@ -39,7 +41,12 @@ tracing.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+bson.workspace = true
+data-encoding.workspace = true
 qd-driver = { workspace = true, features = ["testing", "conformance", "tls"] }
+qd-driver-mongodb.workspace = true
 qd-tunnel = { workspace = true, features = ["testing"] }
+ring.workspace = true
+rustls.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "test-util"] }
 tokio-rustls.workspace = true

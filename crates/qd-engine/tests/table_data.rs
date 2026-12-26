@@ -12,7 +12,7 @@ use qd_core::{
 };
 use qd_driver::testing::{FakeAnswer, FakeDriver, FakeServer};
 use qd_engine::{
-    CloseReason, Engine, ExportError, RowSink, Run, RunState, Secrets, SessionHandle,
+    CloseReason, Engine, ExportError, MemoryCap, RowSink, Run, RunState, Secrets, SessionHandle,
     SessionOptions, Settings, TransactionEnd, TransactionState,
 };
 use qd_sql::TableQuery;
@@ -53,10 +53,19 @@ fn manual() -> SessionOptions {
 }
 
 async fn open_as(kind: DbKind, options: SessionOptions, read_only: bool) -> Fake {
+    open_with(kind, options, read_only, Settings::default()).await
+}
+
+async fn open_with(
+    kind: DbKind,
+    options: SessionOptions,
+    read_only: bool,
+    settings: Settings,
+) -> Fake {
     let driver = FakeDriver::new(kind);
     let server = driver.server();
     server.answer("select * from", rows(3));
-    let engine = Engine::new(vec![Box::new(driver)], Settings::default());
+    let engine = Engine::new(vec![Box::new(driver)], settings);
     let mut config = ConnectionConfig::new(kind);
     config.read_only = read_only;
     let session = engine
@@ -814,4 +823,36 @@ async fn an_export_of_text_that_does_not_fit_sends_nothing() {
             "{kind:?}"
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_read_goes_on_in_the_room_of_the_one_it_replaces() {
+    let settings = Settings {
+        memory_cap: 40_000,
+        ..Settings::default()
+    };
+    let fake = open_with(DbKind::Postgres, options(), false, settings).await;
+    fake.server.answer("select * from", rows(3_000));
+    let mut shown = fake.read().await;
+    shown.load_all();
+    let full = within(shown.finished()).await;
+    assert_eq!(full.state, RunState::CapReached(MemoryCap::Session));
+
+    let mut beside = fake.read().await;
+    beside.load_all();
+    let stopped = within(beside.finished()).await;
+    assert_eq!(stopped.state, full.state);
+    assert!(stopped.loaded < full.loaded, "both stay");
+    drop(beside);
+
+    let mut next = fake
+        .session
+        .table_data_instead(&table(), Some(shown.buffer()))
+        .await
+        .unwrap();
+    reading(&next).await;
+    drop(shown);
+    next.load_all();
+    let again = within(next.finished()).await;
+    assert_eq!((again.state, again.loaded), (full.state, full.loaded));
 }

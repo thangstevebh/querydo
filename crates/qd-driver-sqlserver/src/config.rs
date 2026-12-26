@@ -158,6 +158,7 @@ mod tests {
                 mode,
                 ..TlsConfig::default()
             },
+            set: qd_core::ServerSet::default(),
         }
     }
 

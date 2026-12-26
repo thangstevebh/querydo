@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use qd_core::RelationKind;
+use qd_core::{CollectionName, RelationKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -91,6 +91,13 @@ pub struct WorkspaceIndex {
         deserialize_with = "lenient_list"
     )]
     pub collections: Vec<CollectionTab>,
+    /// The tabs of collections of documents, apart from both for the same reason.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient_list"
+    )]
+    pub documents: Vec<DocumentsTab>,
     /// A value this version cannot read is dropped rather than failing the whole workspace.
     #[serde(
         default,
@@ -159,6 +166,7 @@ impl Default for WorkspaceIndex {
             active: None,
             tabs: Vec::new(),
             collections: Vec::new(),
+            documents: Vec::new(),
             export: None,
             layout: None,
             open_folders: Vec::new(),
@@ -205,6 +213,13 @@ pub struct Layout {
         deserialize_with = "lenient"
     )]
     pub value_panel_width: Option<f32>,
+    /// Of the text of a pipeline, over its documents.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient"
+    )]
+    pub pipeline_height: Option<f32>,
     #[serde(flatten)]
     extra: Map<String, Value>,
 }
@@ -437,6 +452,103 @@ impl CollectionTab {
             visualize: MapChoices::default(),
             extra: Map::new(),
         }
+    }
+}
+
+/// A tab of a collection of documents.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DocumentsTab {
+    pub id: TabId,
+    pub connection: ConnectionId,
+    pub database: String,
+    pub collection: String,
+    /// As that of [`CollectionTab`].
+    #[serde(default, deserialize_with = "lenient_place")]
+    pub place: usize,
+    /// The text of the FILTER field as typed; empty for none.
+    #[serde(
+        default,
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "lenient_text"
+    )]
+    pub filter: String,
+    /// What the server sorts by, the first key first.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient_list"
+    )]
+    pub order: Vec<DocumentSort>,
+    /// The keys given a column beside those every tab has: `["address", "city"]`.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient_list"
+    )]
+    pub columns: Vec<Vec<String>>,
+    /// The part in front.
+    #[serde(
+        default,
+        skip_serializing_if = "DocumentsPage::is_data",
+        deserialize_with = "lenient_default"
+    )]
+    pub page: DocumentsPage,
+    /// The text of the pipeline as typed; empty for none.
+    #[serde(
+        default,
+        skip_serializing_if = "String::is_empty",
+        deserialize_with = "lenient_text"
+    )]
+    pub pipeline: String,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+/// What a tab of documents shows under its strip. A value this version cannot read is
+/// [`DocumentsPage::Data`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocumentsPage {
+    #[default]
+    Data,
+    Pipeline,
+    Properties,
+}
+
+impl DocumentsPage {
+    fn is_data(&self) -> bool {
+        *self == Self::Data
+    }
+}
+
+/// A key the documents of a tab are sorted by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocumentSort {
+    /// The names on the way to it, since a name may hold a dot.
+    pub key: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub descending: bool,
+}
+
+impl DocumentsTab {
+    pub fn new(id: TabId, connection: ConnectionId, name: CollectionName) -> Self {
+        Self {
+            id,
+            connection,
+            database: name.database,
+            collection: name.collection,
+            place: 0,
+            filter: String::new(),
+            order: Vec::new(),
+            columns: Vec::new(),
+            page: DocumentsPage::Data,
+            pipeline: String::new(),
+            extra: Map::new(),
+        }
+    }
+
+    pub fn name(&self) -> CollectionName {
+        CollectionName::new(&*self.database, &*self.collection)
     }
 }
 

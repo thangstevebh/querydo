@@ -770,6 +770,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitvec"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ddcec3d12c579d40898fe0a9a358a803c23e9c52ca3c425707f81c9436211837"
+dependencies = [
+ "funty",
+ "radium",
+ "tap",
+ "wyz",
+]
+
+[[package]]
 name = "blake2"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -884,6 +896,27 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "bson"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3f109694c4f45353972af96bf97d8a057f82e2d6e496457f4d135b9867a518c"
+dependencies = [
+ "ahash",
+ "base64",
+ "bitvec",
+ "getrandom 0.3.4",
+ "hex",
+ "indexmap",
+ "js-sys",
+ "rand 0.9.5",
+ "serde_bytes",
+ "simdutf8",
+ "thiserror 2.0.21",
+ "time",
+ "uuid",
 ]
 
 [[package]]
@@ -2382,6 +2415,12 @@ dependencies = [
  "libc",
  "pkg-config",
 ]
+
+[[package]]
+name = "funty"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6d5a32815ae3f33302d95fdcb2ce17862f8c65363dcfd29360480ba1001fc9c"
 
 [[package]]
 name = "futf"
@@ -6550,22 +6589,27 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "qd-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "bson",
  "chrono",
  "clap",
+ "data-encoding",
  "insta",
  "libc",
  "percent-encoding",
  "qd-core",
  "qd-driver",
+ "qd-driver-mongodb",
  "qd-engine",
  "qd-export",
  "qd-import",
  "qd-mcp",
  "qd-sql",
  "qd-store",
+ "ring",
  "rpassword",
+ "rustls",
  "secrecy",
  "secret-service",
  "serde_json",
@@ -6578,7 +6622,7 @@ dependencies = [
 
 [[package]]
 name = "qd-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "percent-encoding",
  "secrecy",
@@ -6588,10 +6632,12 @@ dependencies = [
 
 [[package]]
 name = "qd-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "block2 0.6.2",
+ "bson",
  "chrono",
+ "data-encoding",
  "flate2",
  "gpui-kit",
  "insta",
@@ -6601,6 +6647,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-uniform-type-identifiers",
  "qd-core",
+ "qd-driver-mongodb",
  "qd-engine",
  "qd-export",
  "qd-import",
@@ -6610,6 +6657,7 @@ dependencies = [
  "rayon",
  "regex",
  "regex-syntax",
+ "ring",
  "rust-i18n",
  "secrecy",
  "serde_json",
@@ -6623,7 +6671,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "qd-core",
@@ -6638,8 +6686,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "qd-driver-mongodb"
+version = "0.2.0"
+dependencies = [
+ "bson",
+ "data-encoding",
+ "futures-util",
+ "md-5 0.11.0",
+ "percent-encoding",
+ "qd-core",
+ "qd-driver",
+ "qd-tunnel",
+ "ring",
+ "rustls",
+ "secrecy",
+ "stringprep",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "qd-driver-mysql"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "insta",
  "mysql_async",
@@ -6654,7 +6722,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver-postgres"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "insta",
@@ -6672,7 +6740,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver-qdrant"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "http-body-util",
@@ -6692,7 +6760,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver-sqlite"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "insta",
  "qd-core",
@@ -6705,7 +6773,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver-sqlserver"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures-util",
  "insta",
@@ -6722,13 +6790,16 @@ dependencies = [
 
 [[package]]
 name = "qd-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "bson",
+ "data-encoding",
  "futures-util",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "qd-core",
  "qd-driver",
+ "qd-driver-mongodb",
  "qd-driver-mysql",
  "qd-driver-postgres",
  "qd-driver-qdrant",
@@ -6737,6 +6808,8 @@ dependencies = [
  "qd-layout",
  "qd-sql",
  "qd-tunnel",
+ "ring",
+ "rustls",
  "secrecy",
  "thiserror 2.0.21",
  "tokio",
@@ -6747,7 +6820,7 @@ dependencies = [
 
 [[package]]
 name = "qd-export"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "futures-util",
@@ -6764,7 +6837,7 @@ dependencies = [
 
 [[package]]
 name = "qd-import"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "qd-core",
  "qd-engine",
@@ -6776,21 +6849,26 @@ dependencies = [
 
 [[package]]
 name = "qd-layout"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "qd-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "bson",
  "chrono",
  "clap",
+ "data-encoding",
  "futures-util",
  "qd-core",
  "qd-driver",
+ "qd-driver-mongodb",
  "qd-engine",
  "qd-sql",
  "qd-store",
+ "ring",
  "rmcp",
+ "rustls",
  "secrecy",
  "serde",
  "serde_json",
@@ -6801,7 +6879,7 @@ dependencies = [
 
 [[package]]
 name = "qd-sql"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "insta",
  "qd-core",
@@ -6809,7 +6887,7 @@ dependencies = [
 
 [[package]]
 name = "qd-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "apple-native-keyring-store",
  "directories",
@@ -6830,7 +6908,7 @@ dependencies = [
 
 [[package]]
 name = "qd-tunnel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "data-encoding",
  "glob",
@@ -6951,6 +7029,12 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "radium"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc33ff2d4973d518d823d61aa239014831e521c75da58e3df4840d3f47749d09"
 
 [[package]]
 name = "rand"
@@ -8678,6 +8762,12 @@ dependencies = [
  "libc",
  "objc",
 ]
+
+[[package]]
+name = "tap"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
 name = "target-features"
@@ -10655,6 +10745,15 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "wyz"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05f360fc0b24296329c78fda852a1e9ae82de9cf7b27dae4b7f62f118f77b9ed"
+dependencies = [
+ "tap",
+]
 
 [[package]]
 name = "x11"

@@ -16,7 +16,7 @@ use crate::text::{
 use crate::tools::Answer;
 
 /// A view is of no use without the end of its query, so it gets more room than other text.
-const MAX_DEFINITION_CHARS: usize = 2_000;
+pub const MAX_DEFINITION_CHARS: usize = 2_000;
 /// Left for the names an answer has no room for.
 const NOTE_ROOM: usize = 2_000;
 
@@ -90,14 +90,15 @@ pub async fn find(
     if chars(&text) <= MAX_ANSWER_CHARS {
         return Ok(Answer::ok(text));
     }
-    Ok(Answer::ok(counted(&groups, kind)))
+    Ok(Answer::ok(counted(&groups, "tables and views", word(kind))))
 }
 
 /// In place of a list that is too long: how many there are, and where.
-fn counted(groups: &[(String, usize, Vec<String>)], kind: DbKind) -> String {
+/// `word` is what each heading starts with.
+pub fn counted(groups: &[(String, usize, Vec<String>)], what: &str, word: &str) -> String {
     const ROOM: usize = 10_000;
     let total: usize = groups.iter().map(|(_, found, _)| found).sum();
-    let many = format!("{} tables and views; too many to list.", count(total));
+    let many = format!("{} {what}; too many to list.", count(total));
     if let [(heading, ..)] = groups {
         return format!("{heading}: {many} Give a part of the name.");
     }
@@ -120,7 +121,6 @@ fn counted(groups: &[(String, usize, Vec<String>)], kind: DbKind) -> String {
         }
         listed.push_str(&format!("{name} {}", count(*found)));
     }
-    let word = word(kind);
     format!("{many} By {word}: {listed}\nGive a {word}, or a part of the name.")
 }
 
@@ -190,7 +190,7 @@ impl<'a> Pieces<'a> {
 
     /// For the first part: it is shown even when it has to be cut. Those after it wait for
     /// another call instead.
-    fn room(&self) -> usize {
+    pub fn room(&self) -> usize {
         if self.text.is_empty() {
             MAX_ANSWER_CHARS - NOTE_ROOM
         } else {

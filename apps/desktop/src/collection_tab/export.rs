@@ -2,10 +2,8 @@
 //! again on a connection of the export's own, with the filter and the sort they were read with.
 //! Similar points and the rows picked go to the file as they show.
 
-use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use gpui_kit::*;
 use qd_core::{IndexKind, PointQuery};
@@ -14,21 +12,20 @@ use qd_store::{CollectionPage, ExportChoices, SavedConnection};
 use rust_i18n::t;
 
 use super::{CollectionView, Shown};
-use crate::bridge::EngineBridge;
 use crate::connect;
-use crate::export::{self, Claim, FileRows, PointsSource, Shared, Skipped, Source, Via};
-use crate::export_file::{
-    self, Exported, Exporting, FileJob, PickedRow, Reading, Rows, Unit, write_export,
-};
-use crate::export_form::file_options;
+use crate::export::{self, FileRows, PointsSource, Skipped};
+use crate::export_file::{Exporting, PickedRow, Reading, Rows, Unit};
 use crate::point_filter;
+use crate::reader_export::{ExportEnded, Exports, Source, What};
 use crate::result::count;
-use crate::ui::Tone;
-
-/// An export ended, or could not start: a toast says it, with the file to show.
-pub struct ExportEnded(pub Tone, pub SharedString, pub Option<PathBuf>);
 
 impl EventEmitter<ExportEnded> for CollectionView {}
+
+impl Exports for CollectionView {
+    fn export_slot(&mut self) -> &mut Option<Exporting> {
+        &mut self.exporting
+    }
+}
 
 impl CollectionView {
     pub fn exporting(&self) -> Option<&Exporting> {
@@ -84,7 +81,7 @@ impl CollectionView {
         };
         Some(FileRows {
             subtitle: subtitle.into(),
-            source: Source::Points(source),
+            source: export::Source::Points(source),
             unsaved_rows: 0,
             skipped: Skipped::default(),
             short_floats: false,
@@ -159,130 +156,42 @@ impl CollectionView {
         let Some(shown) = self.shown.as_ref().filter(|_| self.can_export()) else {
             return;
         };
-        let files = file_options(&choices);
-        let path = files.path(&path);
-        let first = files.file(&path, 1);
-        let Some(claim) = Claim::take(&first) else {
-            let text = t!("export.same_file", file = export::display_name(&first));
-            cx.emit(ExportEnded(Tone::Warn, text.into(), None));
+        let Some(target) = self.target(path, choices, cx) else {
             return;
         };
         let again = picked.is_none() && self.points_source(shown).reads_again(vectors);
-        let opening = saved
-            .filter(|_| again)
-            .map(|saved| connect::open_points(&saved, cx));
-        let again = opening.is_some();
-        let query = PointQuery {
-            filter: shown.sent.filter.clone(),
-            order: shown.sent.order.clone(),
-            with_vectors: vectors,
-            ..PointQuery::default()
-        };
         let total = picked
             .as_ref()
             .map_or(shown.status.loaded, |picked| picked.len());
-        let loaded = match picked {
-            Some(picked) => {
-                Rows::Picked(picked.iter().map(|&row| PickedRow::Loaded(row)).collect())
+        let from = match (picked, saved.filter(|_| again)) {
+            (Some(picked), _) => {
+                let picked = picked.iter().map(|&row| PickedRow::Loaded(row)).collect();
+                Source::Memory(Rows::Picked(shown.run.clone(), picked))
             }
-            None => Rows::Loaded,
-        };
-        let shared = Arc::new(Shared::default());
-        let job = FileJob {
-            path: path.clone(),
-            files,
-            choices: (choices, None),
-            run: shown.run.clone(),
-            shared: shared.clone(),
-            stored: HashMap::new(),
-            saved: (HashSet::new(), Vec::new()),
-            claim,
-        };
-        let slot = slot(shown);
-        let name = self.record.collection.clone();
-        let shown_path = path.clone();
-        let task = cx.spawn_in(window, async move |this, cx| {
-            let (rows, own) = match opening {
-                None => (loaded, None),
-                Some(opening) => match opening.await {
-                    Ok((points, _)) => {
-                        let own = Reading::Points(points.clone());
-                        let _ = this.update(cx, |this, _| {
-                            if let Some(exporting) = &mut this.exporting {
-                                exporting.own = Some(own.clone());
-                            }
-                        });
-                        (Rows::Points(points, name, Box::new(query)), Some(own))
-                    }
-                    Err(failure) => {
-                        drop(job);
-                        let ended = Exported::failed(failure.reason.to_string());
-                        let _ = this.update(cx, |this, cx| this.export_ended(ended, cx));
-                        return;
-                    }
-                },
-            };
-            let Ok(writing) = this.update(cx, |_, cx| {
-                cx.global::<EngineBridge>()
-                    .spawn(write_export(job, rows, own))
-            }) else {
-                return;
-            };
-            let tick = |cx: &mut AsyncWindowContext| this.update(cx, |_, cx| cx.notify()).is_ok();
-            if let Some(ended) = export_file::follow(writing, cx, tick).await {
-                let _ = this.update(cx, |this, cx| this.export_ended(ended, cx));
+            (None, None) => Source::Memory(Rows::Loaded(shown.run.clone())),
+            (None, Some(saved)) => {
+                let query = PointQuery {
+                    filter: shown.sent.filter.clone(),
+                    order: shown.sent.order.clone(),
+                    with_vectors: vectors,
+                    ..PointQuery::default()
+                };
+                let name = self.record.collection.clone();
+                let opening = connect::open_points(&saved, cx);
+                Source::Server(cx.spawn(async move |_, _| {
+                    let (points, _) = opening.await.map_err(|failure| failure.reason)?;
+                    let rows = Rows::Points(points.clone(), name, Box::new(query));
+                    Ok((Reading::Points(points), rows))
+                }))
             }
-        });
-        self.exporting = Some(Exporting {
-            slot,
+        };
+        let what = What {
             unit: Unit::Points,
-            path: shown_path,
-            files,
-            again,
+            slot: slot(shown),
             total,
-            via: again.then_some(Via::NewConnection),
-            holds_tab: false,
-            stopping: false,
-            own: None,
-            runtime: cx.global::<EngineBridge>().runtime(),
-            shared,
-            _task: task,
-        });
-        cx.notify();
-    }
-
-    fn export_ended(&mut self, ended: Exported, cx: &mut Context<Self>) {
-        let Some(exporting) = self.exporting.take() else {
-            return;
+            from,
         };
-        let split = exporting.files.split_rows.is_some();
-        let said = ended.said(Unit::Points, &exporting.path, split);
-        cx.emit(ExportEnded(said.tone, said.whole(), said.file));
-        cx.notify();
-    }
-
-    /// Cancel of the export's line, whatever else the tab reads.
-    pub fn cancel_export(&mut self, cx: &mut Context<Self>) {
-        let Some(exporting) = &mut self.exporting else {
-            return;
-        };
-        // Its connection is not open yet, so there is no request to wait for.
-        if exporting.again && exporting.own.is_none() {
-            return self.export_ended(Exported::Cancelled { rows: 0, bytes: 0 }, cx);
-        }
-        exporting.shared.stop.store(true, Ordering::Relaxed);
-        exporting.stopping = true;
-        if let Some(own) = exporting.own.clone() {
-            drop(cx.global::<EngineBridge>().spawn(own.cancel()));
-        }
-        cx.notify();
-    }
-
-    /// The tab or the app closes, and the file is not written.
-    pub fn stop_export(&mut self) {
-        if let Some(exporting) = self.exporting.take() {
-            exporting.stop();
-        }
+        self.write(target, what, window, cx);
     }
 }
 

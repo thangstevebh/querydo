@@ -218,6 +218,62 @@ async fn a_failed_save_saves_nothing_until_asked(cx: &mut TestAppContext) {
     assert_eq!(list[0].config.path.as_deref(), Some(missing.as_path()));
 }
 
+/// An address holds a password, and what is in Host goes to the file as it is.
+#[gpui_kit::test]
+async fn an_address_in_host_is_not_saved(cx: &mut TestAppContext) {
+    let saved = store(&[]);
+    let window = open(cx, &saved);
+    let said = "Enter a host name, not a whole address.";
+    act(cx, window, |window, cx| {
+        window.press(&common::key("cmd-n"), cx);
+        fill(window, "field-name", "shop", cx);
+    });
+    for (type_id, address) in [
+        ("type-postgres", "postgres://qd:s3cret@127.0.0.1:1/shop"),
+        ("type-mysql", "qd:s3cret@127.0.0.1"),
+        ("type-sqlserver", "sqlserver://127.0.0.1"),
+        ("type-qdrant", "https://127.0.0.1:1"),
+        ("type-mongodb", "postgres://qd:s3cret@127.0.0.1:1/shop"),
+        ("type-mongodb", "qd:s3cret@127.0.0.1"),
+    ] {
+        act(cx, window, |window, cx| {
+            // The form as it was: a message scrolls the fields away.
+            window.click("page-tls", cx);
+            window.render_frame(cx);
+            window.click("page-general", cx);
+            window.render_frame(cx);
+            pick_type(window, type_id, cx);
+            fill(window, "field-host", address, cx);
+            for button in ["test-connection", "save"] {
+                window.click(button, cx);
+                window.render_frame(cx);
+                assert_eq!(label(window, "dialog-message"), said, "{type_id} {address}");
+            }
+            assert!(window.try_find("save-without-testing").is_none());
+        });
+    }
+
+    act(cx, window, |window, cx| {
+        window.click("page-ssh", cx);
+        window.render_frame(cx);
+        window.click("page-general", cx);
+        window.render_frame(cx);
+        pick_type(window, "type-postgres", cx);
+        fill(window, "field-host", "127.0.0.1", cx);
+        window.click("page-ssh", cx);
+        window.render_frame(cx);
+        window.click("field-ssh", cx);
+        window.render_frame(cx);
+        fill(window, "field-ssh-host", "ssh://qd:s3cret@127.0.0.1", cx);
+        fill(window, "field-ssh-user", "qd", cx);
+        window.click("save", cx);
+        window.render_frame(cx);
+        assert_eq!(label(window, "dialog-message"), said);
+    });
+    assert!(saved.list().is_empty());
+    assert!(!saved.store.path().exists(), "nothing was written");
+}
+
 #[gpui_kit::test]
 async fn the_port_follows_the_type(cx: &mut TestAppContext) {
     let saved = store(&[]);
@@ -1627,4 +1683,225 @@ async fn a_new_connection_leaves_the_row_of_the_tab_selected(cx: &mut TestAppCon
         assert_eq!(window.find(row(1)).selected(), Some(false));
         assert!(label(window, "status-connection").starts_with("a SQLite"));
     });
+}
+
+/// Rewrites `connections.toml` as somebody would by hand.
+fn by_hand(saved: &Saved, change: impl FnOnce(String) -> String) {
+    let path = saved.store.path();
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, change(text)).unwrap();
+}
+
+fn two_connections() -> Saved {
+    store(&[
+        ("orders", "sqlite:///tmp/qd-desktop-orders.db"),
+        ("shop", "sqlite:///tmp/qd-desktop-shop.db"),
+    ])
+}
+
+const SHOW_FILE: &str = if cfg!(target_os = "linux") {
+    "Show in Folder"
+} else {
+    "Show in Finder"
+};
+
+/// A `connections.toml` with a mistake says where it is instead of "No connections yet."; the file
+/// stays as it is, and Retry lists the connections once it is right.
+#[gpui_kit::test]
+async fn a_connections_file_with_a_mistake_says_where(cx: &mut TestAppContext) {
+    let saved = two_connections();
+    let whole = std::fs::read_to_string(saved.store.path()).unwrap();
+    by_hand(&saved, |text| text.replace("version = 1\n", ""));
+    let broken = std::fs::read_to_string(saved.store.path()).unwrap();
+    assert_ne!(broken, whole);
+    let window = open(cx, &saved);
+    let said = label_starting(cx, window, "connections-unreadable", "The saved").await;
+    let (title, reason) = said.split_once('\n').unwrap();
+    assert_eq!(title, "The saved connections cannot be read.");
+    assert!(
+        reason.starts_with("connections.toml, line ") && reason.ends_with(": `version` is missing"),
+        "{reason}"
+    );
+    act(cx, window, |window, _| {
+        assert_eq!(label(window, "connections-show-file"), SHOW_FILE);
+        for made_there in [
+            "new-connection",
+            "new-connection-icon",
+            "new-folder-icon",
+            "first-run",
+        ] {
+            assert!(!shows(window, made_there), "{made_there}");
+        }
+        assert!(window.try_find(row(0)).is_none());
+    });
+
+    by_hand(&saved, |text| format!("version = 99\n{text}"));
+    act(cx, window, |window, cx| {
+        window.click("connections-retry", cx)
+    });
+    settle(cx, window, "the other reason", |window, _| {
+        label(window, "connections-unreadable")
+            .ends_with("connections.toml was written by a newer querydo. This one cannot read it.")
+    })
+    .await;
+
+    std::fs::write(saved.store.path(), &whole).unwrap();
+    act(cx, window, |window, cx| {
+        window.click("connections-retry", cx)
+    });
+    settle(cx, window, "the rows", |window, _| {
+        window.try_find(row(1)).is_some()
+    })
+    .await;
+    act(cx, window, |window, _| {
+        assert_eq!(label(window, row(0)), "orders");
+        assert!(!shows(window, "connections-unreadable"));
+        assert!(shows(window, "new-connection-icon"));
+    });
+    assert_eq!(
+        std::fs::read_to_string(saved.store.path()).unwrap(),
+        whole,
+        "the app only read it"
+    );
+}
+
+/// A mistake made while the app is open hides the tree, not the connections of the open tabs.
+#[gpui_kit::test]
+async fn a_mistake_made_meanwhile_leaves_the_open_tabs(cx: &mut TestAppContext) {
+    let path = sqlite_file("orders.db");
+    let saved = store(&[("orders", &format!("sqlite://{}", path.display()))]);
+    let window = open(cx, &saved);
+    settle(cx, window, "the row", |window, _| {
+        window.try_find(row(0)).is_some()
+    })
+    .await;
+    act(cx, window, |window, cx| window.double_click(row(0), cx));
+    settle(cx, window, "the tab's group", |window, _| {
+        open_group(window) == "orders"
+    })
+    .await;
+
+    let whole = std::fs::read_to_string(saved.store.path()).unwrap();
+    std::fs::write(saved.store.path(), "version = \n").unwrap();
+    act(cx, window, |window, cx| {
+        keys(window, &["cmd-n"], cx);
+        window.render_frame(cx);
+        window.press("escape", cx);
+    });
+    label_starting(cx, window, "connections-unreadable", "The saved").await;
+    act(cx, window, |window, cx| {
+        assert_eq!(open_group(window), "orders");
+        assert!(!shows(window, "deleted-notice"));
+        type_text(window, "select 41 + 1", cx);
+        keys(window, &["cmd-enter"], cx);
+    });
+    run_ended(cx, window).await;
+    act(cx, window, |window, _| {
+        assert_eq!(label(window, cell(0, 1)), "42");
+    });
+
+    std::fs::write(saved.store.path(), &whole).unwrap();
+    act(cx, window, |window, cx| {
+        window.click("connections-retry", cx)
+    });
+    settle(cx, window, "the row again", |window, _| {
+        window.try_find(row(0)).is_some()
+    })
+    .await;
+}
+
+/// One entry with a mistake is named over the rest, which work.
+#[gpui_kit::test]
+async fn a_connection_with_a_mistake_is_named_over_the_others(cx: &mut TestAppContext) {
+    let saved = two_connections();
+    let whole = std::fs::read_to_string(saved.store.path()).unwrap();
+    let at = whole.find("name = \"shop\"").unwrap();
+    let kind = at + whole[at..].find("kind = ").unwrap();
+    let broken = format!("{}kin = {}", &whole[..kind], &whole[kind + 7..]);
+    std::fs::write(saved.store.path(), &broken).unwrap();
+    let window = open(cx, &saved);
+    let said = label_starting(cx, window, "connections-skipped", "1 connection").await;
+    let (title, reason) = said.split_once('\n').unwrap();
+    assert_eq!(title, "1 connection cannot be read.");
+    assert!(
+        reason.starts_with("connections.toml, line ")
+            && reason.ends_with(": connection `shop`: `kind` is missing"),
+        "{reason}"
+    );
+    act(cx, window, |window, _| {
+        assert_eq!(label(window, row(0)), "orders");
+        assert!(window.try_find(row(1)).is_none());
+        assert_eq!(label(window, "connections-show-file"), SHOW_FILE);
+        assert!(shows(window, "new-connection-icon"));
+    });
+
+    std::fs::write(
+        saved.store.path(),
+        format!("{broken}\n[[folders]]\nname = \"Acme\"\n"),
+    )
+    .unwrap();
+    act(cx, window, |window, cx| {
+        window.click("connections-retry", cx)
+    });
+    settle(cx, window, "both mistakes", |window, _| {
+        let said = label(window, "connections-skipped");
+        said.starts_with("2 entries cannot be read. The first:\nconnections.toml, line ")
+            && said.contains("`shop`")
+    })
+    .await;
+
+    std::fs::write(saved.store.path(), &whole).unwrap();
+    act(cx, window, |window, cx| {
+        window.click("connections-retry", cx)
+    });
+    settle(cx, window, "both rows", |window, _| {
+        window.try_find(row(1)).is_some() && !shows(window, "connections-skipped")
+    })
+    .await;
+}
+
+/// Cancel while the server has the connection and says nothing closes it at once.
+#[gpui_kit::test]
+async fn cancel_closes_a_connection_on_its_way(cx: &mut TestAppContext) {
+    use std::io::Read as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let (came, went) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (coming, going) = (came.clone(), went.clone());
+    std::thread::spawn(move || {
+        for client in silent.incoming() {
+            let Ok(mut client) = client else { return };
+            coming.fetch_add(1, Ordering::SeqCst);
+            let going = going.clone();
+            std::thread::spawn(move || {
+                let mut heard = [0; 1024];
+                while client.read(&mut heard).is_ok_and(|bytes| bytes > 0) {}
+                going.fetch_add(1, Ordering::SeqCst);
+            });
+        }
+    });
+    let saved = store(&[("quiet", &format!("postgres://qd@127.0.0.1:{port}/qd_test"))]);
+    let window = open(cx, &saved);
+    settle(cx, window, "the row", |window, _| {
+        window.try_find(row(0)).is_some()
+    })
+    .await;
+    act(cx, window, |window, cx| window.double_click(row(0), cx));
+    act(cx, window, |window, cx| {
+        type_text(window, "select 1", cx);
+        keys(window, &["cmd-enter"], cx);
+    });
+    settle(cx, window, "a connection", |_, _| {
+        came.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    pause(cx).await;
+    assert_eq!(went.load(Ordering::SeqCst), 0, "it waits for the server");
+    act(cx, window, |window, cx| window.click("cancel", cx));
+    settle(cx, window, "every connection closed", |_, _| {
+        went.load(Ordering::SeqCst) == came.load(Ordering::SeqCst)
+    })
+    .await;
 }

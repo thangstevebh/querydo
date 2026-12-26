@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
 
-use qd_engine::{PointsHandle, SessionHandle, TablesCopy, TablesExport};
+use qd_engine::{DocumentsHandle, PointsHandle, SessionHandle, TablesCopy, TablesExport};
 use qd_export::TempFiles;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -21,6 +21,7 @@ pub struct Signals {
 pub enum Running {
     Session(SessionHandle),
     Points(PointsHandle),
+    Documents(DocumentsHandle),
     Tables(TablesExport),
     Copy(TablesCopy),
 }
@@ -34,6 +35,12 @@ impl From<SessionHandle> for Running {
 impl From<PointsHandle> for Running {
     fn from(points: PointsHandle) -> Self {
         Self::Points(points)
+    }
+}
+
+impl From<DocumentsHandle> for Running {
+    fn from(documents: DocumentsHandle) -> Self {
+        Self::Documents(documents)
     }
 }
 
@@ -57,6 +64,9 @@ impl Running {
             }
             Self::Points(points) => {
                 let _ = points.cancel().await;
+            }
+            Self::Documents(documents) => {
+                let _ = documents.cancel().await;
             }
             Self::Tables(export) => export.cancel(),
             Self::Copy(copy) => copy.cancel(),

@@ -62,3 +62,23 @@ sqlserver://db/app Some("/c/ca.pem") OldCertificate
   Some("hint: connect without checking the certificate (encrypt=true&trustServerCertificate=true), or give the server a version 3 certificate")
 sqlserver://db/app Some("/c/ca.pem") Other
   None
+mongodb://db/app None UnknownCa
+  Some("hint: macOS does not trust the CA that signed the server's certificate; add the CA file from the server's provider to the URL: tlsCAFile=FILE")
+mongodb://db/app None WrongName
+  Some("hint: connect by the host name the certificate is for, or check the CA only: tls=true&tlsAllowInvalidHostnames=true")
+mongodb://db/app None NoTls
+  Some("hint: tls=false connects without TLS; use it only on a network you trust")
+mongodb://db/app None OldCertificate
+  Some("hint: connect without checking the certificate (tls=true&tlsAllowInvalidCertificates=true), or give the server a version 3 certificate")
+mongodb://db/app None Other
+  None
+mongodb://db/app Some("/c/ca.pem") UnknownCa
+  Some("hint: /c/ca.pem did not sign the server's certificate; give the CA file from the server's provider: tlsCAFile=FILE")
+mongodb://db/app Some("/c/ca.pem") WrongName
+  Some("hint: connect by the host name the certificate is for, or check the CA only: tls=true&tlsAllowInvalidHostnames=true")
+mongodb://db/app Some("/c/ca.pem") NoTls
+  Some("hint: tls=false connects without TLS; use it only on a network you trust")
+mongodb://db/app Some("/c/ca.pem") OldCertificate
+  Some("hint: connect without checking the certificate (tls=true&tlsAllowInvalidCertificates=true), or give the server a version 3 certificate")
+mongodb://db/app Some("/c/ca.pem") Other
+  None

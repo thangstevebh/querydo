@@ -277,11 +277,21 @@ impl SessionHandle {
     /// cannot write ([`Error::TableDataRefused`]); [`Run::is_guarded`] tells. That transaction ends
     /// before the run's state is final, and the user's goes on as it was.
     pub async fn table_data(&self, query: &TableQuery) -> Result<Run> {
+        self.table_data_instead(query, None).await
+    }
+
+    /// As [`table_data`](Self::table_data), for a grid that keeps what it shows until the first
+    /// rows come: `shown` does not stop this read at a memory cap.
+    pub async fn table_data_instead(
+        &self,
+        query: &TableQuery,
+        shown: Option<&Arc<ResultBuffer>>,
+    ) -> Result<Run> {
         let select = qd_sql::table_select(query, self.inner.kind).map_err(Error::Filter)?;
         if let Some(error) = self.check(&select.sql).error() {
             return Err(error);
         }
-        let run = self.new_run();
+        let run = self.new_run_instead(shown);
         self.submit(
             &run,
             Command::TableData {
@@ -520,7 +530,11 @@ impl SessionHandle {
     }
 
     fn new_run(&self) -> Arc<RunShared> {
-        let buffer = ResultBuffer::new(Arc::clone(&self.inner.shared.budget));
+        self.new_run_instead(None)
+    }
+
+    fn new_run_instead(&self, shown: Option<&Arc<ResultBuffer>>) -> Arc<RunShared> {
+        let buffer = ResultBuffer::new(Arc::clone(&self.inner.shared.budget)).instead_of(shown);
         Arc::new(RunShared::new(buffer, 1))
     }
 

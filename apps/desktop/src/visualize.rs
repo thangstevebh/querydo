@@ -32,7 +32,7 @@ use serde_json::{Map, Value as Json};
 use crate::bridge::EngineBridge;
 use crate::collection_tab::CollectionView;
 use crate::dialog::{self, Dismiss};
-use crate::history::PointsAsked;
+use crate::history::ReadAsked;
 use crate::point_map::{self, At, Coloring, DOT, Group, Ink, Legend, MapView};
 use crate::result::{count, time};
 use crate::result_view::{self, Footer, Page, Panel};
@@ -131,7 +131,7 @@ pub(crate) struct MapWork {
     pub stage: MapStage,
     pub cancelling: bool,
     /// Its entry of the history, once it was sent.
-    pub asked: Option<PointsAsked>,
+    pub asked: Option<ReadAsked>,
     /// The payloads of the placing as they came, once, and as the dots show them.
     pub payloads: Option<Arc<[String]>>,
     pub interim: Option<Interim>,
@@ -2405,18 +2405,18 @@ impl MapChart {
             .left(px(10.))
             .top(px(5.))
             .right(px(10.))
-            .gap(px(14.))
+            .flex_wrap()
+            .gap_x(px(14.))
+            .gap_y(px(4.))
             .text_size(px(TEXT_SM))
             .text_color(color(tokens.fg2))
-            .whitespace_nowrap()
             .child(field)
             .children(self.graph_notes().into_iter().map(|(id, note)| {
                 div()
                     .id(id)
                     .test_support()
                     .aria_label(note.clone())
-                    .min_w_0()
-                    .truncate()
+                    .max_w_full()
                     .child(note)
             }))
             .into_any_element()
@@ -2963,6 +2963,7 @@ pub fn page(
         strip: Some(strip),
         body,
         panel,
+        note: None,
         footer,
     }
     .fill(base, cx)

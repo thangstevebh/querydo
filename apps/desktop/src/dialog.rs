@@ -4,6 +4,7 @@
 //! main button. `Tab` goes through the fields and then the buttons.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -145,8 +146,71 @@ pub fn rich_explanation(id: &'static str, marked: &str, cx: &App) -> AnyElement 
         .into_any_element()
 }
 
+/// [`rich_explanation`] with a label after the first name in bold: `badge` has its text and itself.
+pub fn explanation_with(
+    id: &'static str,
+    marked: &str,
+    badge: Option<(SharedString, Div)>,
+    cx: &App,
+) -> AnyElement {
+    let parts = marked.split_once("**");
+    let parts = parts.and_then(|(before, rest)| Some((before, rest.split_once("**")?)));
+    let (Some((before, (name, after))), Some((label, badge))) = (parts, badge) else {
+        return rich_explanation(id, marked, cx);
+    };
+    // What closes the name stays on its line.
+    let closes = after.find(' ').unwrap_or(after.len());
+    let (close, after) = after.split_at(closes);
+    let words = |text: &str| -> Vec<Div> {
+        let words = text.split_whitespace();
+        words.map(|word| div().child(word.to_owned())).collect()
+    };
+    let named = h_flex()
+        .child(
+            div()
+                .mr(px(5.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(tokens(cx).fg))
+                .child(name.to_owned()),
+        )
+        .child(badge)
+        .child(close.to_owned());
+    explanation_box(cx)
+        .id(id)
+        .test_support()
+        .aria_label(format!("{before}{name} {label}{close}{after}"))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(4.))
+        .children(words(before))
+        .child(named)
+        .children(words(after))
+        .into_any_element()
+}
+
 pub fn body() -> Div {
     v_flex().gap(px(10.)).pt(px(14.)).px(px(20.)).pb(px(16.))
+}
+
+/// The middle of a dialog of at most [`max_height`]: it scrolls in a window too low for it, while
+/// the title and the buttons stay.
+pub fn scrolling(id: &'static str, scroll: &ScrollHandle, content: impl IntoElement) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .child(
+            div()
+                .id(id)
+                .test_support()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(scroll)
+                .child(content),
+        )
+        .vertical_scrollbar(scroll)
 }
 
 /// Facts about what a dialog acts on, a label and a value a row.
@@ -247,6 +311,22 @@ pub fn sql(
             ))
         })
         .collect();
+    code_block(id, text, highlights, cx)
+}
+
+/// Commands of a database of documents, colored as its filters are.
+pub fn commands(id: &'static str, text: SharedString, cx: &App) -> AnyElement {
+    let highlights = crate::highlight::document_styles(&text, cx);
+    code_block(id, text, highlights, cx)
+}
+
+fn code_block(
+    id: &'static str,
+    text: SharedString,
+    highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    cx: &App,
+) -> AnyElement {
+    let tokens = tokens(cx);
     div()
         .id(id)
         .test_support()

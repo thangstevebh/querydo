@@ -1,7 +1,8 @@
 //! The History dialog: search the statements run in the app, filter them by connection and time,
-//! read one whole, and open it again in a new draft. A read of points opens its collection instead.
+//! read one whole, and open it again in a new draft. A read of a collection opens its tab instead.
 //! The store is read on the background executor.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -12,15 +13,18 @@ use gpui_kit::component::input::{
     DeleteToBeginningOfLine, Editor, EditorState, InputEvent, InputState, MoveDown, MoveUp,
     TextDecoration, TextDecorationCollection,
 };
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use qd_engine::DocumentTexts;
 use qd_store::{
     ConnectionId, Entry, EntryId, EntryKind, HISTORY_PAGE, HistoryConnection, HistoryQuery,
     HistoryStore, Omitted, PointsRead, SavedConnection, Status,
 };
 use rust_i18n::t;
 
+use crate::bridge::EngineBridge;
 use crate::connection_dialog::Kind;
 use crate::dialog::{self, Confirm, Dismiss};
 use crate::highlight;
@@ -33,6 +37,8 @@ use crate::ui::button::Look;
 use crate::ui::menu::{MenuItem, MenuState};
 use crate::ui::{self, Size};
 use crate::watchdog;
+
+mod documents;
 
 actions!(history, [DeleteEntry]);
 
@@ -48,6 +54,8 @@ const LOAD_AHEAD: usize = 20;
 const PREVIEW_CHARS: usize = 400;
 const LIST_WIDTH: f32 = 390.;
 const BODY_HEIGHT: f32 = 420.;
+/// What the SQL keeps under an error; the pane scrolls when it has no room for both.
+const SQL_UNDER_ERROR: f32 = 96.;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Period {
@@ -100,26 +108,35 @@ impl Period {
 pub struct Filters {
     pub connection: Option<ConnectionId>,
     pub period: Period,
-    /// Statements, imports, table copies or reads of points; `None` for all.
-    pub kind: Option<EntryKind>,
+    /// Statements, imports, table copies or reads of collections; none for all.
+    pub kinds: &'static [EntryKind],
 }
 
 /// The third filter, in its menu's order.
-const KINDS: [(Option<EntryKind>, &str); 5] = [
-    (None, "kind-all"),
-    (Some(EntryKind::Statement), "kind-statements"),
-    (Some(EntryKind::Import), "kind-imports"),
-    (Some(EntryKind::Copy), "kind-copies"),
-    (Some(EntryKind::Points), "kind-collections"),
+const KINDS: [(&[EntryKind], &str); 5] = [
+    (&[], "kind-all"),
+    (&[EntryKind::Statement], "kind-statements"),
+    (&[EntryKind::Import], "kind-imports"),
+    (&[EntryKind::Copy], "kind-copies"),
+    (
+        &[
+            EntryKind::Points,
+            EntryKind::Documents,
+            EntryKind::DocumentsWrite,
+        ],
+        "kind-collections",
+    ),
 ];
 
-fn kind_label(kind: Option<EntryKind>) -> SharedString {
-    match kind {
+fn kind_label(kinds: &[EntryKind]) -> SharedString {
+    match kinds.first() {
         None => t!("history.all_entries"),
         Some(EntryKind::Statement) => t!("history.statements"),
         Some(EntryKind::Import) => t!("history.imports"),
         Some(EntryKind::Copy) => t!("history.copies"),
-        Some(EntryKind::Points) => t!("history.collections"),
+        Some(EntryKind::Points | EntryKind::Documents | EntryKind::DocumentsWrite) => {
+            t!("history.collections")
+        }
     }
     .into()
 }
@@ -127,8 +144,8 @@ fn kind_label(kind: Option<EntryKind>) -> SharedString {
 pub enum HistoryEvent {
     Open(Entry),
     Insert(String),
-    /// Copy put the statement, or the filter of a read of points, on the clipboard.
-    Copied(EntryKind),
+    /// Copy put the text of the entry on the clipboard: what a toast says of it.
+    Copied(SharedString),
     Closed,
 }
 
@@ -164,8 +181,11 @@ pub struct HistoryDialog {
     /// The search text of what the list shows.
     searched: String,
     entries: Vec<Entry>,
+    /// Those of the reads of documents, as they are drawn: the stages of each are read for it.
+    lines: HashMap<EntryId, Line>,
     rows: Vec<Row>,
     list: ListState,
+    pane_scroll: ScrollHandle,
     selected: Option<EntryId>,
     /// The last page was full: there may be more.
     more: bool,
@@ -240,6 +260,7 @@ impl HistoryDialog {
             text: String::new(),
             searched: String::new(),
             entries: Vec::new(),
+            lines: HashMap::new(),
             rows: Vec::new(),
             list,
             selected: None,
@@ -248,6 +269,7 @@ impl HistoryDialog {
             generation: 0,
             message: None,
             menu: None,
+            pane_scroll: ScrollHandle::new(),
             clear_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
             viewer,
@@ -322,7 +344,7 @@ impl HistoryDialog {
             text: self.text.clone(),
             connection: self.filters.connection,
             since: self.filters.period.since(),
-            kind: self.filters.kind,
+            kinds: self.filters.kinds.to_vec(),
             after: None,
             limit: HISTORY_PAGE,
         }
@@ -454,6 +476,9 @@ impl HistoryDialog {
     }
 
     fn select(&mut self, id: Option<EntryId>, cx: &mut Context<Self>) {
+        if self.selected != id {
+            self.pane_scroll.set_offset(Point::default());
+        }
         self.selected = id;
         if let Some(row) = id.and_then(|id| self.rows.iter().position(|row| *row == Row::Entry(id)))
         {
@@ -470,9 +495,11 @@ impl HistoryDialog {
         }
         self.shown = Some(showing);
         let entry = self.selected_entry();
-        let text = entry.and_then(text_of).unwrap_or_default();
+        let text = entry.and_then(|entry| text_of(entry, cx));
+        let text = text.unwrap_or_default();
         let language = entry.map_or(self.viewer_language, |entry| match entry.kind {
             EntryKind::Points => highlight::JSON,
+            EntryKind::Documents | EntryKind::DocumentsWrite => highlight::DOCUMENT,
             _ => highlight::language(entry.db_kind.sql().unwrap_or(highlight::NO_CONNECTION)),
         });
         let mark = HighlightStyle {
@@ -530,12 +557,14 @@ impl HistoryDialog {
 
     /// A collection opens on its connection only: without one, no tab can show it.
     fn can_open(&self, entry: &Entry) -> bool {
-        match entry.kind {
-            EntryKind::Points => {
-                points_of(entry).is_some() && self.saved(entry.connection_id).is_some()
-            }
-            _ => entry.sql.is_some(),
-        }
+        let read = match entry.kind {
+            EntryKind::Points => points_of(entry).is_some(),
+            EntryKind::Documents => documents::read_of(entry).is_some(),
+            // No tab takes a command that changes documents.
+            EntryKind::DocumentsWrite => return false,
+            _ => return entry.sql.is_some(),
+        };
+        read && self.saved(entry.connection_id).is_some()
     }
 
     fn insert(&mut self, cx: &mut Context<Self>) {
@@ -543,18 +572,26 @@ impl HistoryDialog {
             return;
         }
         let entry = self.selected_entry();
-        if let Some(sql) = entry.filter(|entry| is_sql(entry)).and_then(text_of) {
+        if let Some(sql) = entry.filter(|entry| is_sql(entry))
+            && let Some(sql) = sql.sql.clone()
+        {
             cx.emit(HistoryEvent::Insert(sql));
         }
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(entry) = self.selected_entry()
-            && let Some(text) = text_of(entry)
+            && let Some(text) = text_of(entry, cx)
         {
-            let kind = entry.kind;
+            let copied = match entry.kind {
+                EntryKind::Points => t!("toast.copied_json"),
+                EntryKind::Documents if is_pipeline(entry) => t!("toast.copied_pipeline"),
+                EntryKind::Documents => t!("toast.copied_filter"),
+                _ => t!("toast.copied_statement"),
+            };
+            let copied = copied.into();
             cx.write_to_clipboard(ClipboardItem::new_string(text));
-            cx.emit(HistoryEvent::Copied(kind));
+            cx.emit(HistoryEvent::Copied(copied));
         }
     }
 
@@ -696,7 +733,7 @@ impl HistoryDialog {
                 KINDS.len(),
                 KINDS
                     .iter()
-                    .position(|(kind, _)| *kind == self.filters.kind),
+                    .position(|(kinds, _)| *kinds == self.filters.kinds),
             ),
         };
         self.menu = Some((menu, ui::menu::open(len, checked, window, cx)));
@@ -765,7 +802,7 @@ impl HistoryDialog {
             .into_any_element();
         }
         let searched = !self.searched.is_empty();
-        let mut text = match (self.filters.kind, searched) {
+        let mut text = match (self.filters.kinds.first(), searched) {
             (Some(EntryKind::Import), false) => t!("history.no_imports").to_string(),
             (Some(EntryKind::Import), true) => {
                 t!("history.no_imports_text", text = self.searched).to_string()
@@ -839,6 +876,10 @@ impl HistoryDialog {
         else {
             return div().into_any_element();
         };
+        let line = (entry.kind == EntryKind::Documents).then(|| {
+            let line = self.lines.entry(id);
+            line.or_insert_with(|| Line::of(entry, cx)).clone()
+        });
         let selected = self.selected == Some(id);
         let saved = self.saved(entry.connection_id);
         let name: SharedString = saved
@@ -852,7 +893,10 @@ impl HistoryDialog {
             Tone::Info => tokens.fg2,
         });
         let time: SharedString = local(entry.started_at).format("%H:%M").to_string().into();
-        let start = start_of(entry);
+        let start = match &line {
+            Some(line) => line.text.clone(),
+            None => start_of(entry),
+        };
         let snippet = match start.clone() {
             Some(text) => {
                 let mark = HighlightStyle {
@@ -925,8 +969,12 @@ impl HistoryDialog {
                     .when(entry.script_run.is_some(), |this| {
                         this.child(ui::label::tag(t!("history.script"), cx))
                     })
-                    .when(entry.kind == EntryKind::Points, |this| {
-                        this.child(ui::label::tag(t!("history.collection"), cx))
+                    .when(!is_sql(entry), |this| {
+                        let tag = match line.is_some_and(|line| line.pipeline) {
+                            true => t!("pipeline.pipeline"),
+                            false => t!("history.collection"),
+                        };
+                        this.child(ui::label::tag(tag, cx))
                     })
                     .child(div().flex_1())
                     .child(
@@ -947,7 +995,13 @@ impl HistoryDialog {
     /// The whole statement of the selected entry, with its error.
     fn pane(&self, cx: &mut Context<Self>) -> AnyElement {
         let tokens = tokens(cx);
-        let pane = v_flex().flex_1().min_w_0().min_h_0().bg(color(tokens.bg));
+        let pane = v_flex()
+            .id("history-pane")
+            .test_support()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.pane_scroll)
+            .bg(color(tokens.bg));
         let Some(entry) = self.selected_entry() else {
             return pane.into_any_element();
         };
@@ -973,8 +1027,11 @@ impl HistoryDialog {
             Tone::Warn => tokens.warn,
             Tone::Info => tokens.fg2,
         });
-        let points = points_of(entry);
-        let asked: Option<SharedString> = points.as_ref().map(|read| asked(read, None).into());
+        let (points, documents) = (points_of(entry), documents::read_of(entry));
+        let asked = points.as_ref().map(|read| asked(read, None));
+        let asked = asked.or_else(|| documents.as_ref().map(documents::detail));
+        let asked = asked.or_else(|| Some(documents::write_of(entry)?.name.to_string()));
+        let asked: Option<SharedString> = asked.map(Into::into);
         let label = [name.clone(), product.clone()]
             .into_iter()
             .chain(asked.clone())
@@ -982,6 +1039,7 @@ impl HistoryDialog {
         let label = label.collect::<Vec<_>>().join(" · ");
         let meta = h_flex()
             .id("history-detail")
+            .flex_none()
             .flex_wrap()
             .gap(px(8.))
             .py(px(9.))
@@ -1004,14 +1062,19 @@ impl HistoryDialog {
             .child(when)
             .child(div().text_color(outcome_color).child(outcome));
         let error = entry.error.clone().map(|error| {
-            div().px(px(14.)).pt(px(8.)).child(ui::message::plain(
-                "history-error",
-                Tone::Err,
-                error.into(),
-                cx,
-            ))
+            div()
+                .flex_none()
+                .px(px(14.))
+                .pt(px(8.))
+                .child(ui::message::plain(
+                    "history-error",
+                    Tone::Err,
+                    error.into(),
+                    cx,
+                ))
         });
-        let no_filter = points.is_some_and(|read| read.filter.is_none());
+        let no_filter = points.is_some_and(|read| read.filter.is_none())
+            || documents.is_some_and(|read| documents::has_no_filter(&read));
         let body = match &entry.sql {
             Some(_) if no_filter => div()
                 .py(px(10.))
@@ -1021,8 +1084,11 @@ impl HistoryDialog {
                 .child(t!("history.no_filter"))
                 .into_any_element(),
             Some(_) => div()
+                .id("history-sql")
+                .test_support()
                 .flex_1()
                 .min_h_0()
+                .when(entry.error.is_some(), |sql| sql.min_h(px(SQL_UNDER_ERROR)))
                 .py(px(6.))
                 .px(px(6.))
                 .child(
@@ -1142,10 +1208,10 @@ impl HistoryDialog {
             Menu::Kind => {
                 let items: Vec<_> = KINDS
                     .into_iter()
-                    .map(|(kind, id)| {
-                        MenuItem::new(id, kind_label(kind))
-                            .checked(self.filters.kind == kind)
-                            .on_choose(filter(cx, Box::new(move |filters| filters.kind = kind)))
+                    .map(|(kinds, id)| {
+                        MenuItem::new(id, kind_label(kinds))
+                            .checked(self.filters.kinds == kinds)
+                            .on_choose(filter(cx, Box::new(move |filters| filters.kinds = kinds)))
                     })
                     .collect();
                 ui::menu::Menu::new("history-menu", state, 180., close).items(items)
@@ -1251,11 +1317,12 @@ impl Render for HistoryDialog {
         let tokens = tokens(cx);
         let entry = self.selected_entry();
         let has_entry = entry.is_some();
-        let has_text = entry.is_some_and(|entry| text_of(entry).is_some());
+        let has_text = entry.is_some_and(has_text);
         let can_open = entry.is_some_and(|entry| self.can_open(entry));
         let can_insert = has_text && self.can_insert && entry.is_some_and(is_sql);
         let open: SharedString = match entry.is_none_or(is_sql) {
             true => t!("history.open").into(),
+            false if entry.is_some_and(is_pipeline) => t!("menu.open_pipeline").into(),
             false => t!("history.open_collection").into(),
         };
         let available = self.store.is_ok();
@@ -1285,7 +1352,7 @@ impl Render for HistoryDialog {
             ))
             .child(self.pick(
                 "history-kind",
-                kind_label(self.filters.kind),
+                kind_label(self.filters.kinds),
                 Menu::Kind,
                 cx,
             ));
@@ -1301,6 +1368,7 @@ impl Render for HistoryDialog {
         };
         let body = h_flex()
             .h(px(BODY_HEIGHT))
+            .min_h_0()
             .items_start()
             .border_t_1()
             .border_color(color(tokens.line))
@@ -1319,11 +1387,12 @@ impl Render for HistoryDialog {
             )
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .flex()
-                    .child(self.pane(cx)),
+                    .child(self.pane(cx))
+                    .vertical_scrollbar(&self.pane_scroll),
             );
         let footer = dialog::footer(cx)
             .child(ui::button::off(
@@ -1389,6 +1458,7 @@ impl Render for HistoryDialog {
             ))
         });
         dialog::panel("history-dialog-panel", 980., cx)
+            .max_h(dialog::max_height(window, cx))
             .relative()
             .key_context(KEYS)
             .on_action(cx.listener(|this, _: &Confirm, window, cx| this.confirm(window, cx)))
@@ -1452,23 +1522,25 @@ fn day_label(time: SystemTime) -> String {
 /// `4 rows · 6 ms`, `ERROR 42703 · 4 ms`, `cancelled · 12.1 s`.
 fn outcome(entry: &Entry) -> (SharedString, Tone) {
     let time = result::time(entry.duration);
-    let points = entry.kind == EntryKind::Points;
     match entry.status {
         Status::Ok => {
-            let text = match entry.row_count {
-                Some(1) if points => t!("history.one_point", time = time),
-                Some(rows) if points => t!(
-                    "history.points",
-                    points = result::count(rows as usize),
+            let rows = entry.row_count.map(|rows| rows as usize);
+            let text = match (entry.kind, rows) {
+                (_, None) => t!("history.done", time = time),
+                (EntryKind::Points, Some(1)) => t!("history.one_point", time = time),
+                (EntryKind::Points, Some(rows)) => {
+                    t!("history.points", points = result::count(rows), time = time)
+                }
+                (EntryKind::Documents | EntryKind::DocumentsWrite, Some(1)) => {
+                    t!("history.one_document", time = time)
+                }
+                (EntryKind::Documents | EntryKind::DocumentsWrite, Some(rows)) => t!(
+                    "history.documents",
+                    documents = result::count(rows),
                     time = time
                 ),
-                Some(1) => t!("history.one_row", time = time),
-                Some(rows) => t!(
-                    "history.rows",
-                    rows = result::count(rows as usize),
-                    time = time
-                ),
-                None => t!("history.done", time = time),
+                (_, Some(1)) => t!("history.one_row", time = time),
+                (_, Some(rows)) => t!("history.rows", rows = result::count(rows), time = time),
             };
             (text.into(), Tone::Ok)
         }
@@ -1511,7 +1583,10 @@ fn size(bytes: u64) -> String {
 }
 
 fn is_sql(entry: &Entry) -> bool {
-    entry.kind != EntryKind::Points
+    !matches!(
+        entry.kind,
+        EntryKind::Points | EntryKind::Documents | EntryKind::DocumentsWrite
+    )
 }
 
 /// The read an entry is of; `None` for a statement, and for a read this querydo cannot tell.
@@ -1522,18 +1597,71 @@ fn points_of(entry: &Entry) -> Option<PointsRead> {
     }
 }
 
-/// What the viewer shows and Copy copies: the statement, or the filter laid out.
-fn text_of(entry: &Entry) -> Option<String> {
-    if is_sql(entry) {
-        return entry.sql.clone();
+fn is_pipeline(entry: &Entry) -> bool {
+    documents::read_of(entry).is_some_and(|read| documents::is_pipeline(&read))
+}
+
+/// The words of the database of a read of documents.
+fn texts_of(entry: &Entry, cx: &App) -> Option<DocumentTexts> {
+    let engine = cx.try_global::<EngineBridge>()?.engine();
+    engine.document_texts(entry.db_kind)
+}
+
+/// The line of a read of documents in the list.
+#[derive(Clone)]
+struct Line {
+    text: Option<String>,
+    pipeline: bool,
+}
+
+impl Line {
+    fn of(entry: &Entry, cx: &App) -> Self {
+        let Some(read) = documents::read_of(entry) else {
+            return Self {
+                text: start_of(entry),
+                pipeline: false,
+            };
+        };
+        Self {
+            text: Some(documents::line(&read, texts_of(entry, cx).as_ref())),
+            pipeline: documents::is_pipeline(&read),
+        }
     }
-    let filter = points_of(entry)?.filter?;
-    Some(json_layout::laid_out(&filter).unwrap_or(filter))
+}
+
+/// What the viewer shows and Copy copies: the statement, or the filter laid out.
+fn text_of(entry: &Entry, cx: &App) -> Option<String> {
+    match entry.kind {
+        EntryKind::Points => {
+            let filter = points_of(entry)?.filter?;
+            Some(json_layout::laid_out(&filter).unwrap_or(filter))
+        }
+        EntryKind::Documents => {
+            documents::text_of(documents::read_of(entry)?, texts_of(entry, cx).as_ref())
+        }
+        EntryKind::DocumentsWrite => Some(documents::write_of(entry)?.command),
+        _ => entry.sql.clone(),
+    }
+}
+
+/// [`text_of`] has something.
+fn has_text(entry: &Entry) -> bool {
+    match entry.kind {
+        EntryKind::Points => points_of(entry).is_some_and(|read| read.filter.is_some()),
+        EntryKind::Documents => {
+            documents::read_of(entry).is_some_and(|read| !documents::has_no_filter(&read))
+        }
+        EntryKind::DocumentsWrite => documents::write_of(entry).is_some(),
+        _ => entry.sql.is_some(),
+    }
 }
 
 /// The line of an entry in the list; `None` when it has no text.
 fn start_of(entry: &Entry) -> Option<String> {
     let sql = entry.sql.as_deref()?;
+    if let Some(write) = documents::write_of(entry) {
+        return Some(preview(&write.command));
+    }
     Some(match points_of(entry) {
         Some(read) => asked(&read, read.filter.as_deref()),
         None => preview(sql),

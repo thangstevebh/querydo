@@ -9,14 +9,19 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{AsyncWindowContext, SharedString, Task};
-use qd_core::{Error, PointQuery, Row, Value};
-use qd_engine::{ExportError, PointsHandle, RowSink, Run, SessionHandle};
+use qd_core::{
+    CollectionName, DocumentColumn, DocumentIndex, DocumentQuery, Error, PointQuery, Row, Value,
+};
+use qd_engine::{
+    DocumentsHandle, ExportError, FileDocument, PointsHandle, RowSink, Run, SessionHandle,
+};
 use qd_export::{FileOptions, FileOutput, InsertOptions, RowFormat, TempFiles};
 use qd_sql::TableQuery;
 use qd_store::ExportChoices;
 use rust_i18n::t;
 use tokio::task::JoinHandle;
 
+use crate::documents_tab::{is_answer, is_listed};
 use crate::export::{self, Claim, Counted, Shared, Via};
 use crate::result::{self, count};
 use crate::ui::Tone;
@@ -29,6 +34,7 @@ const TICK: Duration = Duration::from_millis(100);
 pub enum Unit {
     Rows,
     Points,
+    Documents,
 }
 
 /// A connection an export reads over.
@@ -36,6 +42,7 @@ pub enum Unit {
 pub(crate) enum Reading {
     Session(SessionHandle),
     Points(PointsHandle),
+    Documents(DocumentsHandle),
 }
 
 impl Reading {
@@ -43,6 +50,7 @@ impl Reading {
         let _ = match self {
             Self::Session(session) => session.cancel().await,
             Self::Points(points) => points.cancel().await,
+            Self::Documents(documents) => documents.cancel().await,
         };
     }
 
@@ -50,6 +58,7 @@ impl Reading {
         let _ = match self {
             Self::Session(session) => session.close().await,
             Self::Points(points) => points.close().await,
+            Self::Documents(documents) => documents.close().await,
         };
     }
 }
@@ -124,6 +133,12 @@ impl Exporting {
                 points = rows,
                 size = size
             ),
+            Unit::Documents => t!(
+                "export.exporting_documents",
+                file = file,
+                documents = rows,
+                size = size
+            ),
         }
         .into()
     }
@@ -136,6 +151,14 @@ impl Exporting {
         match self.unit {
             Unit::Rows => t!("export.of_rows", done = done, total = total, size = size),
             Unit::Points => t!("export.of_points", done = done, total = total, size = size),
+            Unit::Documents => {
+                t!(
+                    "export.of_documents",
+                    done = done,
+                    total = total,
+                    size = size
+                )
+            }
         }
         .into()
     }
@@ -235,6 +258,21 @@ impl Exported {
                         file = file,
                         time = time
                     ),
+                    (Unit::Documents, 1) => {
+                        t!(
+                            "export.done_document",
+                            size = size,
+                            file = file,
+                            time = time
+                        )
+                    }
+                    (Unit::Documents, documents) => t!(
+                        "export.done_documents",
+                        documents = count(documents),
+                        size = size,
+                        file = file,
+                        time = time
+                    ),
                 }
             }
             Self::Cancelled { rows, bytes } => {
@@ -257,6 +295,15 @@ impl Exported {
                     (Unit::Points, points) => t!(
                         "export.cancelled_points",
                         points = count(points),
+                        size = size,
+                        nothing = nothing
+                    ),
+                    (Unit::Documents, 1) => {
+                        t!("export.cancelled_document", size = size, nothing = nothing)
+                    }
+                    (Unit::Documents, documents) => t!(
+                        "export.cancelled_documents",
+                        documents = count(documents),
                         size = size,
                         nothing = nothing
                     ),
@@ -292,10 +339,28 @@ pub(crate) enum Rows {
     Again(SessionHandle, String, Option<TableQuery>),
     /// The points of a collection, read again from the first one.
     Points(PointsHandle, String, Box<PointQuery>),
+    /// The documents of a collection, or what a pipeline makes of them, read again from the first
+    /// one.
+    Documents(DocumentsHandle, Box<DocumentsRead>),
     /// Every row loaded, from memory.
-    Loaded,
+    Loaded(Run),
     /// The rows picked, in the order they show.
-    Picked(Arc<[PickedRow]>),
+    Picked(Run, Arc<[PickedRow]>),
+    /// The documents loaded, or those picked in the order they show, with the columns shown.
+    LoadedDocuments(Run, Option<Arc<[FileDocument]>>, Vec<DocumentColumn>),
+}
+
+impl Rows {
+    fn are_documents(&self) -> bool {
+        matches!(self, Self::Documents(..) | Self::LoadedDocuments(..))
+    }
+}
+
+pub(crate) struct DocumentsRead {
+    pub name: CollectionName,
+    pub query: DocumentQuery,
+    /// Of a file with columns; `None` for those of the first documents.
+    pub columns: Option<Vec<DocumentColumn>>,
 }
 
 /// A row Export Selection… writes.
@@ -321,7 +386,6 @@ pub(crate) struct FileJob {
     pub path: PathBuf,
     pub files: FileOptions,
     pub choices: (ExportChoices, Option<InsertOptions>),
-    pub run: Run,
     pub shared: Arc<Shared>,
     pub stored: HashMap<usize, Vec<(usize, Value)>>,
     /// Of a file of the rows loaded: those a save deleted, and the rows saves added.
@@ -361,7 +425,6 @@ pub(crate) async fn write_export(job: FileJob, rows: Rows, own: Option<Reading>)
         path,
         files,
         choices: (choices, insert),
-        run,
         shared,
         stored,
         saved,
@@ -372,7 +435,13 @@ pub(crate) async fn write_export(job: FileJob, rows: Rows, own: Option<Reading>)
             as Box<dyn RowSink>
     };
     let ended = match export::row_format(&choices, insert) {
-        Ok(format) => write_file(&path, files, format, &run, &rows, &shared, sink).await,
+        Ok(format) => {
+            let format = match rows.are_documents() {
+                true => format.for_documents(),
+                false => format,
+            };
+            write_file(&path, files, format, &rows, &shared, sink).await
+        }
         Err(error) => Exported::failed(export::io_text(&error)),
     };
     if let Some(own) = own {
@@ -386,7 +455,6 @@ async fn write_file(
     path: &Path,
     files: FileOptions,
     format: RowFormat,
-    run: &Run,
     rows: &Rows,
     shared: &Arc<Shared>,
     counted: impl FnOnce(Box<dyn RowSink>) -> Box<dyn RowSink>,
@@ -407,6 +475,12 @@ async fn write_file(
             export::io_text(&error)
         },
         lost: None,
+    };
+    let shape = |columns| format.document_shape(columns);
+    let shape = match rows {
+        Rows::Documents(_, read) => shape(read.columns.clone()),
+        Rows::LoadedDocuments(_, _, columns) => shape(Some(columns.clone())),
+        _ => shape(None),
     };
     let opened = FileOutput::open(path, files, TempFiles::default(), Arc::clone(&shared.disk))
         .and_then(|output| {
@@ -432,12 +506,22 @@ async fn write_file(
                 .map(|summary| summary.rows),
             Err(error) => Err(error.into()),
         },
+        Rows::Documents(documents, read) => match indexes_of(documents, &read.name).await {
+            Ok(indexes) => documents
+                .export(&read.name, read.query.clone(), indexes, shape, sink)
+                .await
+                .map(|summary| summary.rows),
+            Err(error) => Err(error.into()),
+        },
+        Rows::LoadedDocuments(run, picked, _) => {
+            run.export_documents(picked.clone(), shape, sink).await
+        }
         // The sink leaves rows out and adds others: it counts what it wrote.
-        Rows::Loaded => run
+        Rows::Loaded(run) => run
             .export_loaded(sink)
             .await
             .map(|_| shared.written.load(Ordering::Relaxed)),
-        Rows::Picked(picked) => write_picked(run, picked.clone(), sink).await,
+        Rows::Picked(run, picked) => write_picked(run, picked.clone(), sink).await,
     };
     match result {
         Ok(written) => {
@@ -470,6 +554,29 @@ async fn write_file(
             lost: Some(error),
         },
     }
+}
+
+/// The indexes of a collection, whose keys get a column seen or not. The server answers with none
+/// also for a name it does not know, and the file would be one of an empty collection.
+async fn indexes_of(
+    documents: &DocumentsHandle,
+    name: &CollectionName,
+) -> Result<Vec<DocumentIndex>, Error> {
+    // A user may read a collection and not see its indexes.
+    let indexes = match documents.indexes(name).await {
+        Err(error) if !is_answer(&error) => return Err(error),
+        answer => answer.unwrap_or_default(),
+    };
+    if indexes.is_empty() && is_listed(name) {
+        match documents.collections(&name.database).await {
+            Ok(all) if !all.iter().any(|known| known.name == name.collection) => {
+                return Err(Error::NoSuchCollection(name.collection.clone()));
+            }
+            Err(error) if !is_answer(&error) => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(indexes)
 }
 
 /// The numbered files in the folder that `kept` did not replace: read with the new ones they
@@ -579,6 +686,32 @@ mod tests {
                 Exported::Cancelled { rows: 0, bytes: 0 },
                 Unit::Points,
                 "Export cancelled. products.csv was not written.",
+            ),
+            (
+                done(1204, &[]),
+                Unit::Documents,
+                "Exported 1,204 documents (3 KB) to products.csv in 12 ms.",
+            ),
+            (
+                done(1, &[]),
+                Unit::Documents,
+                "Exported 1 document (3 KB) to products.csv in 12 ms.",
+            ),
+            (
+                Exported::Cancelled {
+                    rows: 1,
+                    bytes: 2_500,
+                },
+                Unit::Documents,
+                "Export cancelled after 1 document (3 KB). products.csv was not written.",
+            ),
+            (
+                Exported::Cancelled {
+                    rows: 1200,
+                    bytes: 2_500,
+                },
+                Unit::Documents,
+                "Export cancelled after 1,200 documents (3 KB). products.csv was not written.",
             ),
         ] {
             assert_eq!(whole(ended, unit, false), text);

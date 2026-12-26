@@ -84,6 +84,17 @@ pub enum StoreError {
     NoClientCertificate(Database),
     #[error("{} connections have no user name: the API key is kept where a password is", .0.name())]
     NoUserName(Database),
+    /// See `ConnectionStore::without`.
+    #[error("{} connections cannot be saved by this version", .0.name())]
+    NotSaved(Database),
+    #[error("{} connections name one server", .0.name())]
+    OneServer(Database),
+    #[error("a name that DNS turns into the servers (srv) goes with no port and no other server")]
+    DnsNamesServers,
+    #[error("a direct connection goes to one server, by its host and port")]
+    DirectToOne,
+    #[error("{} connections keep no links between collections", .0.name())]
+    NoLinks(Database),
     #[error("{} connections name no database", .0.name())]
     NoDatabase(Database),
     #[error("a connection named `{0}` already exists")]

@@ -1,6 +1,6 @@
 ---
 source: apps/desktop/tests/texts.rs
-expression: said
+expression: as_on_macos(said)
 ---
 1 pg · PostgreSQL
   field-type: "PostgreSQL"
@@ -121,6 +121,33 @@ expression: said
   field-tls-mode: "Off"
   field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
     Off: Not encrypted. The API key is sent as it is.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
+7 docs · MongoDB
+  field-type: "MongoDB"
+  field-name: "", value "7 docs"
+  field-host: "", value "127.0.0.1, 127.0.0.1:2"
+  field-port: "", value "1"
+  field-dns: "Find the servers through DNS (mongodb+srv)", off
+  field-this-server: "Connect to this server only", off, disabled
+  field-host-hint: "Several servers of one replica set. querydo connects to the first one that answers, then to the primary it names."
+  field-database: "", value "shop"
+  field-user: "", value "qd"
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-login-database: "admin", value "shop", placeholder "admin"
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. It does not replace a MongoDB user with the read role."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Off"
+  field-tls-mode: "Off"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "With User and Password empty, the certificate also logs you in (X.509)."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Only the sign-in is encrypted.
     Require: Always encrypted. Certificate not checked.
     Verify CA: Checks that a trusted CA signed the certificate.
     Verify CA and host name: Also checks that the certificate is for this host.

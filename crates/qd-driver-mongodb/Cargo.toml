@@ -1,0 +1,27 @@
+[package]
+name = "qd-driver-mongodb"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bson.workspace = true
+data-encoding.workspace = true
+futures-util.workspace = true
+md-5.workspace = true
+percent-encoding.workspace = true
+qd-core.workspace = true
+qd-driver = { workspace = true, features = ["tls"] }
+ring.workspace = true
+rustls.workspace = true
+secrecy.workspace = true
+stringprep.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }
+tokio-rustls.workspace = true
+
+[dev-dependencies]
+qd-driver = { workspace = true, features = ["testing", "tls"] }
+qd-tunnel = { workspace = true, features = ["testing"] }
+tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }

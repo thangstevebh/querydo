@@ -25,6 +25,11 @@ pub const FILTER_AFTER: usize = 12;
 /// The rows of a longer menu scroll: twelve rows and the lines between their groups fit.
 const MAX_ROWS_HEIGHT: f32 = 320.;
 
+/// Kept free between a menu and the edges of the window.
+const MARGIN: f32 = 8.;
+/// The lines around the rows and the space over and under them.
+const FRAME: f32 = 10.;
+
 /// Letters typed within this time make one prefix, as in the menus of macOS.
 const TYPED_PAUSE: Duration = Duration::from_millis(1000);
 
@@ -387,7 +392,7 @@ pub struct Menu {
     nothing: Option<Nothing>,
     /// Opened by an item of another menu: ← closes it too.
     nested: bool,
-    /// Every row shows, with no scroll: a menu of the menu row.
+    /// Every row shows, and they scroll only in a window too low for them: a menu of the menu row.
     full: bool,
 }
 
@@ -418,7 +423,7 @@ impl Menu {
         self
     }
 
-    /// Every row shows: the rows do not scroll past twelve.
+    /// Every row shows: the rows do not scroll past twelve, only in a window too low for them.
     pub fn full(mut self) -> Self {
         self.full = true;
         self
@@ -483,7 +488,7 @@ fn starting_with(labels: &[(SharedString, bool)], prefix: &str) -> Option<usize>
 }
 
 impl RenderOnce for Menu {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let tokens = tokens(cx);
         let state = self.state.read(cx);
         let query = state.query(cx);
@@ -753,7 +758,10 @@ impl RenderOnce for Menu {
         let any_rows = !shown.is_empty();
         let mut rows = v_flex()
             .id("menu-rows")
-            .when(!self.full, |rows| rows.max_h(px(MAX_ROWS_HEIGHT)))
+            .max_h(match self.full {
+                true => window.viewport_size().height - px(2. * MARGIN + FRAME),
+                false => px(MAX_ROWS_HEIGHT),
+            })
             .overflow_y_scroll()
             .track_scroll(&scroll);
         for (ix, (item, found)) in shown.into_iter().enumerate() {
@@ -1009,13 +1017,12 @@ fn row(
         })
         .when_some(item.sub, |row, sub| {
             // Past the panel's edge, over its border and padding.
-            row.relative()
-                .child(
-                    div().absolute().left_full().top(px(-5.)).child(
-                        deferred(anchored().snap_to_window_with_margin(px(8.)).child(sub))
-                            .with_priority(3),
-                    ),
-                )
+            row.relative().child(
+                div().absolute().left_full().top(px(-5.)).child(
+                    deferred(anchored().snap_to_window_with_margin(px(MARGIN)).child(sub))
+                        .with_priority(3),
+                ),
+            )
         })
 }
 
@@ -1025,7 +1032,7 @@ pub fn above(menu: impl IntoElement) -> Div {
         deferred(
             anchored()
                 .anchor(Anchor::BottomLeft)
-                .snap_to_window_with_margin(px(8.))
+                .snap_to_window_with_margin(px(MARGIN))
                 .child(div().mb(px(4.)).child(menu)),
         )
         .with_priority(2),
@@ -1040,7 +1047,7 @@ pub fn below(menu: impl IntoElement, right: bool) -> Div {
         deferred(
             anchored()
                 .when(right, |anchored| anchored.anchor(Anchor::TopRight))
-                .snap_to_window_with_margin(px(8.))
+                .snap_to_window_with_margin(px(MARGIN))
                 .child(div().mt(px(4.)).child(menu)),
         )
         .with_priority(2),
@@ -1053,7 +1060,7 @@ pub fn under(menu: impl IntoElement) -> Div {
     div().absolute().top_full().left_0().child(
         deferred(
             anchored()
-                .snap_to_window_with_margin(px(8.))
+                .snap_to_window_with_margin(px(MARGIN))
                 .child(div().mt(px(1.)).child(menu)),
         )
         .with_priority(2),
@@ -1065,7 +1072,7 @@ pub fn at(position: Point<Pixels>, menu: impl IntoElement) -> impl IntoElement {
     deferred(
         anchored()
             .position(position)
-            .snap_to_window_with_margin(px(8.))
+            .snap_to_window_with_margin(px(MARGIN))
             .child(menu),
     )
     .with_priority(1)

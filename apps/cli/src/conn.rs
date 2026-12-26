@@ -277,15 +277,15 @@ async fn typed(question: String) -> Result<Option<SecretString>, Failure> {
     Ok(Some(typed).filter(|typed| !typed.expose_secret().is_empty()))
 }
 
-/// Always, for a database `qd` has no request that writes to; otherwise as the connection's flag
-/// says.
+/// Always, for a database querydo has no request that writes to; otherwise as the connection's flag
+/// says, which is for the app too.
 fn reads_only(saved: &SavedConnection) -> bool {
-    saved.read_only || saved.config.kind.sql().is_none()
+    saved.read_only || !saved.config.kind.takes_writes()
 }
 
-/// `--no-read-only` on a database that is only read would promise what `qd` cannot do.
+/// `--no-read-only` on a database that is only read would promise what querydo cannot do.
 fn check_writes(kind: Database, read_only: Option<bool>) -> Result<(), Failure> {
-    if read_only == Some(false) && kind.sql().is_none() {
+    if read_only == Some(false) && !kind.takes_writes() {
         return Err(Failure::new(
             Exit::Usage,
             format!(
@@ -502,6 +502,14 @@ async fn edit(name: String, change: Change<'_>, safety: Safety) -> Result<Exit, 
         (store, password, ssh_secrets, Some(product))
     };
     let name = saved.name.clone();
+    // What it was until now had no use for the flag: it starts with that of its environment, as a
+    // new connection does.
+    let starts = !saved.config.kind.takes_writes() && config.kind.takes_writes();
+    let read_only = safety.read_only.or_else(|| {
+        let id = environment.unwrap_or(saved.environment)?;
+        let environment = environments.iter().find(|it| it.id == id)?;
+        starts.then_some(environment.read_only)
+    });
     let changed = (change.url.is_some() || ssh_replaced || change.no_ssh).then_some(config);
     let left = left_behind(&saved, &password, &ssh_secrets, changed.as_ref());
     let folder = change.folder;
@@ -513,7 +521,7 @@ async fn edit(name: String, change: Change<'_>, safety: Safety) -> Result<Exit, 
             product,
             password: password.as_update(),
             environment,
-            read_only: safety.read_only,
+            read_only,
             ssh_secret: ssh_secret.as_update(),
             ssh_jump_secret: ssh_jump_secret.as_update(),
             folder: folder.as_ref().map(|path| {

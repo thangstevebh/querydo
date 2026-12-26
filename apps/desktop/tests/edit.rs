@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     Action as _, AnyWindowHandle, App, AppContext as _, ElementId, Modifiers, TestAppContext,
-    Window,
+    Window, px,
 };
 use qd_core::{ConnectionConfig, Value, value_text};
 use qd_desktop::history::History;
@@ -2070,6 +2070,29 @@ fn number(window: &Window, row: usize) -> String {
     label(window, cell(row, 0))
 }
 
+/// The value panel says the number the grid shows, not how far down the row is.
+#[gpui_kit::test]
+async fn sqlite_the_panel_names_a_row_under_a_new_one(cx: &mut TestAppContext) {
+    let (window, _) = shop(cx, "panel_rows.sqlite", Setup::default()).await;
+    select(cx, window, "select * from orders order by id", EDITABLE).await;
+    click(cx, window, cell(0, 2));
+    press(cx, window, "space");
+    press(cx, window, "cmd-d");
+    check(cx, window, |window| {
+        assert_eq!(number(window, 1), "+1");
+        assert_eq!(number(window, 2), "2");
+    });
+    for (row, name) in [(2, "row 2"), (1, "row +1"), (0, "row 1")] {
+        click(cx, window, cell(row, 2));
+        settle(cx, window, name, |window, _| {
+            let head = window.find("value-head");
+            let text = head.label().unwrap_or_default();
+            text.split(" · ").any(|part| part == name)
+        })
+        .await;
+    }
+}
+
 fn click_with(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -2745,4 +2768,47 @@ async fn sqlite_the_cascade_warning_follows_foreign_keys(cx: &mut TestAppContext
         );
         cx.update(|cx| cx.quit());
     }
+}
+
+/// The statements give way in a low window: the warning and the buttons are there without a scroll.
+#[gpui_kit::test]
+async fn sqlite_the_preview_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let file = sqlite_url("low-window.sqlite");
+    build(
+        &file,
+        "create table orders(id integer primary key, note text);
+         insert into orders values (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd');
+         create table items(order_id integer references orders(id) on delete cascade);",
+    );
+    let url = format!("{file}?foreign_keys=on");
+    let window = window_of(cx, "shop", &url, Setup::default()).await;
+    select(cx, window, "select * from orders order by id", EDITABLE).await;
+    let long = "a note long enough to take more than one line of the preview ".repeat(4);
+    for row in 0..3 {
+        edit(cx, window, row, 2, &long, "enter");
+    }
+    click(cx, window, cell(3, 2));
+    press(cx, window, "cmd-backspace");
+    review(cx, window).await;
+    settle(cx, window, "the cascade warning", |window, _| {
+        shows(window, "save-cascade")
+    })
+    .await;
+    at_each_size(cx, window, |window, _| {
+        let stay = [
+            "save-title",
+            "save-explanation",
+            "save-cascade",
+            "copy-sql",
+            "run-save",
+        ];
+        fits(window, "save-dialog", &stay);
+        let statements = window.find("save-sql").bounds();
+        assert!(statements.size.height >= px(54.), "{statements:?}");
+        let below = window.find("save-cascade").bounds();
+        assert!(
+            statements.bottom() < below.top(),
+            "{statements:?}, {below:?}"
+        );
+    });
 }

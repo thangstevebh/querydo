@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui_kit::{App, Global, Task};
 use qd_store::{
-    CollectionTab, QueryId, QueryStore, StoreError, Tab, TabKind, VisualStore, Workspace,
-    WorkspaceIndex,
+    CollectionTab, DocumentsTab, QueryId, QueryStore, StoreError, Tab, TabKind, VisualStore,
+    Workspace, WorkspaceIndex,
 };
 use rust_i18n::t;
 
@@ -182,20 +182,25 @@ pub struct Restored {
 pub enum Kept {
     Query(Restored),
     Collection(CollectionTab),
+    Documents(DocumentsTab),
 }
 
 /// `restored` with the collections of the index between them, where they were. The tabs left out
 /// count too: a place is one among the tabs of the index.
 pub fn in_place(restored: Vec<Restored>, index: &WorkspaceIndex) -> Vec<Kept> {
-    let mut collections: Vec<&CollectionTab> = index.collections.iter().collect();
-    collections.sort_by_key(|tab| tab.place);
+    let points = index.collections.iter();
+    let points = points.map(|tab| (tab.place, Kept::Collection(tab.clone())));
+    let documents = index.documents.iter();
+    let documents = documents.map(|tab| (tab.place, Kept::Documents(tab.clone())));
+    let mut collections: Vec<(usize, Kept)> = points.chain(documents).collect();
+    collections.sort_by_key(|(place, _)| *place);
     let mut collections = collections.into_iter().peekable();
     let mut restored = restored.into_iter().peekable();
     let mut kept = Vec::new();
     let mut place = 0;
     for tab in &index.tabs {
-        while let Some(tab) = collections.next_if(|tab| tab.place <= place) {
-            kept.push(Kept::Collection(tab.clone()));
+        while let Some((_, tab)) = collections.next_if(|(at, _)| *at <= place) {
+            kept.push(tab);
             place += 1;
         }
         if let Some(tab) = restored.next_if(|open| open.record.id == tab.id) {
@@ -203,7 +208,7 @@ pub fn in_place(restored: Vec<Restored>, index: &WorkspaceIndex) -> Vec<Kept> {
         }
         place += 1;
     }
-    kept.extend(collections.cloned().map(Kept::Collection));
+    kept.extend(collections.map(|(_, tab)| tab));
     kept
 }
 
@@ -383,7 +388,7 @@ pub fn write(
 mod tests {
     use std::fs;
 
-    use qd_core::RelationKind;
+    use qd_core::{CollectionName, RelationKind};
     use qd_store::{PropertiesPart, QueryId, TabId, TablePage};
 
     use super::*;
@@ -615,7 +620,8 @@ mod tests {
     }
 
     /// The tabs of an index in the order the window opens them: `collections` at their places
-    /// among `tabs` drafts, of which those in `left_out` cannot open.
+    /// among `tabs` drafts, of which those in `left_out` cannot open. One named `shop.orders` is
+    /// of documents.
     fn placed(tabs: usize, left_out: &[usize], collections: &[(&str, usize)]) -> Vec<String> {
         let connection = qd_store::ConnectionId::new();
         let mut index = WorkspaceIndex::default();
@@ -625,14 +631,21 @@ mod tests {
                 Tab::new(TabId::new(), TabKind::Draft { title })
             })
             .collect();
-        index.collections = collections
-            .iter()
-            .map(|(name, place)| {
-                let mut tab = CollectionTab::new(TabId::new(), connection, (*name).into());
-                tab.place = *place;
-                tab
-            })
-            .collect();
+        for (name, place) in collections {
+            match name.split_once('.') {
+                Some((database, name)) => {
+                    let name = CollectionName::new(database, name);
+                    let mut tab = DocumentsTab::new(TabId::new(), connection, name);
+                    tab.place = *place;
+                    index.documents.push(tab);
+                }
+                None => {
+                    let mut tab = CollectionTab::new(TabId::new(), connection, (*name).into());
+                    tab.place = *place;
+                    index.collections.push(tab);
+                }
+            }
+        }
         let restored = index
             .tabs
             .iter()
@@ -653,6 +666,7 @@ mod tests {
                     other => panic!("{other:?}"),
                 },
                 Kept::Collection(tab) => tab.collection,
+                Kept::Documents(tab) => tab.name().to_string(),
             })
             .collect()
     }
@@ -668,6 +682,15 @@ mod tests {
         // The tab before `a` is gone: `a` still stands before `q1`.
         assert_eq!(placed(2, &[0], &[("a", 1)]), ["a", "q1"]);
         assert_eq!(placed(2, &[0, 1], &[("a", 2)]), ["a"]);
+        // Points and documents between one another.
+        assert_eq!(
+            placed(
+                1,
+                &[],
+                &[("b", 3), ("shop.orders", 0), ("shop.old", 4), ("a", 2)]
+            ),
+            ["shop.orders", "q0", "a", "b", "shop.old"]
+        );
     }
 
     /// A file written by hand or by an older build: every tab still opens, once.

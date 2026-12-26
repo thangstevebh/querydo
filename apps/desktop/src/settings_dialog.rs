@@ -77,6 +77,7 @@ pub struct SettingsDialog {
     menu: Option<(Menu, Entity<MenuState>)>,
     /// `settings.toml` could not be written; the change holds until the app quits.
     failure: Option<SharedString>,
+    page_scroll: ScrollHandle,
     focus: FocusHandle,
     nav_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -113,6 +114,7 @@ impl SettingsDialog {
             keys_search,
             menu: None,
             failure: None,
+            page_scroll: ScrollHandle::new(),
             focus,
             nav_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -125,7 +127,7 @@ impl SettingsDialog {
 
     /// Leaving Environments writes its fields, as Done did; a field that breaks the rules keeps the
     /// page, with the reason under it.
-    pub fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         if page == self.page {
             return;
         }
@@ -136,7 +138,8 @@ impl SettingsDialog {
         }
         self.close_menu(window, cx);
         self.page = page;
-        window.focus(&self.focus, cx);
+        self.page_scroll.set_offset(Point::default());
+        window.focus(&self.nav_focus, cx);
         cx.notify();
     }
 
@@ -243,27 +246,17 @@ impl SettingsDialog {
     }
 
     /// The pages, a list the keys move in.
-    fn nav(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn nav(&self, cx: &mut Context<Self>) -> Div {
         let tokens = tokens(cx);
         let current = Page::ALL.iter().position(|page| *page == self.page);
-        let nav = v_flex()
-            .id("settings-nav")
-            .w(px(NAV_WIDTH))
-            .flex_none()
-            .p(px(6.))
-            .gap(px(1.))
-            .bg(color(tokens.side))
-            .border_r_1()
-            .border_color(color(tokens.line));
-        ui::list::keys(
-            nav,
+        let pages = ui::list::keys(
+            v_flex().id("settings-nav").test_support().gap(px(1.)),
             &self.nav_focus,
             tokens.side,
             Page::ALL.map(Page::name).into(),
             current,
             ui::listen_with(cx, |this: &mut Self, ix: usize, window, cx| {
                 this.show(Page::ALL[ix], window, cx);
-                window.focus(&this.nav_focus, cx);
             }),
             cx,
         )
@@ -276,7 +269,16 @@ impl SettingsDialog {
                 .aria_label(name.clone())
                 .aria_selected(on)
                 .child(div().truncate().child(name))
-        }))
+        }));
+        // The ring of the list is drawn around it, in this padding.
+        v_flex()
+            .w(px(NAV_WIDTH))
+            .flex_none()
+            .p(px(6.))
+            .bg(color(tokens.side))
+            .border_r_1()
+            .border_color(color(tokens.line))
+            .child(pages)
     }
 
     fn appearance(&self, cx: &mut Context<Self>) -> Div {
@@ -527,6 +529,7 @@ impl SettingsDialog {
         let query = self.keys_search.read(cx).value().to_string();
         let mut list = v_flex()
             .id("shortcut-list")
+            .test_support()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -816,14 +819,17 @@ fn shortcut_row(
 }
 
 impl Render for SettingsDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _doing = watchdog::doing("render the settings dialog");
         let tokens = tokens(cx);
+        let scrolling =
+            |page: Div| dialog::scrolling("settings-page-body", &self.page_scroll, page).flex_1();
+        let filling = |page: AnyElement| div().flex_1().min_h_0().child(page);
         let page = match self.page {
-            Page::Appearance => self.appearance(cx).into_any_element(),
-            Page::Editor => self.editor(cx).into_any_element(),
-            Page::Shortcuts => self.shortcuts(cx).into_any_element(),
-            Page::Environments => self.environments.clone().into_any_element(),
+            Page::Appearance => scrolling(self.appearance(cx)),
+            Page::Editor => scrolling(self.editor(cx)),
+            Page::Shortcuts => filling(self.shortcuts(cx).into_any_element()),
+            Page::Environments => filling(self.environments.clone().into_any_element()),
         };
         let delete = if self.page == Page::Environments {
             self.environments
@@ -836,6 +842,7 @@ impl Render for SettingsDialog {
             .clone()
             .map(|text| ui::message::plain("settings-message", Tone::Err, text, cx));
         dialog::panel("settings-dialog-panel", WIDTH, cx)
+            .max_h(dialog::max_height(window, cx))
             .key_context(dialog::CONTEXT)
             .on_action(cx.listener(|this, _: &Confirm, window, cx| this.done(window, cx)))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
@@ -847,6 +854,7 @@ impl Render for SettingsDialog {
                     .test_support()
                     .mt(px(12.))
                     .h(px(PAGE_HEIGHT))
+                    .min_h_0()
                     .items_stretch()
                     .border_t_1()
                     .border_color(color(tokens.line))
@@ -859,7 +867,7 @@ impl Render for SettingsDialog {
                             .min_w_0()
                             .min_h_0()
                             .overflow_hidden()
-                            .child(div().flex_1().min_h_0().child(page))
+                            .child(page)
                             .children(
                                 failure.map(|message| div().px(px(20.)).py(px(12.)).child(message)),
                             ),

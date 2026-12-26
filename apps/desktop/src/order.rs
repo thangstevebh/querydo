@@ -35,6 +35,30 @@ pub struct SortBy {
     pub direction: Direction,
 }
 
+/// The order after a click on the head of `col`: alone, by that column ascending, descending, then
+/// not at all; with Shift, the column joins the order, or turns in its place.
+pub fn clicked(mut by: Vec<SortBy>, col: usize, shift: bool) -> Vec<SortBy> {
+    let at = by.iter().position(|sort| sort.col == col);
+    let next = match at.map(|at| by[at].direction) {
+        None => Some(Direction::Ascending),
+        Some(Direction::Ascending) => Some(Direction::Descending),
+        Some(Direction::Descending) => None,
+    };
+    match (shift, at, next) {
+        (true, Some(at), Some(direction)) => by[at].direction = direction,
+        (true, Some(at), None) => {
+            by.remove(at);
+        }
+        (true, None, _) => by.push(SortBy {
+            col,
+            direction: Direction::Ascending,
+        }),
+        (false, _, Some(direction)) => by = vec![SortBy { col, direction }],
+        (false, _, None) => by.clear(),
+    }
+    by
+}
+
 /// What a value sorts by.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Key {

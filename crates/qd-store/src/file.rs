@@ -5,8 +5,8 @@ use std::fmt;
 use std::path::PathBuf;
 
 use qd_core::{
-    ConnectionConfig, Database, DbKind, Login, SshAuth, SshConfig, SshRoute, TlsConfig, TlsMode,
-    check_ssh_alias,
+    CollectionName, ConnectionConfig, Database, DbKind, HostPort, Login, ServerSet, SshAuth,
+    SshConfig, SshRoute, TlsConfig, TlsMode, check_ssh_alias,
 };
 use toml_edit::{Array, ArrayOfTables, Document, DocumentMut, Item, Table, TableLike, Value};
 
@@ -19,6 +19,7 @@ use crate::folder::{
     self, ConnectionFolder, FolderChoice, FolderId, FolderRemoval, check_folder_name,
     check_folder_path,
 };
+use crate::links::{Link, LinkedKey, collection_named};
 use crate::name::{check_name, same_name};
 use crate::store::{ConnectionId, MySqlProduct, PasswordStorage, SavedConnection};
 
@@ -471,6 +472,31 @@ impl Parsed {
         }
     }
 
+    /// The connection as it is afterwards.
+    pub fn set_link(
+        &mut self,
+        id: ConnectionId,
+        key: &LinkedKey,
+        to: Option<&CollectionName>,
+    ) -> Result<SavedConnection, StoreError> {
+        let index = self
+            .position_of(id)
+            .ok_or(StoreError::ConnectionNotFound(id))?;
+        if let Entry::Saved(saved) = &self.entries[index]
+            && saved.config.kind != Database::MongoDb
+        {
+            return Err(StoreError::NoLinks(saved.config.kind));
+        }
+        let table = self.connection_table(index);
+        write_link(table, key, to);
+        let links = read_links(table);
+        let Entry::Saved(saved) = &mut self.entries[index] else {
+            unreachable!("position_of found a saved connection");
+        };
+        saved.links = links;
+        Ok(SavedConnection::clone(saved))
+    }
+
     fn in_folders(&self) -> impl Iterator<Item = (ConnectionId, Option<FolderId>)> {
         self.entries.iter().filter_map(|entry| match entry {
             Entry::Saved(saved) => Some((saved.id, saved.folder)),
@@ -553,7 +579,8 @@ pub enum FileError {
     Newer(i64),
 }
 
-pub fn parse(text: &str) -> Result<Parsed, FileError> {
+/// `left_out`: see `ConnectionStore::without`.
+pub fn parse(text: &str, left_out: Option<Database>) -> Result<Parsed, FileError> {
     let doc = Document::parse(text.to_owned()).map_err(|error| {
         let (line, column) = position(text, error.span().map_or(0, |span| span.start));
         FileError::Invalid {
@@ -614,7 +641,7 @@ pub fn parse(text: &str) -> Result<Parsed, FileError> {
                         reason,
                     })
                 };
-                let entry = match read(table) {
+                let entry = match read(table, left_out) {
                     Err(reason) => skip(reason),
                     Ok(saved) if earlier(&entries, |s| same_name(&s.name, &saved.name)) => {
                         skip("an earlier connection has this name".to_owned())
@@ -769,7 +796,7 @@ fn earlier(entries: &[Entry], same: impl Fn(&SavedConnection) -> bool) -> bool {
         .any(|entry| matches!(entry, Entry::Saved(saved) if same(saved)))
 }
 
-fn read(table: &Table) -> Result<SavedConnection, String> {
+fn read(table: &Table, left_out: Option<Database>) -> Result<SavedConnection, String> {
     let id = text(table, "id")?
         .ok_or("`id` is missing")?
         .parse::<ConnectionId>()
@@ -777,13 +804,18 @@ fn read(table: &Table) -> Result<SavedConnection, String> {
     let name = text(table, "name")?.ok_or("`name` is missing")?;
     check_name(name).map_err(|error| error.to_string())?;
     let kind = text(table, "kind")?.ok_or("`kind` is missing")?;
-    let kind =
-        database_named(kind).ok_or_else(|| format!("kind `{kind}` is not supported by this qd"))?;
+    let kind = database_named(kind)
+        .filter(|kind| Some(*kind) != left_out)
+        .ok_or_else(|| format!("kind `{kind}` is not supported by this version"))?;
     let product = match text(table, "product")? {
         None => None,
         Some("mysql") => Some(MySqlProduct::MySql),
         Some("mariadb") => Some(MySqlProduct::MariaDb),
-        Some(other) => return Err(format!("product `{other}` is not supported by this qd")),
+        Some(other) => {
+            return Err(format!(
+                "product `{other}` is not supported by this version"
+            ));
+        }
     };
     let product = product.filter(|_| kind == DbKind::MySql);
     let mut config = ConnectionConfig::new(kind);
@@ -814,6 +846,9 @@ fn read(table: &Table) -> Result<SavedConnection, String> {
                     .ok_or("`port` must be a number from 1 to 65535")?,
             ),
         };
+        if reach.server_set {
+            read_servers(table, &mut config)?;
+        }
     }
     let password = match table.get("password") {
         None => PasswordStorage::None,
@@ -832,7 +867,8 @@ fn read(table: &Table) -> Result<SavedConnection, String> {
                 .map_err(|_| "`environment` is not a UUID")?,
         ),
     };
-    let read_only = flag(table, "read_only")?.unwrap_or(false);
+    // Connections to MongoDB were saved without the key when nothing could write there.
+    let read_only = flag(table, "read_only")?.unwrap_or(kind == Database::MongoDb);
     config.read_only = read_only;
     let mut ssh_secret = PasswordStorage::None;
     let mut ssh_jump_secret = PasswordStorage::None;
@@ -880,7 +916,76 @@ fn read(table: &Table) -> Result<SavedConnection, String> {
         environment,
         read_only,
         folder: folder_key(table, "folder"),
+        links: match kind {
+            Database::MongoDb => read_links(table),
+            _ => Vec::new(),
+        },
     })
+}
+
+/// `hosts` when there are several servers, `host` and `port` for one.
+fn read_servers(table: &Table, config: &mut ConnectionConfig) -> Result<(), String> {
+    let name = |key| text(table, key).map(|name| name.filter(|name| !name.is_empty()));
+    config.set = ServerSet {
+        srv: flag(table, "srv")?.unwrap_or(false),
+        more: Vec::new(),
+        direct: flag(table, "direct")?.unwrap_or(false),
+        name: name("replica_set")?.map(str::to_owned),
+        auth_database: name("auth_database")?.map(str::to_owned),
+    };
+    if let Some(item) = table.get("hosts") {
+        if config.host.is_some() || config.port.is_some() {
+            return Err("`hosts` goes without `host` and `port`".to_owned());
+        }
+        let servers = item.as_array().and_then(|servers| {
+            let each = servers.iter().map(|server| server.as_str()?.parse().ok());
+            each.collect::<Option<Vec<HostPort>>>()
+        });
+        let mut servers = servers.unwrap_or_default().into_iter();
+        let first = servers
+            .next()
+            .ok_or("`hosts` must be a list of servers, each \"host\" or \"host:port\"")?;
+        config.host = Some(first.host);
+        config.port = first.port;
+        config.set.more = servers.collect();
+    }
+    check_servers(config).map_err(|error| error.to_string())
+}
+
+/// What an address says of its servers must hold for a connection made another way too.
+pub(crate) fn check_servers(config: &ConnectionConfig) -> Result<(), StoreError> {
+    let set = &config.set;
+    if !config.kind.reach().server_set {
+        return match *set == ServerSet::default() {
+            true => Ok(()),
+            false => Err(StoreError::OneServer(config.kind)),
+        };
+    }
+    let alone = config.port.is_none() && set.more.is_empty();
+    if set.srv && (config.host.is_none() || !alone) {
+        return Err(StoreError::DnsNamesServers);
+    }
+    if set.direct && (set.srv || !set.more.is_empty()) {
+        return Err(StoreError::DirectToOne);
+    }
+    Ok(())
+}
+
+/// A link that cannot be read counts as none and stays in the file: it is no reason to lose the
+/// connection.
+fn read_links(table: &Table) -> Vec<Link> {
+    let links = table.get("links").and_then(Item::as_table_like);
+    let links = links.into_iter().flat_map(TableLike::iter);
+    let mut read: Vec<Link> = Vec::new();
+    for (key, to) in links {
+        if let Ok(key) = key.parse::<LinkedKey>()
+            && let Some(to) = to.as_str().and_then(collection_named)
+            && read.iter().all(|link| link.key != key)
+        {
+            read.push(Link { key, to });
+        }
+    }
+    read
 }
 
 /// A value that is not an `id` counts as none: where a connection is shown is no reason to lose
@@ -1126,6 +1231,7 @@ pub(crate) fn kind_name(kind: Database) -> &'static str {
         Database::Sql(DbKind::Sqlite) => "sqlite",
         Database::Sql(DbKind::SqlServer) => "sqlserver",
         Database::Qdrant => "qdrant",
+        Database::MongoDb => "mongodb",
     }
 }
 
@@ -1152,8 +1258,11 @@ fn write_fields(table: &mut Table, saved: &SavedConnection) {
         "port",
         config.port.map(|port| Value::from(i64::from(port))),
     );
+    write_servers(table, config);
     set(table, "database", config.database.as_deref().and_then(text));
     set(table, "user", config.user.as_deref().and_then(text));
+    let auth_database = config.set.auth_database.as_deref();
+    set(table, "auth_database", auth_database.and_then(text));
     let path = config.path.as_ref().map(|path| path.to_string_lossy());
     set(table, "path", path.as_deref().and_then(text));
     let password = (saved.password == PasswordStorage::Keychain).then_some("keychain");
@@ -1165,18 +1274,21 @@ fn write_fields(table: &mut Table, saved: &SavedConnection) {
             .environment
             .map(|environment| Value::from(environment.to_string())),
     );
-    // `read_only = false` written by hand stays; this version leaves the key out.
-    if saved.read_only || table.get("read_only").and_then(Item::as_bool) != Some(false) {
-        set(
-            table,
-            "read_only",
-            saved.read_only.then(|| Value::from(true)),
-        );
+    match config.kind {
+        Database::MongoDb => set(table, "read_only", Some(Value::from(saved.read_only))),
+        _ => set_flag(table, "read_only", saved.read_only),
     }
 
     let ssh_secrets = [saved.ssh_secret, saved.ssh_jump_secret];
     write_ssh(table, config.ssh.as_ref(), ssh_secrets);
     write_tls(table, &config.tls);
+    if config.kind == Database::MongoDb {
+        for link in &saved.links {
+            write_link(table, &link.key, Some(&link.to));
+        }
+    } else {
+        table.remove("links");
+    }
 
     if config.options.is_empty() {
         table.remove("options");
@@ -1198,6 +1310,54 @@ fn write_fields(table: &mut Table, saved: &SavedConnection) {
     }
     for (key, option) in &config.options {
         set(options, key, text(option));
+    }
+}
+
+/// Over `host` and `port`, which name one server.
+fn write_servers(table: &mut Table, config: &ConnectionConfig) {
+    let several = (!config.set.more.is_empty()).then(|| {
+        let first = config.host.clone().map(|host| HostPort {
+            host,
+            port: config.port,
+        });
+        let servers = first.iter().chain(&config.set.more);
+        Value::from_iter(servers.map(HostPort::to_string))
+    });
+    if several.is_some() {
+        table.remove("host");
+        table.remove("port");
+    }
+    set(table, "hosts", several);
+    set_flag(table, "srv", config.set.srv);
+    set_flag(table, "direct", config.set.direct);
+    let name = config.set.name.as_deref().map(Value::from);
+    set(table, "replica_set", name);
+}
+
+/// `None` takes the link out. The same key written another way, as `'shop."orders".customer_id'`,
+/// goes with it.
+fn write_link(table: &mut Table, key: &LinkedKey, to: Option<&CollectionName>) {
+    let name = key.to_string();
+    if let Some(links) = table.get_mut("links").and_then(Item::as_table_like_mut) {
+        let same = |other: &str| other.parse().as_ref() == Ok(key);
+        let others: Vec<String> = links
+            .iter()
+            .map(|(other, _)| other.to_owned())
+            .filter(|other| *other != name && same(other))
+            .collect();
+        for other in others {
+            links.remove(&other);
+        }
+        if to.is_none() {
+            links.remove(&name);
+            if links.is_empty() {
+                table.remove("links");
+            }
+        }
+    }
+    if let Some(to) = to {
+        let to = Value::from(to.to_string());
+        set(table_in(table, "links"), &name, Some(to));
     }
 }
 
@@ -1368,11 +1528,21 @@ fn set(table: &mut dyn TableLike, key: &str, new: Option<Value>) {
     }
 }
 
+/// A key set to `false` by hand stays; this version leaves it out.
+fn set_flag(table: &mut dyn TableLike, key: &str, on: bool) {
+    if on || table.get(key).and_then(Item::as_bool) != Some(false) {
+        set(table, key, on.then(|| Value::from(true)));
+    }
+}
+
 fn same_value(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::String(a), Value::String(b)) => a.value() == b.value(),
         (Value::Integer(a), Value::Integer(b)) => a.value() == b.value(),
         (Value::Boolean(a), Value::Boolean(b)) => a.value() == b.value(),
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
+        }
         _ => false,
     }
 }

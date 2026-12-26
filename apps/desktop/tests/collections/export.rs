@@ -617,7 +617,8 @@ async fn an_export_goes_on_behind_another_tab(cx: &mut TestAppContext) {
     assert_eq!(ids_of(&path).len(), 3000);
 }
 
-/// Cancel while the export's connection opens ends it at once, and the next one may start.
+/// Cancel while the export's connection opens ends it at once and closes that connection, and the
+/// next one may start.
 #[gpui_kit::test]
 async fn cancel_does_not_wait_for_the_connection(cx: &mut TestAppContext) {
     let hangs = Arc::new(AtomicBool::new(false));
@@ -644,10 +645,15 @@ async fn cancel_does_not_wait_for_the_connection(cx: &mut TestAppContext) {
             "Exporting to all.csv · 0 points · 0 KB"
         );
     });
+    let closed_before = server.fake.closed_by_client();
     click(cx, window, "export-cancel");
     let toast = said(cx, window, "Export cancelled").await;
     assert_eq!(toast, "Export cancelled. all.csv was not written.");
     assert!(entries(&out).is_empty());
+    settle(cx, window, "the connection on its way closed", |_, _| {
+        server.fake.closed_by_client() == closed_before + 1
+    })
+    .await;
 
     hangs.store(false, Ordering::SeqCst);
     open_dialog(cx, window).await;

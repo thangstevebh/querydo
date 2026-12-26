@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use qd_core::{ConnectErrorKind, Database, DbKind, Error, Login, SshStage};
+use qd_core::{ConnectErrorKind, Database, DbKind, Error, Login, Reads, SshStage};
 use qd_engine::{Engine, Metadata, MetadataOptions, PointsHandle, Secrets};
 use qd_store::{
     ConnectionId, ConnectionStore, KEYCHAIN_NAME, KEYCHAIN_WORD, PasswordStorage, Prompt,
@@ -15,6 +15,7 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
+use crate::documents::Documents;
 use crate::text::{one_line, one_line_of, shell_word};
 
 /// A connection nobody asks for this long is closed.
@@ -53,14 +54,15 @@ struct Uses {
 pub enum Link {
     Sql { kind: DbKind, metadata: Metadata },
     Points(PointsHandle),
+    Documents(Documents),
 }
 
 impl Link {
-    /// A lost metadata connection stays lost; the driver of points connects again by itself.
+    /// A lost metadata connection stays lost; the other drivers connect again by themselves.
     fn is_live(&self) -> bool {
         match self {
             Self::Sql { metadata, .. } => metadata.is_connected(),
-            Self::Points(_) => true,
+            Self::Points(_) | Self::Documents(_) => true,
         }
     }
 
@@ -68,6 +70,7 @@ impl Link {
         let _ = match self {
             Self::Sql { metadata, .. } => metadata.close().await,
             Self::Points(handle) => handle.close().await,
+            Self::Documents(documents) => documents.handle.close().await,
         };
     }
 }
@@ -189,7 +192,15 @@ impl Connection {
     }
 
     async fn connect(&self, saved: &SavedConnection, secrets: &Secrets) -> Result<Link, Error> {
-        let Some(kind) = saved.config.kind.sql() else {
+        let database = saved.config.kind;
+        let Some(kind) = database.sql() else {
+            if database.reads() == Reads::Documents {
+                return Ok(Link::Documents(Documents {
+                    handle: self.engine.open_documents(&saved.config, secrets).await?,
+                    default: saved.config.database.clone(),
+                    own: database.own_databases(),
+                }));
+            }
             let points = self.engine.open_points(&saved.config, secrets).await?;
             return Ok(Link::Points(points));
         };

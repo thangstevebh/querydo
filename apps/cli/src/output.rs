@@ -17,6 +17,13 @@ pub struct End {
 }
 
 impl End {
+    pub fn done() -> Self {
+        Self {
+            exit: Exit::Done,
+            keep: true,
+        }
+    }
+
     pub fn stop(exit: Exit) -> Self {
         Self { exit, keep: false }
     }

@@ -1,6 +1,7 @@
 //! Saved connections, and the schema tree under each, with the saved queries of each, in folders.
 
-pub(crate) mod points;
+pub(crate) mod readers;
+mod unreadable;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -12,11 +13,11 @@ use gpui_kit::component::input::{self, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qd_core::{Error, RelationKind, SshRoute};
+use qd_core::{CollectionName, Error, RelationKind, SshRoute};
 use qd_engine::{Catalog, Load, Metadata, Node};
 use qd_store::{
-    CollectionPage, ConnectionFolder, ConnectionId, ConnectionStore, Environment, FolderId,
-    Listing, PropertiesPart, QueryId, Safety, SavedConnection, TablePage,
+    CollectionPage, ConnectionFolder, ConnectionId, ConnectionStore, DocumentsPage, Environment,
+    FolderId, Listing, PropertiesPart, QueryId, Safety, SavedConnection, TablePage,
 };
 use rust_i18n::t;
 use tokio::sync::watch;
@@ -33,13 +34,14 @@ use crate::folders;
 use crate::picked::Picked;
 use crate::queries;
 use crate::settings::{self, AppSettings};
-use crate::sidebar::points::PointTree;
+use crate::sidebar::readers::ReadTree;
+use crate::sidebar::unreadable::Trouble;
 use crate::table_parts;
 use crate::table_tab::OpenTable;
 use crate::theme::{self, HIT, ICON, ICON_SM, TEXT_SM, TEXT_XS, color, tokens};
 use crate::tree::{
-    self, Draft, Group, Line, NodeKey, Note, Part, Phase, QueryItem, Row, Source, TableOrder, Wait,
-    Want,
+    self, Draft, Group, Line, NodeKey, NotLoaded, Note, Part, Phase, QueryItem, Row, Source,
+    TableOrder, Wait, Want,
 };
 use crate::tree_drag::{self, Drag, DragLabel, DraggedTable, Over, Press, RowDrag};
 use crate::ui;
@@ -112,6 +114,10 @@ pub enum SidebarEvent {
     OpenTable(OpenTable),
     /// Double-click or `Enter` on a collection, Open Collection or Open Properties: its tab.
     OpenCollection(SavedConnection, String, CollectionPage),
+    /// The same for a collection of documents, or a view of one.
+    OpenDocuments(SavedConnection, CollectionName, DocumentsPage),
+    /// Export Collection… of a collection of documents, or of a view.
+    ExportCollection(SavedConnection, CollectionName),
     /// Import CSV… of a table. `metadata` reads its columns.
     ImportCsv {
         saved: SavedConnection,
@@ -150,8 +156,12 @@ pub enum Busy {
 }
 
 pub struct Sidebar {
-    /// `None` until `connections.toml` is read.
+    /// `None` until `connections.toml` is read; the last ones read while it cannot be.
     connections: Option<Vec<ConnectionRow>>,
+    /// Why `connections.toml` cannot be read, in place of the tree.
+    unreadable: Option<Trouble>,
+    /// The entries of it that cannot, over the tree.
+    skipped: Option<Trouble>,
     busy: Option<Busy>,
     /// In file order.
     environments: Vec<Environment>,
@@ -170,7 +180,7 @@ pub struct Sidebar {
     visited: HashSet<NodeKey>,
     trees: HashMap<ConnectionId, ConnectionTree>,
     /// The same of the databases without SQL.
-    points: HashMap<ConnectionId, PointTree>,
+    readers: HashMap<ConnectionId, ReadTree>,
     /// Titles of the tabs holding a session of each connection, in tab order.
     users: HashMap<ConnectionId, Vec<SharedString>>,
     /// The marks follow every metadata connection, opened by the tree or by a tab's run.
@@ -264,8 +274,8 @@ enum Job {
 struct Filter {
     input: Entity<InputState>,
     pattern: String,
-    /// Schemas whose tables are not read yet, which the filter cannot search.
-    not_loaded: usize,
+    /// What is not read yet, which the filter cannot search.
+    not_loaded: NotLoaded,
     _subscription: Subscription,
 }
 
@@ -284,6 +294,8 @@ impl Sidebar {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut sidebar = Self {
             connections: None,
+            unreadable: None,
+            skipped: None,
             busy: None,
             environments: Vec::new(),
             folders: Vec::new(),
@@ -295,7 +307,7 @@ impl Sidebar {
             open: HashSet::new(),
             visited: HashSet::new(),
             trees: HashMap::new(),
-            points: HashMap::new(),
+            readers: HashMap::new(),
             users: HashMap::new(),
             watching: HashMap::new(),
             quiet_mark: None,
@@ -352,13 +364,17 @@ impl Sidebar {
             let listed = match store {
                 Some(store) => {
                     cx.background_executor()
-                        .spawn(async move { store.list() })
+                        .spawn(async move {
+                            let listing = store.list()?;
+                            let skipped = Trouble::of_entries(&store.path(), &listing);
+                            Ok((listing, skipped))
+                        })
                         .await
                 }
                 None => Ok(Default::default()),
             };
-            let listing = match listed {
-                Ok(listing) => {
+            let (listing, skipped) = match listed {
+                Ok((listing, skipped)) => {
                     if !listing.skipped.is_empty() {
                         tracing::warn!(
                             "{} connections in connections.toml cannot be read",
@@ -377,14 +393,23 @@ impl Sidebar {
                             listing.skipped_folders.len()
                         );
                     }
-                    listing
+                    (listing, skipped)
                 }
                 Err(error) => {
                     tracing::error!("cannot read the saved connections: {error}");
-                    Listing::default()
+                    let _ = this.update(cx, |this, cx| {
+                        this.unreadable = Some(Trouble::of_file(&error));
+                        this.menu = None;
+                        cx.notify();
+                    });
+                    return;
                 }
             };
-            let _ = this.update(cx, |this, cx| this.listed(listing, select, reveal, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.unreadable = None;
+                this.skipped = skipped;
+                this.listed(listing, select, reveal, cx)
+            });
         }));
     }
 
@@ -403,7 +428,7 @@ impl Sidebar {
                 && key.folder().is_none_or(|id| folders.contains(&id))
         };
         self.trees.retain(|id, _| listed.contains(id));
-        self.drop_points(|id| !listed.contains(&id), cx);
+        self.drop_readers(|id| !listed.contains(&id), cx);
         let open_folders = self.open_folder_keys();
         self.open.retain(kept);
         self.members = tree::members(
@@ -540,6 +565,11 @@ impl Sidebar {
         self.folder(folder).map(|folder| folder.id)
     }
 
+    /// New Folder and New Connection write `connections.toml`, which has to be read for that.
+    pub fn can_add(&self) -> bool {
+        self.connections.is_some() && self.unreadable.is_none()
+    }
+
     pub fn has_connections(&self) -> Option<bool> {
         self.connections.as_ref().map(|rows| !rows.is_empty())
     }
@@ -576,6 +606,15 @@ impl Sidebar {
             .map(|row| &row.saved)
     }
 
+    /// A link of the connection was saved or removed: known at once, before the file is read again.
+    pub fn links_changed(&mut self, saved: &SavedConnection, cx: &mut Context<Self>) {
+        let mut rows = self.connections.iter_mut().flatten();
+        if let Some(row) = rows.find(|row| row.saved.id == saved.id) {
+            row.saved.links = saved.links.clone();
+            cx.notify();
+        }
+    }
+
     /// The row of the tab's query stands out when it shows, else the row of the tab's connection,
     /// unless a node inside it is selected, or a group that holds it.
     pub fn select(
@@ -607,7 +646,7 @@ impl Sidebar {
     /// The saved connection was edited or deleted: its branch closes and what it read goes.
     pub fn forget(&mut self, id: ConnectionId, cx: &mut Context<Self>) {
         self.trees.remove(&id);
-        self.drop_points(|gone| gone == id, cx);
+        self.drop_readers(|gone| gone == id, cx);
         self.open.retain(|key| key.connection() != Some(id));
         self.visited.retain(|key| key.connection() != Some(id));
         self.read_queries(cx);
@@ -736,7 +775,7 @@ impl Sidebar {
     }
 
     fn tree_connected(&self, id: ConnectionId, cx: &App) -> bool {
-        self.points.get(&id).is_some_and(PointTree::is_connected)
+        self.readers.get(&id).is_some_and(ReadTree::is_connected)
             || Catalogs::get(id, cx).is_some_and(|metadata| metadata.is_connected())
     }
 
@@ -863,9 +902,9 @@ impl Sidebar {
 
     fn connecting(&self) -> usize {
         let trees = self.trees.values().map(|tree| &tree.phase);
-        let points = self.points.values().map(|tree| &tree.phase);
+        let readers = self.readers.values().map(|tree| &tree.phase);
         trees
-            .chain(points)
+            .chain(readers)
             .filter(|&phase| *phase == Phase::Connecting)
             .count()
     }
@@ -889,7 +928,7 @@ impl Sidebar {
                 .zip(&snapshots)
                 .map(|(row, snapshot)| {
                     let tree = self.trees.get(&row.saved.id);
-                    let points = self.points.get(&row.saved.id);
+                    let reader = self.readers.get(&row.saved.id);
                     let phase = tree.map(|tree| &tree.phase);
                     Source {
                         id: row.saved.id,
@@ -898,10 +937,12 @@ impl Sidebar {
                         kind: &row.kind,
                         db: row.saved.config.kind,
                         phase: phase
-                            .or(points.map(|tree| &tree.phase))
+                            .or(reader.map(|tree| &tree.phase))
                             .unwrap_or(&Phase::Closed),
                         catalog: snapshot.as_deref(),
-                        collections: points.map(|tree| &tree.read),
+                        collections: reader.map(|tree| &tree.collections),
+                        databases: reader.map(|tree| &tree.databases),
+                        database: row.saved.config.database.as_deref(),
                         errors: tree.map_or(&no_errors, |tree| &tree.errors),
                     }
                 })
@@ -1020,7 +1061,7 @@ impl Sidebar {
     /// A part an open node shows is not read: read it, connecting first when needed.
     fn want(&mut self, id: ConnectionId, want: Want, cx: &mut Context<Self>) {
         if !self.takes_sql(id) {
-            return self.want_points(id, want, cx);
+            return self.want_read(id, want, cx);
         }
         let Some(tree) = self.tree_of(id, cx) else {
             return;
@@ -1080,7 +1121,11 @@ impl Sidebar {
                             .await
                             .map(|found| found.is_some()),
                         Want::Sizes(ns) => metadata.sizes(&ns).await.map(|_| true),
-                        Want::Collections | Want::Collection(_) => Ok(true),
+                        Want::Collections
+                        | Want::Collection(_)
+                        | Want::Databases
+                        | Want::DocumentCollections(_)
+                        | Want::DocumentIndexes(..) => Ok(true),
                     }
                 });
                 (owner, (reading, Some(want)))
@@ -1240,7 +1285,7 @@ impl Sidebar {
             if let NodeKey::Connection(id) = key
                 && !self.takes_sql(*id)
             {
-                self.retry_points(*id);
+                self.retry_reader(*id);
             } else if let NodeKey::Connection(id) = key {
                 if let Some(tree) = self.tree_of(*id, cx)
                     && matches!(tree.phase, Phase::Failed(_))
@@ -1272,7 +1317,7 @@ impl Sidebar {
         if let Some(id) = key.connection()
             && !self.takes_sql(id)
         {
-            return self.refresh_points(id, key, cx);
+            return self.refresh_read(id, key, cx);
         }
         let (Some(node), Some(owner)) = (key.refresh(), key.owner()) else {
             return;
@@ -1336,7 +1381,7 @@ impl Sidebar {
         self.filter = Some(Filter {
             input,
             pattern: String::new(),
-            not_loaded: 0,
+            not_loaded: NotLoaded::default(),
             _subscription: subscription,
         });
         cx.notify();
@@ -1736,8 +1781,14 @@ impl Sidebar {
             | NodeKey::Queries(_)
             | NodeKey::NoConnection
             | NodeKey::Folder(_)
-            | NodeKey::CollectionPart(..) => self.toggle(key, cx),
-            NodeKey::NewFolder(_) | NodeKey::Vector(..) | NodeKey::PayloadIndex(..) => {}
+            | NodeKey::CollectionPart(..)
+            | NodeKey::Database(..)
+            | NodeKey::DocumentIndexes(..) => self.toggle(key, cx),
+            NodeKey::Documents(..) => self.open_documents(key, DocumentsPage::Data, cx),
+            NodeKey::NewFolder(_)
+            | NodeKey::Vector(..)
+            | NodeKey::PayloadIndex(..)
+            | NodeKey::DocumentIndex(..) => {}
         }
     }
 
@@ -1888,7 +1939,7 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if cx.try_global::<Connections>().is_none() || self.connections.is_none() {
+        if cx.try_global::<Connections>().is_none() || !self.can_add() {
             return;
         }
         if !self.name_typed(window, cx) {
@@ -2169,7 +2220,10 @@ impl Sidebar {
             NodeKey::Query(_, id) => self.query_name(*id).map(|name| name.to_string()),
             NodeKey::Collection(_, name)
             | NodeKey::Vector(_, _, Some(name))
-            | NodeKey::PayloadIndex(_, _, name) => Some(name.to_string()),
+            | NodeKey::PayloadIndex(_, _, name)
+            | NodeKey::Database(_, name)
+            | NodeKey::Documents(_, _, name)
+            | NodeKey::DocumentIndex(_, _, _, name) => Some(name.to_string()),
             _ => self.name_in_sql(key),
         };
         if let Some(name) = name {
@@ -2398,9 +2452,16 @@ impl Sidebar {
             Item::SortByName => self.set_order(TableOrder::Name, cx),
             Item::SortBySize => self.set_order(TableOrder::Size, cx),
             Item::OpenTable => self.open_table(&key, TablePage::Data, None, None, cx),
+            Item::OpenCollection if matches!(key, NodeKey::Documents(..)) => {
+                self.open_documents(&key, DocumentsPage::Data, cx)
+            }
+            Item::OpenPipeline => self.open_documents(&key, DocumentsPage::Pipeline, cx),
             Item::OpenCollection => self.open_collection(&key, CollectionPage::Data, cx),
             Item::OpenProperties if matches!(key, NodeKey::Collection(..)) => {
                 self.open_collection(&key, CollectionPage::Properties, cx)
+            }
+            Item::OpenProperties if matches!(key, NodeKey::Documents(..)) => {
+                self.open_documents(&key, DocumentsPage::Properties, cx)
             }
             Item::OpenProperties => self.open_table(&key, TablePage::Properties, None, None, cx),
             Item::ViewDdl => {
@@ -2412,6 +2473,7 @@ impl Sidebar {
             Item::CopyName => self.copy_name(&key, cx),
             Item::ImportCsv => self.import_csv(&key, cx),
             Item::ExportTable | Item::ExportTables => self.export_tables(&key, cx),
+            Item::ExportCollection => self.export_collection(&key, cx),
             Item::CopyTable | Item::CopyTables => self.copy_tables(&key, cx),
         }
     }
@@ -2476,6 +2538,7 @@ impl Sidebar {
                 // What takes the rows in or out stands apart. An import is not there for a view.
                 || item == Item::ImportCsv
                 || (item == Item::ExportTable && before != Some(Item::ImportCsv))
+                || item == Item::ExportCollection
                 || (item == Item::Refresh
                     && ix > 0
                     && !connection
@@ -2495,7 +2558,10 @@ impl Sidebar {
                 || (item == Item::CopyName
                     && matches!(menu.key, Some(NodeKey::Collection(..))))
                 || (item == Item::Refresh
-                    && matches!(menu.key, Some(NodeKey::Collection(..))))
+                    && matches!(
+                        menu.key,
+                        Some(NodeKey::Collection(..) | NodeKey::Documents(..))
+                    ))
                 || (item == Item::Refresh && before == Some(Item::NewTab) && no_sql.is_some());
             // Off, not hidden, so every connection's and table's menu keeps its order.
             let import_off = item == Item::ImportCsv && read_only;
@@ -3210,10 +3276,14 @@ enum Item {
     ViewDdl,
     /// As a double click: the tab of a collection.
     OpenCollection,
+    /// The tab of a collection of documents at Pipeline, which runs nothing.
+    OpenPipeline,
     CopyName,
     ImportCsv,
     ExportTable,
     ExportTables,
+    /// Every document of a collection.
+    ExportCollection,
     CopyTable,
     CopyTables,
     /// The table at the other end of a foreign key or a reference: its tab, at Data.
@@ -3262,6 +3332,12 @@ impl Item {
                 t!("menu.open_collection").into(),
                 Some("enter"),
             ),
+            Self::OpenPipeline => (
+                "menu-open-pipeline",
+                IconName::ListOrdered,
+                t!("menu.open_pipeline").into(),
+                None,
+            ),
             Self::OpenProperties => (
                 "menu-open-properties",
                 IconName::Info,
@@ -3296,6 +3372,12 @@ impl Item {
                 "menu-export-table",
                 IconName::Download,
                 t!("menu.export_table").into(),
+                None,
+            ),
+            Self::ExportCollection => (
+                "menu-export-collection",
+                IconName::Download,
+                t!("menu.export_collection").into(),
                 None,
             ),
             Self::ExportTables => (
@@ -3487,7 +3569,17 @@ fn menu_items(key: &NodeKey) -> Vec<Item> {
             Item::CopyName,
             Item::Refresh,
         ],
-        NodeKey::CollectionPart(..) => vec![Item::Refresh],
+        NodeKey::CollectionPart(..) | NodeKey::DocumentIndexes(..) => vec![Item::Refresh],
+        NodeKey::Database(..) => vec![Item::Refresh, Item::CopyName],
+        NodeKey::Documents(..) => vec![
+            Item::OpenCollection,
+            Item::OpenPipeline,
+            Item::OpenProperties,
+            Item::ExportCollection,
+            Item::CopyName,
+            Item::Refresh,
+        ],
+        NodeKey::DocumentIndex(..) => vec![Item::CopyName],
         NodeKey::Vector(_, _, Some(_)) | NodeKey::PayloadIndex(..) => vec![Item::CopyName],
         NodeKey::Queries(_)
         | NodeKey::NoConnection
@@ -3621,11 +3713,47 @@ fn connection_rows(mut saved: Vec<SavedConnection>) -> Vec<ConnectionRow> {
         .collect()
 }
 
+impl Sidebar {
+    /// Where `connections.toml` is, and a read of it again once the mistake is gone.
+    fn file_buttons(&self, cx: &mut Context<Self>) -> Div {
+        let path = cx.try_global::<Connections>().map(|c| c.0.path());
+        h_flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .children(path.map(|path| {
+                ui::button::small_button(
+                    "connections-show-file",
+                    None,
+                    crate::system::on_linux(
+                        t!("export.show_in_finder"),
+                        t!("export.show_in_finder_linux"),
+                    ),
+                    ui::button::Look::Plain,
+                    tokens(cx).chrome,
+                    cx,
+                )
+                .on_click(move |_, _, cx| cx.reveal_path(&path))
+            }))
+            .child(
+                ui::button::small_button(
+                    "connections-retry",
+                    None,
+                    t!("connection.unreadable.retry"),
+                    ui::button::Look::Plain,
+                    tokens(cx).chrome,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.reload(None, cx))),
+            )
+    }
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _doing = watchdog::doing("render sidebar");
         let tokens = tokens(cx);
-        let has_rows = self.has_connections() == Some(true);
+        let readable = self.unreadable.is_none();
+        let has_rows = readable && self.has_connections() == Some(true);
         if self.drag.is_some() {
             if cx.has_active_drag() {
                 // The rows may have moved under a still pointer: a wheel, a folder that opened.
@@ -3668,39 +3796,41 @@ impl Render for Sidebar {
                     Tooltip::new("filter-tree-tooltip", t!("tree.filter")).keys("cmd-f"),
                 ))
             })
-            .child(ui::tooltip::around(
-                "new-folder-tip",
-                ui::button::icon_button(
-                    "new-folder-icon",
-                    IconName::FolderPlus,
-                    ICON,
-                    t!("menu.new_folder"),
-                )
-                .ghost()
-                .text_color(color(tokens.fg2))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    let parent = this.default_folder();
-                    this.new_folder(parent, window, cx)
-                })),
-                Tooltip::new("new-folder-tooltip", t!("menu.new_folder")),
-            ))
-            .child(ui::tooltip::around(
-                "new-connection-tip",
-                ui::button::icon_button(
-                    "new-connection-icon",
-                    IconName::Plus,
-                    ICON,
-                    t!("connection.new"),
-                )
-                .ghost()
-                .text_color(color(tokens.fg2))
-                .on_click(
-                    cx.listener(|this, _, _, cx| cx.emit(SidebarEvent::New(this.default_folder()))),
-                ),
-                Tooltip::new("new-connection-tooltip", t!("connection.new")).keys("cmd-n"),
-            ));
+            .when(readable, |this| {
+                this.child(ui::tooltip::around(
+                    "new-folder-tip",
+                    ui::button::icon_button(
+                        "new-folder-icon",
+                        IconName::FolderPlus,
+                        ICON,
+                        t!("menu.new_folder"),
+                    )
+                    .ghost()
+                    .text_color(color(tokens.fg2))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let parent = this.default_folder();
+                        this.new_folder(parent, window, cx)
+                    })),
+                    Tooltip::new("new-folder-tooltip", t!("menu.new_folder")),
+                ))
+                .child(ui::tooltip::around(
+                    "new-connection-tip",
+                    ui::button::icon_button(
+                        "new-connection-icon",
+                        IconName::Plus,
+                        ICON,
+                        t!("connection.new"),
+                    )
+                    .ghost()
+                    .text_color(color(tokens.fg2))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.emit(SidebarEvent::New(this.default_folder()))
+                    })),
+                    Tooltip::new("new-connection-tooltip", t!("connection.new")).keys("cmd-n"),
+                ))
+            });
 
-        let filter = self.filter.as_ref().map(|filter| {
+        let filter = self.filter.as_ref().filter(|_| readable).map(|filter| {
             div()
                 .id("tree-filter")
                 .test_support()
@@ -3720,13 +3850,9 @@ impl Render for Sidebar {
         let note = self
             .filter
             .as_ref()
-            .filter(|filter| !filter.pattern.is_empty())
+            .filter(|filter| readable && !filter.pattern.is_empty())
             .map(|filter| {
-                let text: SharedString = match filter.not_loaded {
-                    0 => t!("tree.searching_loaded").into(),
-                    1 => t!("tree.searching_loaded_one").into(),
-                    count => t!("tree.searching_loaded_some", count = count).into(),
-                };
+                let text: SharedString = filter.not_loaded.text().into();
                 div()
                     .id("tree-filter-note")
                     .px(px(12.))
@@ -3739,7 +3865,55 @@ impl Render for Sidebar {
                     .child(text)
             });
 
+        let skipped = self.skipped.as_ref().filter(|_| readable).map(|trouble| {
+            v_flex()
+                .flex_none()
+                .pb(px(8.))
+                .border_b_1()
+                .border_color(color(tokens.line))
+                .child(ui::message::with_fix(
+                    "connections-skipped",
+                    ui::message::Tone::Warn,
+                    None,
+                    trouble.title.clone(),
+                    Some(trouble.reason.clone()),
+                    None,
+                    cx,
+                ))
+                .child(self.file_buttons(cx).pl(px(36.)))
+        });
         let body = match &self.connections {
+            _ if let Some(trouble) = &self.unreadable => v_flex()
+                .items_center()
+                .gap(px(10.))
+                .pt(px(60.))
+                .px(px(16.))
+                .child(
+                    v_flex()
+                        .id("connections-unreadable")
+                        .test_support()
+                        .aria_label(format!("{}\n{}", trouble.title, trouble.reason))
+                        .w_full()
+                        .items_center()
+                        .gap(px(10.))
+                        .text_center()
+                        .text_size(px(TEXT_SM))
+                        .child(
+                            Icon::new(IconName::TriangleAlert)
+                                .size(px(22.))
+                                .text_color(color(tokens.warn)),
+                        )
+                        .child(trouble.title.clone())
+                        .child(
+                            div()
+                                .w_full()
+                                .line_height(relative(1.45))
+                                .text_color(color(tokens.fg2))
+                                .child(trouble.reason.clone()),
+                        ),
+                )
+                .child(self.file_buttons(cx).justify_center())
+                .into_any_element(),
             None => div().into_any_element(),
             // Queries with no connection still show, under No Connection.
             Some(rows) if rows.is_empty() && self.rows.is_empty() => v_flex()
@@ -3785,12 +3959,12 @@ impl Render for Sidebar {
         let refreshable = self
             .picked
             .only()
-            .is_some_and(|key| key.connection().is_some() && key.refresh().is_some());
+            .is_some_and(|key| key.connection().is_some() && key.can_refresh());
         v_flex()
             .id("sidebar")
             .size_full()
             .bg(cx.theme().sidebar)
-            .key_context(TREE_CONTEXT)
+            .when(readable, |this| this.key_context(TREE_CONTEXT))
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(false, cx)))
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.step(true, cx)))
@@ -3827,6 +4001,7 @@ impl Render for Sidebar {
             .test_support()
             .child(header)
             .children(filter)
+            .children(skipped)
             .child(
                 div()
                     .id("connections")
@@ -3846,7 +4021,9 @@ impl Render for Sidebar {
                         MouseButton::Right,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
                             window.prevent_default();
-                            this.open_menu(None, event.position, window, cx)
+                            if this.unreadable.is_none() {
+                                this.open_menu(None, event.position, window, cx)
+                            }
                         }),
                     )
                     .child(body)

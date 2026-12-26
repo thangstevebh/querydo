@@ -61,7 +61,7 @@ Before a statement is sent, `qd-sql` reads it by its tokens and the engine decid
 
 The session is also opened read-only where the database has such a mode. The parser is not the last line of defense: for production, use [an account that cannot write](read-only-accounts.md).
 
-A check of a statement (the red line in the editor, `qd check`, the MCP server) asks the database to prepare or describe it. It never runs it.
+A check of a statement (the red line in the editor, `qd check`, the MCP server) asks the database to prepare or describe it. It never runs it. MongoDB may try documents before it answers such a question, so its check names a collection that does not exist.
 
 ## Drivers
 

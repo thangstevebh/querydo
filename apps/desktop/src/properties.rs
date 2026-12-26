@@ -657,9 +657,9 @@ impl Properties {
         Some(self.grids.get(&self.part)?.table.clone())
     }
 
-    pub fn copy_text(&self, headers: bool, cx: &App) -> Option<(String, Pick)> {
+    pub fn copy_text(&self, headers: bool, menu: bool, cx: &App) -> Option<(String, Pick)> {
         let table = self.grids.get(&self.part)?.table.read(cx);
-        let pick = ResultGrid::pick(table)?;
+        let pick = ResultGrid::pick(table, menu)?;
         Some((table.delegate().copy_text(&pick, headers), pick))
     }
 
@@ -1356,7 +1356,7 @@ pub(crate) fn part_grid(
         .flex_1()
         .min_h_0()
         .key_context(GRID_CONTEXT)
-        .on_action(cx.listener(|this, _: &CopyCells, _, cx| this.copy(false, cx)))
+        .on_action(cx.listener(|this, _: &CopyCells, _, cx| this.copy(cx)))
         .on_action(cx.listener(|this, _: &Find, window, cx| {
             this.find_in_results(true, |find, window, cx| find.show(window, cx), window, cx)
         }))

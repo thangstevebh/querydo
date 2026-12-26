@@ -295,7 +295,7 @@ async fn copies(cx: &mut TestAppContext, count: usize) -> Vec<qd_store::Entry> {
         let store = cx.update(|cx| cx.global::<History>().store().unwrap());
         let found = store
             .search(&HistoryQuery {
-                kind: Some(EntryKind::Copy),
+                kinds: vec![EntryKind::Copy],
                 ..HistoryQuery::default()
             })
             .unwrap();

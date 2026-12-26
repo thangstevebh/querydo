@@ -6,13 +6,13 @@ use qd_core::PointFilter;
 use qd_store::{CollectionPage, PointsRead};
 
 use super::{Area, CollectionView, Conditions, Sent};
-use crate::history::{PointsAsked, Recorder, Target};
+use crate::history::{ReadAsked, Recorder, Target};
 use crate::json_layout;
 use crate::table_tab;
 
 impl CollectionView {
     /// The entry of a read about to be sent; `None` for one the history leaves out.
-    pub(super) fn entry(&self, sent: &Sent, visualize: bool, cx: &App) -> Option<PointsAsked> {
+    pub(super) fn entry(&self, sent: &Sent, visualize: bool, cx: &App) -> Option<ReadAsked> {
         let filter = match &sent.filter {
             Some(PointFilter::Json(text)) => Some(text.clone()),
             Some(PointFilter::Form(form)) => Some(self.words.as_ref()?.filter_json(form)),

@@ -14,7 +14,7 @@
 
 </div>
 
-querydo is a desktop app and a command line tool for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and Qdrant. It is written in Rust and drawn on the GPU. It covers a few databases well instead of every database there is. It has no account and no cloud service: it talks to your databases, and your passwords stay in the keychain of your computer.
+querydo is a desktop app and a command line tool for PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, MongoDB and Qdrant. It is written in Rust and drawn on the GPU. It covers a few databases well instead of every database there is. It has no account and no cloud service: it talks to your databases, and your passwords stay in the keychain of your computer.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-window-dark.png">
@@ -30,8 +30,8 @@ querydo is a desktop app and a command line tool for PostgreSQL, MySQL, MariaDB,
 | MariaDB | Supported | Read and write | 10.11, 11.8 |
 | SQL Server | Supported | Read and write | 2019, 2022, 2025 |
 | SQLite | Supported | Read and write | 3.54, built in |
+| MongoDB | Supported | Read and write in the app, read only in `qd` | 7.0, 8.0, 8.3, 9.0 |
 | Qdrant | Supported | Read only | 1.10, 1.20 |
-| MongoDB | Planned next | | |
 
 Being considered: ClickHouse, DuckDB and Redis. [Open an issue](https://github.com/thangstevebh/querydo/issues) to tell us which one you need.
 
@@ -45,6 +45,7 @@ The supported databases connect directly, over TLS or through an SSH tunnel, jum
 - **A tab for each table.** Data with `WHERE` and `ORDER BY` boxes, cells you can edit and review as SQL before saving, and foreign keys you can follow. Properties holds columns, keys, indexes, triggers and DDL.
 - **Visual Query.** Join tables along their foreign keys, group, filter and nest subqueries on a canvas, then take the SQL to the editor.
 - **Data in and out.** Export to CSV, TSV, JSON, JSON Lines or `INSERT`; import a CSV file in one transaction; copy tables between two connections, never into production.
+- **MongoDB.** Browse a collection as a grid, filter it as in `mongosh`, run a pipeline whole or up to a stage, follow an id to the document it points at, and edit documents after reading the commands. [`qd`](docs/cli.md#mongodb) reads and exports collections.
 - **Qdrant, too.** Browse collections with the payload as columns, find similar points, and see up to 5,000 of them on a map, laid out on your computer.
 
 The full list is in [Features](docs/features.md).
@@ -57,16 +58,17 @@ The full list is in [Features](docs/features.md).
 
 ## Measured
 
-Version 0.1.0, release build, on a MacBook Pro 14" (Apple M1 Max, 64 GB), December 2026.
+Version 0.2.0, release build, on a MacBook Pro 14" (Apple M1 Max, 64 GB), December 2026.
 
 | What | Result |
 |---|---|
-| From launch to typing SQL | 0.29 s |
-| Memory with one PostgreSQL connection open | 104 MB |
-| Scrolling a result of 1 million rows | 16.7 ms between frames (median and 95th percentile), on a 60 Hz screen |
-| Cancel, until PostgreSQL stops the query | 0.18 s or less |
+| From launch to typing SQL | 0.3 s |
+| Memory with one PostgreSQL connection open | 102–117 MB |
+| Scrolling a result of 1 million rows | 8.3 ms between frames (median), 16.7 ms (95th percentile), on a 120 Hz screen |
+| Cancel, until PostgreSQL stops the query | 0.17 s or less |
 | Sort, filter or search 1 million loaded rows | 0.3 s or less |
-| Place 5,000 points of Qdrant on a map | 3.1 s |
+| Open a MongoDB collection of 1 million documents, until the first 200 show | 0.05 s or less |
+| Place 5,000 points of Qdrant on a map | 3.2 s |
 
 ## Install
 
@@ -130,11 +132,11 @@ qd --conn shop -f report.sql -o report.csv
 qd check --conn shop -f migrate.sql        # asks the server for errors, runs nothing
 ```
 
-It imports, exports, copies tables, formats SQL and reads Qdrant as well: see the [`qd` guide](docs/cli.md).
+It imports, exports, copies tables, formats SQL and reads MongoDB and Qdrant as well: see the [`qd` guide](docs/cli.md).
 
 ## AI agents
 
-querydo includes an MCP server, so that an agent such as Claude Code, Codex or Cursor writes SQL against your real schema. The agent finds tables, reads their structure and has the server check its SQL. No tool runs a statement or reads a row, and the agent reaches only the connections you name.
+querydo includes an MCP server, so that an agent such as Claude Code, Codex or Cursor writes SQL, or a pipeline for MongoDB, against your real schema. The agent finds tables, reads their structure and has the server check its query. No tool runs a query or gives the agent a row, and the agent reaches only the connections you name.
 
 ```sh
 claude mcp add querydo -- /Applications/querydo.app/Contents/MacOS/querydo mcp --conn shop

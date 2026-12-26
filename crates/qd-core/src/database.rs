@@ -8,29 +8,47 @@ pub enum Database {
     Sql(DbKind),
     /// A vector database, read through its HTTP API only.
     Qdrant,
+    /// A document database, read through its own commands.
+    MongoDb,
 }
 
 impl Database {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Sql(DbKind::Postgres),
         Self::Sql(DbKind::MySql),
         Self::Sql(DbKind::Sqlite),
         Self::Sql(DbKind::SqlServer),
         Self::Qdrant,
+        Self::MongoDb,
     ];
 
     /// `None` for a database that takes no SQL.
     pub fn sql(self) -> Option<DbKind> {
         match self {
             Self::Sql(kind) => Some(kind),
-            Self::Qdrant => None,
+            Self::Qdrant | Self::MongoDb => None,
         }
+    }
+
+    pub fn reads(self) -> Reads {
+        match self {
+            Self::Sql(_) => Reads::Statements,
+            Self::Qdrant => Reads::Points,
+            Self::MongoDb => Reads::Documents,
+        }
+    }
+
+    /// Whether querydo has a way to write to it, so that the read-only flag of a connection says
+    /// something.
+    pub fn takes_writes(self) -> bool {
+        self.reads() != Reads::Points
     }
 
     pub fn products(self) -> &'static [&'static str] {
         match self {
             Self::Sql(kind) => kind.products(),
             Self::Qdrant => &["Qdrant"],
+            Self::MongoDb => &["MongoDB"],
         }
     }
 
@@ -44,13 +62,24 @@ impl Database {
         match self {
             Self::Sql(kind) => kind.schemes(),
             Self::Qdrant => &["qdrant"],
+            Self::MongoDb => &["mongodb"],
         }
     }
 
     pub fn from_scheme(scheme: &str) -> Option<Self> {
-        DbKind::from_scheme(scheme)
-            .map(Self::Sql)
-            .or_else(|| (scheme == "qdrant").then_some(Self::Qdrant))
+        match scheme {
+            "qdrant" => Some(Self::Qdrant),
+            "mongodb" | "mongodb+srv" => Some(Self::MongoDb),
+            _ => DbKind::from_scheme(scheme).map(Self::Sql),
+        }
+    }
+
+    /// The databases every server keeps for itself, where the data is grouped into databases.
+    pub fn own_databases(self) -> &'static [&'static str] {
+        match self {
+            Self::MongoDb => &["admin", "config", "local"],
+            Self::Sql(_) | Self::Qdrant => &[],
+        }
     }
 
     /// How a connection gets there and logs in.
@@ -61,6 +90,7 @@ impl Database {
             Self::Sql(DbKind::Sqlite) => SQLITE,
             Self::Sql(DbKind::SqlServer) => SQL_SERVER,
             Self::Qdrant => QDRANT,
+            Self::MongoDb => MONGODB,
         }
     }
 }
@@ -75,6 +105,17 @@ impl PartialEq<DbKind> for Database {
     fn eq(&self, kind: &DbKind) -> bool {
         self.sql() == Some(*kind)
     }
+}
+
+/// What the data of a database is read through, which is what a shell has a command or a tab for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reads {
+    /// SQL, of the kind [`Database::sql`] gives.
+    Statements,
+    /// Collections of points: vectors, each with a payload.
+    Points,
+    /// Collections of documents, grouped into databases.
+    Documents,
 }
 
 /// How a connection gets to a database and logs in: what the connection dialog asks for, and a
@@ -96,6 +137,9 @@ pub struct Reach {
     /// A connection may name a database of the server. A file is one, and Qdrant has only
     /// collections.
     pub names_database: bool,
+    /// Several servers may hold the same data: [`ServerSet`](crate::ServerSet) says how to find
+    /// the one to read from.
+    pub server_set: bool,
     pub login: Login,
 }
 
@@ -125,6 +169,7 @@ const POSTGRES: Reach = Reach {
     encrypts_login: false,
     login_has_database: false,
     names_database: true,
+    server_set: false,
     login: Login::Password,
 };
 
@@ -141,6 +186,7 @@ const SQLITE: Reach = Reach {
     encrypts_login: false,
     login_has_database: false,
     names_database: false,
+    server_set: false,
     login: Login::Nothing,
 };
 
@@ -152,6 +198,7 @@ const SQL_SERVER: Reach = Reach {
     encrypts_login: true,
     login_has_database: true,
     names_database: true,
+    server_set: false,
     login: Login::Password,
 };
 
@@ -170,7 +217,22 @@ const QDRANT: Reach = Reach {
     encrypts_login: false,
     login_has_database: false,
     names_database: false,
+    server_set: false,
     login: Login::ApiKey,
+};
+
+/// No Prefer: TLS is not settled on the connection, so a port takes it or does not. The login
+/// proves the password and never sends it, with TLS or without.
+const MONGODB: Reach = Reach {
+    reached_by: ReachedBy::Server,
+    default_port: Some(27017),
+    tls_modes: QDRANT.tls_modes,
+    client_certificate: true,
+    encrypts_login: true,
+    login_has_database: false,
+    names_database: true,
+    server_set: true,
+    login: Login::Password,
 };
 
 #[cfg(test)]
@@ -204,35 +266,50 @@ mod tests {
     }
 
     #[test]
-    fn qdrant_takes_no_sql_and_equals_no_kind() {
+    fn qdrant_and_mongodb_take_no_sql_and_equal_no_kind() {
         assert_eq!(Database::Qdrant.sql(), None);
         assert_eq!(Database::Qdrant.name(), "Qdrant");
         assert_eq!(Database::from_scheme("qdrant"), Some(Database::Qdrant));
         assert_eq!(Database::from_scheme("Qdrant"), None);
+        assert_eq!(Database::MongoDb.sql(), None);
+        assert_eq!(Database::MongoDb.name(), "MongoDB");
+        for scheme in ["mongodb", "mongodb+srv"] {
+            assert_eq!(Database::from_scheme(scheme), Some(Database::MongoDb));
+        }
         for kind in DbKind::ALL {
             assert_ne!(Database::Qdrant, kind);
+            assert_ne!(Database::MongoDb, kind);
         }
         for database in Database::ALL {
             assert_eq!(database.products().len(), database.schemes().len());
+            let statements = database.reads() == Reads::Statements;
+            assert_eq!(statements, database.sql().is_some());
         }
     }
 
-    /// Each field for PostgreSQL, MySQL and MariaDB, SQLite, SQL Server, then Qdrant, written out
-    /// by hand.
+    /// Each field for PostgreSQL, MySQL and MariaDB, SQLite, SQL Server, Qdrant, then MongoDB,
+    /// written out by hand.
     #[test]
-    fn the_table_is_what_each_database_does_and_qdrant() {
-        fn row<T>(field: impl Fn(Reach) -> T) -> [T; 5] {
+    fn the_table_is_what_each_database_does() {
+        fn row<T>(field: impl Fn(Reach) -> T) -> [T; 6] {
             Database::ALL.map(|database| field(database.reach()))
         }
         use ReachedBy::{File, Server};
 
         assert_eq!(
             row(|reach| reach.reached_by),
-            [Server, Server, File, Server, Server]
+            [Server, Server, File, Server, Server, Server]
         );
         assert_eq!(
             row(|reach| reach.default_port),
-            [Some(5432), Some(3306), None, Some(1433), Some(6333)]
+            [
+                Some(5432),
+                Some(3306),
+                None,
+                Some(1433),
+                Some(6333),
+                Some(27017)
+            ]
         );
         assert_eq!(
             row(|reach| reach.tls_modes),
@@ -247,21 +324,33 @@ mod tests {
                     TlsMode::VerifyCa,
                     TlsMode::VerifyFull
                 ],
+                &[
+                    TlsMode::Disable,
+                    TlsMode::Require,
+                    TlsMode::VerifyCa,
+                    TlsMode::VerifyFull
+                ],
             ]
         );
         assert_eq!(
             row(|reach| reach.client_certificate),
-            [true, true, false, false, false]
+            [true, true, false, false, false, true]
         );
-        for only_sql_server in [
+        assert_eq!(
             row(|reach| reach.encrypts_login),
+            [false, false, false, true, false, true]
+        );
+        assert_eq!(
             row(|reach| reach.login_has_database),
-        ] {
-            assert_eq!(only_sql_server, [false, false, false, true, false]);
-        }
+            [false, false, false, true, false, false]
+        );
         assert_eq!(
             row(|reach| reach.names_database),
-            [true, true, false, true, false]
+            [true, true, false, true, false, true]
+        );
+        assert_eq!(
+            row(|reach| reach.server_set),
+            [false, false, false, false, false, true]
         );
         assert_eq!(
             row(|reach| reach.login),
@@ -270,7 +359,8 @@ mod tests {
                 Login::Password,
                 Login::Nothing,
                 Login::Password,
-                Login::ApiKey
+                Login::ApiKey,
+                Login::Password
             ]
         );
     }
@@ -308,6 +398,8 @@ mod tests {
             ("sqlite:/data/shop.db", DbKind::Sqlite.into()),
             ("sqlserver://me@db/shop", DbKind::SqlServer.into()),
             ("qdrant://db", Database::Qdrant),
+            ("mongodb://me@db/shop", Database::MongoDb),
+            ("mongodb+srv://me@db.example.com", Database::MongoDb),
         ] {
             let (config, _) = ConnectionConfig::from_url(url).unwrap();
             assert_eq!(config.kind, database, "{url}");

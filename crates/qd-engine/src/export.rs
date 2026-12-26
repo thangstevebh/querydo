@@ -88,9 +88,13 @@ impl ExportBatch {
     const GROWTH: usize = 10;
 
     pub fn new(max: usize) -> Self {
+        Self::from(Self::FIRST, max)
+    }
+
+    pub fn from(first: usize, max: usize) -> Self {
         let max = max.max(1);
         Self {
-            next: Self::FIRST.min(max),
+            next: first.clamp(1, max),
             max,
         }
     }
@@ -100,11 +104,14 @@ impl ExportBatch {
     }
 
     pub fn read(&mut self, rows: &[Row]) {
-        if rows.is_empty() {
+        self.took(rows.len(), rows.iter().map(row_bytes).sum());
+    }
+
+    pub fn took(&mut self, rows: usize, bytes: usize) {
+        if rows == 0 {
             return;
         }
-        let bytes: usize = rows.iter().map(row_bytes).sum();
-        let average = (bytes / rows.len()).max(1);
+        let average = (bytes / rows).max(1);
         let grown = self.next.saturating_mul(Self::GROWTH);
         self.next = (Self::TARGET / average).min(grown).clamp(1, self.max);
     }

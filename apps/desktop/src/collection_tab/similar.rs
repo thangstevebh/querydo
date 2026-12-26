@@ -334,7 +334,7 @@ impl CollectionView {
         }
         similar.first.problem = Some(failure_text(error));
         if connect::is_lost(error) {
-            connect::close_points(self.points.take(), cx);
+            connect::close_readers(self.points.take(), cx);
         }
     }
 

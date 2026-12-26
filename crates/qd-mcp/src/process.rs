@@ -20,8 +20,8 @@ const USAGE: i32 = 2;
 const INTERRUPTED: i32 = 130;
 const TERMINATED: i32 = 143;
 
-/// Let an AI agent see the structure of saved connections and have SQL checked; nothing is run
-/// and no row is read
+/// Let an AI agent see the structure of saved connections and have a query checked; nothing is run
+/// and no row or document leaves this computer
 #[derive(Debug, Clone, Args)]
 pub struct McpArgs {
     /// A saved connection the agent may use, Production ones included; repeat it for more. The
@@ -44,14 +44,19 @@ An MCP client such as Claude Code starts this command and talks to it. To add it
   claude mcp add querydo -- {program} mcp --conn shop --conn crm
 
 What the agent can do: list the connections you name, find tables, views and collections, read
-their structure, and have the database check SQL without running it. No tool runs a statement or
-reads a row.
+their structure, and have the database check a query without running it. No tool runs a statement
+or returns a row or a document.
 
 What leaves this computer: every answer goes to the AI provider of the client. Answers hold the
 names of connections, schemas, tables and columns, types, defaults, comments, checks, the queries
 of views, and errors of the server, which may name its host and login; for Qdrant the names of
-collections, vectors and indexed payload keys, and the number of points. Never a row, a point or
-a password.
+collections, vectors and indexed payload keys, and the number of points; for MongoDB the names of
+collections, their indexes, validators and number of documents, and the names and types of the keys
+inside documents. Never a row, a point, a value of a document or a password.
+
+MongoDB does not say which keys its documents have, so querydo reads up to 200 documents of a
+collection on this computer and passes on the names of their keys. Names that look like data, such
+as an email or a code, are left out; the name of a person used as a key is not recognized.
 
 Passwords come from the {KEYCHAIN_WORD}, never from QD_PASSWORD. A client that may run commands on this
 computer can still run `qd -e` by itself; in Claude Code, a deny rule for Bash(qd *) stops that."

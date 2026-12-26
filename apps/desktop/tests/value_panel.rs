@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, ElementId, Entity, Pixels, TestAppContext,
-    Window, WindowBounds, WindowOptions, point, px, size,
+    VisualTestContext, Window, WindowBounds, WindowOptions, point, px, size,
 };
 use qd_desktop::value_format::View;
 use qd_desktop::value_panel::ValuePanel;
@@ -709,6 +709,33 @@ async fn a_large_value_is_cut_and_copied_whole(cx: &mut TestAppContext) {
 fn drag_panel(window: &mut Window, by: f32, cx: &mut App) {
     let from = bounds(window, "value-panel-splitter").center();
     window.drag(from, point(from.x + px(by), from.y), cx);
+}
+
+/// A window that gets its new size at once, as with a tile or a full screen left: the panel and
+/// what follows from its width are right without anything else drawing the window.
+#[gpui_kit::test]
+async fn the_panel_follows_a_window_that_shrinks_at_once(cx: &mut TestAppContext) {
+    let sql = "select * from events;";
+    let window = ran_in(cx, "value-size.sqlite", sql, "2 rows", 1600., None).await;
+    click(cx, window, cell(0, AVATAR_COL));
+    press(cx, window, "space");
+    shown(cx, window).await;
+    act(cx, window, |window, cx| drag_panel(window, -1000., cx));
+    shown(cx, window).await;
+    let bytes = check(cx, window, |window, cx| {
+        assert!(width(window, "value-panel-area") > 520.);
+        panel(window, cx).read(cx).per_line()
+    });
+    assert_eq!(bytes, 16);
+    for wide in [1000., 720.] {
+        VisualTestContext::from_window(window, cx).simulate_resize(size(px(wide), px(760.)));
+        cx.update_window(window, |_, window, cx| {
+            let half = width(window, "result-body") / 2.;
+            assert_eq!(width(window, "value-panel-area"), half.max(240.));
+            assert_eq!(panel(window, cx).read(cx).per_line(), 8);
+        })
+        .unwrap();
+    }
 }
 
 /// The splitter takes the panel from 240 to half of the grid and the panel; from 520 Hex has 16

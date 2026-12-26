@@ -6,7 +6,6 @@ use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::input::EditorState;
-use gpui_kit::component::table::TableEvent;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qd_core::{CollectionInfo, Error, Value, VectorInfo};
@@ -14,18 +13,18 @@ use qd_store::{CollectionPage, SavedConnection};
 use rust_i18n::t;
 
 use super::{
-    Area, CollectionView, PageShown, Stop, Work, area, collection_info, failure_text, gone_text,
+    Area, CollectionView, PageShown, Stop, Work, area_of, collection_info, failure_text, gone_text,
     side_points, waiting,
 };
 use crate::connect;
 use crate::find_bar::FindBar;
-use crate::grid::Listing;
 use crate::highlight;
 use crate::json_layout;
 use crate::properties::{
-    SPIN_AFTER, facts_line, follow_listing, frame, head, listing_table, nav, nav_count, nav_item,
-    part_frame, part_grid, part_head, split, text_body,
+    SPIN_AFTER, facts_line, frame, head, nav, nav_count, nav_item, part_frame, part_head, split,
+    text_body,
 };
+use crate::reader_parts::{PartGrid, PartText};
 use crate::result::count;
 use crate::result_find::ResultFind;
 use crate::result_view::Table;
@@ -53,14 +52,7 @@ pub(super) struct About {
     read_at: Option<String>,
     vectors: Option<PartGrid>,
     indexes: Option<PartGrid>,
-    json: Option<(Entity<EditorState>, Entity<FindBar>)>,
-}
-
-struct PartGrid {
-    table: Table,
-    rows: Vec<Vec<Value>>,
-    find: Option<Entity<ResultFind>>,
-    _events: Subscription,
+    json: Option<PartText>,
 }
 
 impl About {
@@ -86,15 +78,11 @@ impl About {
             Part::Indexes => self.indexes.as_mut(),
             Part::Json => None,
         }?;
-        let table = grid.table.clone();
-        let find = grid
-            .find
-            .get_or_insert_with(|| cx.new(|cx| ResultFind::new(table, window, cx)));
-        Some(find.clone())
+        Some(grid.result_find(window, cx))
     }
 
     pub(super) fn find(&self) -> Option<Entity<ResultFind>> {
-        self.grid()?.find.clone()
+        self.grid()?.find()
     }
 }
 
@@ -118,7 +106,7 @@ impl CollectionView {
     }
 
     /// The server's answer, while it shows.
-    fn json_part(&self) -> Option<&(Entity<EditorState>, Entity<FindBar>)> {
+    fn json_part(&self) -> Option<&PartText> {
         let json = self.about.json.as_ref();
         json.filter(|_| {
             self.record.page == CollectionPage::Properties && self.about.part == Part::Json
@@ -126,11 +114,11 @@ impl CollectionView {
     }
 
     pub fn json_editor(&self) -> Option<&Entity<EditorState>> {
-        self.json_part().map(|(editor, _)| editor)
+        self.json_part().map(|json| &json.editor)
     }
 
     pub fn json_find(&self) -> Option<&Entity<FindBar>> {
-        self.json_part().map(|(_, find)| find)
+        self.json_part().map(|json| &json.find)
     }
 
     /// Load, Read Again and `⌘↵` of Properties.
@@ -227,35 +215,23 @@ impl CollectionView {
                 ]
             })
             .collect();
-        let before = self.about.vectors.take();
-        self.about.vectors = part_of(
-            before,
-            &["name", "kind", "size", "distance"],
-            vectors,
-            window,
-            cx,
-        );
-        let before = self.about.indexes.take();
-        self.about.indexes = part_of(before, &["key", "type", "points"], indexes, window, cx);
-
-        let json = json_layout::laid_out(&info.json).unwrap_or(info.json);
-        let (editor, _) = self.about.json.get_or_insert_with(|| {
-            let editor = cx.new(|cx| {
-                let mut editor = EditorState::new(window, cx)
-                    .line_number(true)
-                    .language(highlight::JSON);
-                editor.set_highlighter_factory(highlight::factory(), cx);
-                editor
-            });
-            let find = cx.new(|cx| FindBar::new(editor.clone(), false, window, cx));
-            (editor, find)
-        });
-        if editor.read(cx).value() != json {
-            editor.update(cx, |editor, cx| {
-                editor.set_value(json, window, cx);
-                editor.set_selected_range(0..0, cx);
-            });
+        let columns = |keys: &[&str]| {
+            let names = keys.iter();
+            let names = names.map(|key| t!(format!("collection.column.{key}")).into_owned());
+            names.collect::<Vec<_>>()
+        };
+        let of_vectors = columns(&["name", "kind", "size", "distance"]);
+        let of_indexes = columns(&["key", "type", "points"]);
+        let about = &mut self.about;
+        let left = [
+            PartGrid::refresh(&mut about.vectors, of_vectors, vectors, window, cx),
+            PartGrid::refresh(&mut about.indexes, of_indexes, indexes, window, cx),
+        ];
+        if left.contains(&true) {
+            cx.emit(PageShown);
         }
+        let json = json_layout::laid_out(&info.json).unwrap_or(info.json);
+        PartText::refresh(&mut about.json, highlight::JSON, json, window, cx);
         cx.notify();
     }
 }
@@ -276,52 +252,6 @@ fn vector_row(vector: &VectorInfo) -> Vec<Value> {
         vector.size.map_or(Value::Null, Value::UInt),
         vector.distance.as_deref().map_or(Value::Null, text),
     ]
-}
-
-/// The grid of a part, or `None` when it has no rows.
-fn part_of(
-    before: Option<PartGrid>,
-    columns: &[&str],
-    rows: Vec<Vec<Value>>,
-    window: &mut Window,
-    cx: &mut Context<CollectionView>,
-) -> Option<PartGrid> {
-    if before.as_ref().is_some_and(|grid| grid.rows == rows) {
-        return before;
-    }
-    let focused = before.is_some_and(|grid| {
-        let focus = grid.table.read(cx).focus_handle(cx);
-        focus.contains_focused(window, cx)
-    });
-    if rows.is_empty() {
-        if focused {
-            cx.emit(PageShown);
-        }
-        return None;
-    }
-    let columns: Vec<String> = columns
-        .iter()
-        .map(|key| t!(format!("collection.column.{key}")).into_owned())
-        .collect();
-    let look = Listing {
-        dim: vec![false; rows.len()],
-        links: Vec::new(),
-        picked: None,
-    };
-    let table = listing_table(&columns, rows.clone(), look, window, cx);
-    let events = cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
-        follow_listing(&table, event, cx);
-        cx.notify();
-    });
-    if focused {
-        window.focus(&table.focus_handle(cx), cx);
-    }
-    Some(PartGrid {
-        table,
-        rows,
-        find: None,
-        _events: events,
-    })
 }
 
 /// About 5 points · Status green · Created 2026-12-20 23:28, in the time of this Mac.
@@ -400,7 +330,7 @@ pub(super) fn page(
             }
             Some(_) => div().into_any_element(),
             None if line.is_some() => div().into_any_element(),
-            None => area(read, about.area, name, cx),
+            None => area_of(read, about.area, name, cx),
         };
         return page.children(line).child(body).into_any_element();
     };
@@ -447,8 +377,8 @@ fn pane(read: &CollectionView, info: &CollectionInfo, cx: &Context<MainWindow>) 
     };
     let mut head = part_head(part_name(about.part), count.map(tree::count_text), cx);
     let body = match (about.part, about.grid(), &about.json) {
-        (Part::Json, _, Some((editor, find))) => {
-            let copied = editor.clone();
+        (Part::Json, _, Some(json)) => {
+            let copied = json.editor.clone();
             head = head.child(
                 ui::button::small("json-copy", t!("collection.copy_json"))
                     .outline()
@@ -458,16 +388,9 @@ fn pane(read: &CollectionView, info: &CollectionInfo, cx: &Context<MainWindow>) 
                         this.copy_json(text, cx)
                     })),
             );
-            text_body("collection-json", editor, find, cx)
+            text_body("collection-json", &json.editor, &json.find, cx)
         }
-        (_, Some(grid), _) => {
-            let find = grid.find.clone().filter(|find| find.read(cx).is_open());
-            gpui_kit::component::v_flex()
-                .size_full()
-                .children(find)
-                .child(part_grid(&grid.table, cx))
-                .into_any_element()
-        }
+        (_, Some(grid), _) => grid.body(cx),
         (Part::Vectors, None, _) => {
             ui::empty::empty("part-empty", t!("collection.no_vectors"), None, cx).into_any_element()
         }

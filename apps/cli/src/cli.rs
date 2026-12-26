@@ -76,8 +76,9 @@ SSH and TLS:
   An SSH host key that is in no known_hosts file is shown to be trusted on the terminal, then
   saved in querydo's own known_hosts file; ~/.ssh/known_hosts is read, never written.
   TLS goes in the URL: sslmode, sslrootcert (PostgreSQL, Qdrant); ssl_mode, ssl_ca (MySQL,
-  MariaDB); encrypt, trustServerCertificateCA (SQL Server). A URL that names no mode connects without
-  TLS to this machine and checks the CA and the host name everywhere else.
+  MariaDB); encrypt, trustServerCertificateCA (SQL Server); tls, tlsCAFile (MongoDB). A URL that
+  names no mode connects without TLS to this machine and checks the CA and the host name
+  everywhere else.
 
 Safety:
   qd reads the whole script before the first statement runs. UPDATE or DELETE without WHERE,
@@ -113,6 +114,18 @@ Qdrant, which is only read:
                                properties of one
   Its API key goes wherever a password does: QD_PASSWORD, the question on the terminal, and
   `qd conn edit NAME --password`.
+
+MongoDB, which is only read:
+  qd documents DATABASE.COLLECTION --conn NAME [--filter FILTER] [--sort KEY [--desc]]
+                               prints the documents, or writes them to a file with -o; JSON
+                               holds them whole, as mongoexport writes them
+  qd documents DATABASE.COLLECTION --conn NAME --pipeline STAGES | -f FILE [--to-stage N]
+                               what the stages make of the collection
+  qd schema --conn NAME [DATABASE[.COLLECTION]]
+                               lists the databases, the collections of one, or the indexes and
+                               properties of a collection
+  A filter and a pipeline are written as in mongosh, between single quotes: '{total: {$gt: 5}}'.
+  Between double quotes the shell takes $gt for a variable of its own.
 
 Other commands:
   qd import --conn NAME --table [NAMESPACE.]TABLE FILE.csv
@@ -269,13 +282,14 @@ pub enum Command {
         conn: Option<String>,
     },
     /// List namespaces, the tables and views of one, or the structure of a table; the
-    /// collections of a vector database, or the vectors and payload indexes of one
+    /// collections of a vector or document database, or the vectors and indexes of one
     #[command(group(ArgGroup::new("target").args(["url", "conn"]).required(true)))]
     Schema {
         /// Nothing: the namespaces. A namespace: its tables and views. `namespace.relation`: the
         /// relation's columns, indexes, keys, references, triggers and properties. Quote names as
         /// in the database's SQL. Qdrant: nothing for the collections, or the whole name of one,
-        /// without quotes.
+        /// without quotes. MongoDB: nothing for the databases, a database for its collections, or
+        /// DATABASE.COLLECTION, without quotes.
         #[arg(value_name = "NAMESPACE[.RELATION]")]
         name: Option<String>,
         /// Print the DDL of NAMESPACE.RELATION instead
@@ -301,6 +315,10 @@ pub enum Command {
     /// similar to one
     #[command(mut_arg("insert_rows", |arg| arg.hide(true)))]
     Points(PointsArgs),
+    /// Read the documents of a MongoDB collection: every one, those a filter keeps, or what a
+    /// pipeline makes of them
+    #[command(mut_arg("insert_rows", |arg| arg.hide(true)))]
+    Documents(Box<DocumentsArgs>),
     /// Ask the server whether each statement has an error, without running any
     Check(CheckArgs),
     #[command(after_help = qd_mcp::after_help())]
@@ -313,6 +331,79 @@ pub enum Command {
     /// Import a CSV file into a table, in one transaction: the first refused row stops it and
     /// nothing stays
     Import(ImportArgs),
+}
+
+/// `qd documents`.
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("target").args(["url", "conn"]).required(true)))]
+pub struct DocumentsArgs {
+    /// DATABASE.COLLECTION, split at the first dot; without a dot, a collection of the database
+    /// the connection names
+    #[arg(value_name = "COLLECTION")]
+    pub collection: String,
+
+    /// Where to connect, e.g. mongodb://user@localhost:27017/shop
+    #[arg(long, value_name = "URL")]
+    pub url: Option<String>,
+
+    /// A saved connection (see `qd conn list`)
+    #[arg(long, value_name = "NAME")]
+    pub conn: Option<String>,
+
+    #[command(flatten)]
+    pub ssh: SshArgs,
+
+    /// Only the documents this filter keeps, written as in mongosh: '{total: {$gt: 100}}'
+    #[arg(long, value_name = "FILTER")]
+    pub filter: Option<String>,
+
+    /// Sort by a key, or by one inside an object: address.city
+    #[arg(long, value_name = "KEY")]
+    pub sort: Option<String>,
+
+    /// --sort: the largest first
+    #[arg(long, requires = "sort")]
+    pub desc: bool,
+
+    /// What these stages make of the collection, written as in mongosh: '[{$count: "n"}]'
+    #[arg(long, value_name = "STAGES", conflicts_with_all = ["filter", "sort", "file"])]
+    pub pipeline: Option<String>,
+
+    /// File with the stages of a pipeline; `-` reads standard input
+    #[arg(short = 'f', long = "file", value_name = "FILE", conflicts_with_all = ["filter", "sort"])]
+    pub file: Option<PathBuf>,
+
+    /// --pipeline, -f: run the first N stages only
+    #[arg(long, value_name = "N", conflicts_with_all = ["filter", "sort"])]
+    pub to_stage: Option<NonZeroUsize>,
+
+    /// The most documents to read [default: every one]
+    #[arg(long, value_name = "N")]
+    pub limit: Option<NonZeroU64>,
+
+    /// The keys to have as columns, in this order: _id,total,address.city [default: those of the
+    /// first documents, up to 100]. JSON holds whole documents; $project in a pipeline picks keys
+    #[arg(long, value_name = "KEY,…")]
+    pub columns: Option<String>,
+
+    /// Output format [default: from the -o file name; otherwise table on a terminal, tsv when not]
+    #[arg(long, value_parser = list_format(), value_name = "FORMAT")]
+    pub format: Option<Format>,
+
+    /// Write to FILE instead of standard output; FILE appears only once every document is read
+    #[arg(short = 'o', long = "output", value_name = "FILE")]
+    pub output: Option<PathBuf>,
+
+    #[command(flatten)]
+    pub rows: RowArgs,
+
+    /// No status line; errors and warnings still print
+    #[arg(short, long)]
+    pub quiet: bool,
+
+    /// Replace the files of --split-rows without asking
+    #[arg(long)]
+    pub yes: bool,
 }
 
 /// The most points `--like` asks for, and how many without `--limit`.
@@ -726,7 +817,8 @@ pub enum Format {
     Insert,
 }
 
-/// The formats of `qd schema`, `qd conn list` and `qd points`, which list no table's rows.
+/// The formats of `qd schema`, `qd conn list`, `qd points` and `qd documents`, which list no
+/// table's rows.
 fn list_format() -> impl TypedValueParser<Value = Format> {
     format_but(Format::Insert)
 }
@@ -789,6 +881,19 @@ impl Cli {
             return Err(usage(
                 "--format insert needs --table, the table to insert into".to_owned(),
             ));
+        }
+        self.rows.check_files(self.output.as_deref())?;
+        self.rows.check(format)
+    }
+}
+
+impl DocumentsArgs {
+    pub fn check(&self, format: Format) -> Result<(), clap::Error> {
+        if self.to_stage.is_some() && self.pipeline.is_none() && self.file.is_none() {
+            return Err(usage("--to-stage needs --pipeline or -f".to_owned()));
+        }
+        if self.columns.is_some() && matches!(format, Format::Json | Format::Jsonl) {
+            return Err(only("--columns", "--format table, tsv and csv", format));
         }
         self.rows.check_files(self.output.as_deref())?;
         self.rows.check(format)

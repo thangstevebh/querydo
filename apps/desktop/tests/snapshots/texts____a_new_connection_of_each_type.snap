@@ -1,8 +1,8 @@
 ---
 source: apps/desktop/tests/texts.rs
-expression: said
+expression: as_on_macos(said)
 ---
-PostgreSQL | MySQL | MariaDB | SQL Server | SQLite | Qdrant
+PostgreSQL | MySQL | MariaDB | SQL Server | SQLite | Qdrant | MongoDB
 opens as
   field-name: "", value ""
   field-host: "", value "localhost"
@@ -142,6 +142,31 @@ type-qdrant, 127.0.0.1
     Require: Always encrypted. Certificate not checked.
     Verify CA: Checks that a trusted CA signed the certificate.
     Verify CA and host name: Also checks that the certificate is for this host.
+type-mongodb, 127.0.0.1
+  field-name: "", value ""
+  field-host: "", value "127.0.0.1"
+  field-port: "", value "27017"
+  field-dns: "Find the servers through DNS (mongodb+srv)", off
+  field-this-server: "Connect to this server only", off
+  field-database: "", value ""
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-login-database: "admin", value "", placeholder "admin"
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. It does not replace a MongoDB user with the read role."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Off"
+  field-tls-mode: "Off"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "With User and Password empty, the certificate also logs you in (X.509)."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Only the sign-in is encrypted.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
 type-postgres, db.example.com
   field-name: "", value ""
   field-host: "", value "db.example.com"
@@ -255,6 +280,31 @@ type-qdrant, db.example.com
   field-tls-mode: "Verify CA and host name"
   field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
     Off: Not encrypted. The API key is sent as it is.
+    Require: Always encrypted. Certificate not checked.
+    Verify CA: Checks that a trusted CA signed the certificate.
+    Verify CA and host name: Also checks that the certificate is for this host.
+type-mongodb, db.example.com
+  field-name: "", value ""
+  field-host: "", value "db.example.com"
+  field-port: "", value "27017"
+  field-dns: "Find the servers through DNS (mongodb+srv)", off
+  field-this-server: "Connect to this server only", off
+  field-database: "", value ""
+  field-user: "", value ""
+  field-password: ""
+  field-password-hint: "Saved in the macOS Keychain."
+  field-login-database: "admin", value "", placeholder "admin"
+  field-read-only: "Read-only", off
+  field-read-only-hint: "Blocks writes from querydo. It does not replace a MongoDB user with the read role."
+  page-general: "General"
+  page-ssh: "SSH, Off"
+  page-tls: "TLS, Verify CA and host name"
+  field-tls-mode: "Verify CA and host name"
+  field-ca-file: "macOS certificates", value "", placeholder "macOS certificates"
+  field-client-cert: "None", value "", placeholder "None"
+  field-client-cert-hint: "With User and Password empty, the certificate also logs you in (X.509)."
+  field-client-key: "None", value "", placeholder "None"
+    Off: Only the sign-in is encrypted.
     Require: Always encrypted. Certificate not checked.
     Verify CA: Checks that a trusted CA signed the certificate.
     Verify CA and host name: Also checks that the certificate is for this host.

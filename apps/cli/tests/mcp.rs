@@ -327,6 +327,20 @@ fn a_wrong_start_says_why_and_not_on_stdout() {
     }
 }
 
+#[test]
+fn a_mongodb_connection_is_read_as_the_others_are() {
+    let dir = Dir::new();
+    let (config, _) = ConnectionConfig::from_url("mongodb://127.0.0.1:1/shop").unwrap();
+    dir.save("orders", &config);
+    let mut client = dir.client(&["--conn", "orders"]);
+    client.discover();
+    let (text, _) = client.call("list_connections", json!({}));
+    assert_eq!(text, "orders (MongoDB)");
+    let (text, is_error) = client.call("find_objects", json!({ "connection": "orders" }));
+    assert!(is_error, "{text}");
+    assert!(text.contains("127.0.0.1:1"), "{text}");
+}
+
 /// The user may add the connection after the client has started it, and the agent is told so.
 #[test]
 fn a_name_that_is_not_saved_yet_does_not_stop_the_start() {
@@ -354,8 +368,8 @@ fn the_help_says_what_leaves_the_computer() {
     for said in [
         add.as_str(),
         "What leaves this computer: every answer goes to the AI provider of the client.",
-        "Never a row, a point or\na password.",
-        "No tool runs a statement or\nreads a row.",
+        "Never a row, a point, a value of a document or a password.",
+        "No tool runs a statement\nor returns a row or a document.",
     ] {
         assert!(help.contains(said), "no `{said}` in\n{help}");
     }

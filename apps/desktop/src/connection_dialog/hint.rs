@@ -31,6 +31,8 @@ pub enum Fix {
     UseVerifyCa,
     /// Use 6333: the port changes, and Test Connection runs again.
     UsePort(u16),
+    /// Connect to This Server Only: the box is ticked, and Test Connection runs again.
+    ThisServerOnly,
 }
 
 /// `config`: the settings the connection failed with.
@@ -39,6 +41,13 @@ pub fn of(error: &Error, config: &ConnectionConfig) -> Option<Hint> {
         Some(Hint {
             text: Some(text.into()),
             fix,
+        })
+    };
+    // The error says it all.
+    let only = |fix: Fix| {
+        Some(Hint {
+            text: None,
+            fix: Some(fix),
         })
     };
     let field = |field| Some(Fix::Field(field));
@@ -91,6 +100,19 @@ pub fn of(error: &Error, config: &ConnectionConfig) -> Option<Hint> {
             )
         }),
         Error::Connect {
+            kind: ConnectErrorKind::Auth,
+            message,
+        } if config.kind.reach().server_set && message.contains("in a database other than") => {
+            only(Fix::Field(Field::LoginDatabase))
+        }
+        Error::PrimaryUnreachable { .. } if one_server(config) => only(Fix::ThisServerOnly),
+        Error::Connect {
+            kind: ConnectErrorKind::Other,
+            message,
+        } if message.ends_with("connect to this server only") && one_server(config) => {
+            only(Fix::ThisServerOnly)
+        }
+        Error::Connect {
             kind: ConnectErrorKind::Other,
             message,
         } if config.kind.sql().is_none() => {
@@ -101,10 +123,7 @@ pub fn of(error: &Error, config: &ConnectionConfig) -> Option<Hint> {
             } else {
                 return None;
             };
-            Some(Hint {
-                text: None,
-                fix: Some(fix),
-            })
+            only(fix)
         }
         Error::HostKeyChanged {
             line,
@@ -147,6 +166,10 @@ pub fn of(error: &Error, config: &ConnectionConfig) -> Option<Hint> {
         },
         _ => None,
     }
+}
+
+fn one_server(config: &ConnectionConfig) -> bool {
+    !config.set.srv && config.set.more.is_empty() && !config.set.direct
 }
 
 /// The field of the SSH tab to type a secret the connection has not saved.
@@ -811,5 +834,56 @@ mod tests {
             }
         }
         insta::assert_snapshot!(said.replace("The system does not", "macOS does not"));
+    }
+
+    fn servers(address: &str) -> ConnectionConfig {
+        ConnectionConfig::read_url(address).unwrap().config
+    }
+
+    fn connect(kind: ConnectErrorKind, message: &str) -> Error {
+        Error::Connect {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    #[test]
+    fn a_user_of_another_database_points_to_the_login_database() {
+        let error = connect(
+            ConnectErrorKind::Auth,
+            "the server did not accept this user and password; the user may have been created in \
+             a database other than admin",
+        );
+        let hint = of(&error, &servers("mongodb://app@db1")).unwrap();
+        assert_eq!(hint.text, None);
+        assert_eq!(hint.fix, Some(Fix::Field(Field::LoginDatabase)));
+        let other = connect(
+            ConnectErrorKind::Auth,
+            "this server needs a user and password",
+        );
+        assert_eq!(of(&other, &servers("mongodb://db1")), None);
+        assert_eq!(of(&error, &through(SshAuth::Agent)), None);
+    }
+
+    /// Not where the servers are several, or are not known before DNS says: which one to read
+    /// from is for the user to say.
+    #[test]
+    fn a_primary_out_of_reach_offers_the_one_server_there_is() {
+        let unreachable = Error::PrimaryUnreachable {
+            primary: "db2.internal:27017".into(),
+            reason: "no address found".into(),
+        };
+        let none = connect(
+            ConnectErrorKind::Other,
+            "none of the servers reached is the primary, and none names one; to read from one of \
+             them all the same, connect to this server only",
+        );
+        for error in [&unreachable, &none] {
+            let hint = of(error, &servers("mongodb://db1")).unwrap();
+            assert_eq!((hint.text, hint.fix), (None, Some(Fix::ThisServerOnly)));
+            for address in ["mongodb://db1,db2", "mongodb+srv://db.example.com"] {
+                assert_eq!(of(error, &servers(address)), None, "{address}");
+            }
+        }
     }
 }

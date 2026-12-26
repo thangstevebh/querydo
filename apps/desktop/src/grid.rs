@@ -29,7 +29,7 @@ use gpui_kit::component::table::{Column, TableDelegate, TableState};
 use gpui_kit::component::{ActiveTheme as _, Icon, VirtualListScrollHandle, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qd_core::{PointId, Row, Value};
+use qd_core::{DocumentStep, PointId, Row, Value};
 use qd_engine::{ReadOnlyColumn, ResultBuffer, RowsView, Run, RunState};
 use qd_export::value_text;
 use rust_i18n::t;
@@ -42,7 +42,8 @@ use crate::key_links::{Link, Links, Way, Ways};
 use crate::order::{self, Direction, HIDDEN, Keys, SortBy};
 use crate::pins::{PinName, Pins};
 use crate::theme::{
-    HIT, ICON_SM, ICON_XS, TEXT_SM, TEXT_XS, code_font, code_text_sm, color, solid, tokens,
+    HIT, ICON_SM, ICON_XS, TEXT_SM, TEXT_XS, code_font, code_text_sm, color, grid_row, solid,
+    tokens,
 };
 
 /// Rows the grid asks for beyond those loaded when it nears the end, and Load 1,000 More.
@@ -62,14 +63,15 @@ const MAX_WIDTH: f32 = 240.;
 const CHAR_WIDTH: f32 = 7.3;
 const CHAR_WIDTH_AT: f32 = 12.;
 const CELL_PADDING: f32 = 20.;
-/// The room of the pin beside a column's name.
-const PIN_CHARS: usize = 3;
+/// The room of a mark beside a column's name.
+const MARK_CHARS: usize = 3;
 /// A cell shows at most this much of a long value; the rest is cut by `…`.
 const SHOWN_CHARS: usize = 400;
 /// Cells draw their own padding, so an edited cell is tinted to its edges.
 const CELL_X: Pixels = px(8.);
-/// The large editor of a cell.
+/// The large editor of a cell, and of one with an object or a list.
 const AREA_WIDTH: Pixels = px(340.);
+const DOCUMENT_AREA_WIDTH: Pixels = px(460.);
 const AREA_LINES: f32 = 6.;
 /// The group of a cell of a foreign key: its arrow shows under the pointer.
 const KEY_CELL: &str = "key-cell";
@@ -78,6 +80,43 @@ const SORTING_AFTER: Duration = Duration::from_millis(300);
 
 mod block;
 pub use block::{Block, Edge};
+
+pub mod documents;
+pub mod tree;
+
+use documents::Typed;
+use tree::Spot;
+
+/// What the cell of a key its document does not have shows: it copies as nothing.
+const MISSING: &str = "—";
+
+/// Under a column's name: its type, and whether an index starts with it.
+fn under_name<'a>(
+    column: &'a qd_core::Column,
+    document: Option<&qd_core::DocumentColumn>,
+) -> Cow<'a, str> {
+    let kind = column.type_name.as_str();
+    match document {
+        // No document has told the type yet.
+        Some(document) if document.indexed && kind.is_empty() => t!("documents.index"),
+        Some(document) if document.indexed => {
+            t!("documents.indexed", kind = kind).into_owned().into()
+        }
+        _ => kind.into(),
+    }
+}
+
+/// Two cells without a value look alike from afar: the pointer over one says which it is.
+fn absent_tip(column: &str, missing: bool) -> crate::ui::tooltip::Tooltip {
+    const NAME: &str = "\u{1}";
+    let text = match missing {
+        true => t!("documents.missing", key = NAME),
+        false => t!("documents.null", key = NAME),
+    };
+    let at = text.find(NAME).unwrap_or(text.len());
+    crate::ui::tooltip::Tooltip::new("absent-tip", text.replace(NAME, column))
+        .bold_in(at..at + column.len())
+}
 
 fn width(chars: usize, cx: &App) -> Pixels {
     let char_width = CHAR_WIDTH * code_text_sm(cx) / CHAR_WIDTH_AT;
@@ -110,6 +149,8 @@ pub struct ResultGrid {
     keeps_rows: bool,
     pub edit: CellEdits,
     editing: Option<Editing>,
+    /// The key typed last in the tree of the panel, once it is in its document.
+    new_key: Option<Vec<DocumentStep>>,
     pub found: Found,
     /// The columns the rows are sorted by, as last asked: `view` follows once the sort is done.
     sort: Vec<SortBy>,
@@ -150,6 +191,8 @@ pub struct ResultGrid {
     /// A part of Properties: read-only rows the app put together.
     pub listing: Option<Listing>,
     pub served: Option<Served>,
+    /// Kept apart from `run`, which reads on by itself: a tab that shows how long it takes.
+    pub on_more: Option<OnMore>,
     /// The keys of the relation the rows come from.
     pub links: Links,
     /// The cell the table has selected, row as shown and column as the table counts them: its
@@ -176,23 +219,38 @@ pub struct ResultGrid {
     tally: Option<block::Tallying>,
 }
 
-/// Data of a table tab: a click on a head, Sort and Filter… leave the rows loaded as they are; the
-/// tab writes them in its fields and Data runs again on the server.
+/// A tab whose rows the server sorts and filters: a click on a head, Sort and Filter… leave the rows
+/// loaded as they are, and the tab reads again.
 pub struct Served {
     /// The arrows of the heads: the ORDER BY of the run shown, where it names columns.
     pub arrows: Vec<SortBy>,
     /// What the grid says when the read gave no rows.
     pub empty: SharedString,
-    /// Without it, the rows keep the order the server gave them, and take no filter.
-    pub ask: Option<AskServer>,
+    pub ask: AskServer,
+    /// The columns no filter can name, and why: their Filter… is off.
+    pub unfilterable: Vec<(usize, SharedString)>,
     /// The columns the read shown filters by: their heads show the funnel.
     pub filtered: Vec<usize>,
     /// The columns the server cannot sort by, and why: their Sort items are off.
     pub unsortable: Vec<(usize, SharedString)>,
+    /// The columns the user added, which Remove Column takes away.
+    pub added: Vec<usize>,
     /// How near each point of a search is.
     pub score: Option<Score>,
     /// Why no row can be searched from: Find Similar Points is off.
     pub no_similar: Option<SharedString>,
+    /// The columns whose values are ids of the documents of another collection.
+    pub links: Vec<LinkedCol>,
+}
+
+/// Drawn as a foreign key, though only the user says where it points.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkedCol {
+    pub col: usize,
+    /// The collection, with its database when that is another one.
+    pub to: SharedString,
+    /// The server no longer has it.
+    pub gone: bool,
 }
 
 /// The column of the scores: how they were measured, under its name, and which way is nearer.
@@ -204,6 +262,9 @@ pub struct Score {
 }
 
 pub type AskServer = Rc<dyn Fn(Asked, &mut Window, &mut App)>;
+
+/// Hears, after the frame, that the grid came near its end and asked for more rows.
+pub type OnMore = Rc<dyn Fn(&mut App)>;
 
 #[derive(Clone, Debug)]
 pub enum Asked {
@@ -432,11 +493,13 @@ impl Found {
 /// The cell being edited: `Enter` keeps the text, `Esc` drops it, `Tab` goes on.
 struct Editing {
     row: usize,
-    col: usize,
+    spot: Spot,
     field: Field,
     /// Typed in: the text counts even when it is the one the cell had, so an empty NULL
     /// cell can become an empty string.
     touched: bool,
+    /// In a document, where a value has a kind of its own.
+    typed: Option<Typed>,
     _events: Subscription,
 }
 
@@ -446,7 +509,28 @@ enum Field {
     Area(Entity<TextareaState>),
 }
 
+impl Field {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            Self::Line(input) => input.focus_handle(cx),
+            Self::Area(area) => area.focus_handle(cx),
+        }
+    }
+}
+
 impl Editing {
+    /// The column of the result, for a cell.
+    fn col(&self) -> Option<usize> {
+        match self.spot {
+            Spot::Cell(col) => Some(col),
+            Spot::Tree(_) => None,
+        }
+    }
+
+    fn is_cell(&self, row: usize, col: usize) -> bool {
+        self.row == row && self.col() == Some(col)
+    }
+
     fn text(&self, cx: &App) -> String {
         match &self.field {
             Field::Line(input) => input.read(cx).value().to_string(),
@@ -458,14 +542,13 @@ impl Editing {
 impl ResultGrid {
     pub fn new(buffer: Arc<ResultBuffer>, run: Option<Run>) -> Self {
         let columns = buffer.columns();
+        let documents = buffer.document_columns();
         let mut widths: Vec<usize> = columns
             .iter()
-            .map(|column| {
-                column
-                    .name
-                    .chars()
-                    .count()
-                    .max(column.type_name.chars().count())
+            .enumerate()
+            .map(|(ix, column)| {
+                let under = under_name(column, documents.get(ix));
+                column.name.chars().count().max(under.chars().count())
             })
             .collect();
         let mut right = vec![false; columns.len()];
@@ -498,6 +581,7 @@ impl ResultGrid {
             keeps_rows: false,
             edit: CellEdits::default(),
             editing: None,
+            new_key: None,
             found: Found::default(),
             sort: Vec::new(),
             filter: Vec::new(),
@@ -516,6 +600,7 @@ impl ResultGrid {
             dismissed_at: None,
             listing: None,
             served: None,
+            on_more: None,
             links: Links::Unknown,
             picked: None,
             picked_bounds: Rc::default(),
@@ -545,6 +630,22 @@ impl ResultGrid {
         grid
     }
 
+    /// The names of the columns keep room for the arrow and the funnel beside them.
+    pub fn widen_for_marks(&mut self) {
+        let Some(served) = &self.served else {
+            return;
+        };
+        let sorted = served.arrows.iter().map(|arrow| arrow.col);
+        let marked: Vec<usize> = sorted.chain(served.filtered.iter().copied()).collect();
+        for &col in &marked {
+            let marks = marked.iter().filter(|at| **at == col).count();
+            let name = self.column_name(col).chars().count();
+            if let Some(width) = self.widths.get_mut(col) {
+                *width = (*width).max(name + marks * MARK_CHARS);
+            }
+        }
+    }
+
     pub fn columns(&self) -> &[qd_core::Column] {
         &self.columns
     }
@@ -567,7 +668,8 @@ impl ResultGrid {
         match self.edit.added(row) {
             None => self.rows(row..row + 1)?.get(0).cloned(),
             Some(Added::Stored(values)) => Some(values.clone()),
-            Some(_) => None,
+            Some(Added::Document) => self.row_apart(row),
+            Some(Added::New | Added::Unread(_)) => None,
         }
     }
 
@@ -581,7 +683,7 @@ impl ResultGrid {
                 .get(col)?
                 .as_ref()
                 .map(|text| text.clone().map_or(Value::Null, Value::Text)),
-            Some(Added::New) => None,
+            Some(Added::New | Added::Document) => None,
         }
     }
 
@@ -594,6 +696,11 @@ impl ResultGrid {
     /// The value a cell shows: edited, saved, or as read; none for a cell of a new row left to
     /// the server.
     fn shown_value(&self, row: usize, col: usize) -> Option<Value> {
+        if self.is_apart(row) {
+            let left = self.is_made_id_at(row, col);
+            let cells = self.row_apart(row).filter(|_| !left)?;
+            return cells.into_iter().nth(col);
+        }
         if self.edit.is_new(row) {
             return self
                 .edit
@@ -613,7 +720,7 @@ impl ResultGrid {
         f: impl FnOnce(&Value) -> R,
     ) -> Option<R> {
         let row = self.row_at(shown);
-        if is_added(row) {
+        if is_added(row) || self.is_apart(row) {
             return self.shown_value(row, col).map(|value| f(&value));
         }
         let rows = self.rows(row..row + 1)?;
@@ -635,6 +742,10 @@ impl ResultGrid {
                 .collect();
             return Some(f(&values));
         }
+        if let Some(edited) = self.row_apart(row) {
+            let values: Vec<Cow<'_, Value>> = edited.into_iter().map(Cow::Owned).collect();
+            return Some(f(&values));
+        }
         let rows = self.rows(row..row + 1)?;
         let values: Vec<Cow<'_, Value>> = rows
             .get(0)?
@@ -648,7 +759,7 @@ impl ResultGrid {
     /// The cell being edited, its row as shown: the table's selection is cleared while it is.
     pub fn editing_cell(&self) -> Option<(usize, usize)> {
         let editing = self.editing.as_ref()?;
-        Some((self.shown_row(editing.row)?, editing.col))
+        Some((self.shown_row(editing.row)?, editing.col()?))
     }
 
     /// A column's menu opens, or the cells' one for none.
@@ -657,7 +768,7 @@ impl ResultGrid {
         self.menu_edit = self
             .editing
             .as_ref()
-            .map(|editing| (editing.row, editing.col));
+            .and_then(|editing| Some((editing.row, editing.col()?)));
     }
 
     pub fn is_editing(&self) -> bool {
@@ -950,6 +1061,31 @@ impl ResultGrid {
         });
     }
 
+    /// What the head of a column says under its name, without a search.
+    pub fn under_name(&self, col: usize) -> String {
+        let documents = self
+            .buffer
+            .as_ref()
+            .and_then(|buffer| buffer.document_columns().get(col));
+        let column = self.columns.get(col);
+        column.map_or_else(String::new, |column| {
+            under_name(column, documents).into_owned()
+        })
+    }
+
+    /// The rows are documents, where a key can be missing.
+    pub fn has_documents(&self) -> bool {
+        let buffer = self.buffer.as_ref();
+        buffer.is_some_and(|buffer| !buffer.document_columns().is_empty())
+    }
+
+    /// The document of the row loaded as `row` does not have the key of this column, which is not
+    /// a key whose value is NULL.
+    pub fn is_missing(&self, row: usize, col: usize) -> bool {
+        self.document_of(row)
+            .is_some_and(|(buffer, row)| buffer.rows(row..row + 1).is_missing(0, col))
+    }
+
     fn rows(&self, range: Range<usize>) -> Option<RowsView> {
         self.buffer.as_ref().map(|buffer| buffer.rows(range))
     }
@@ -981,6 +1117,20 @@ impl ResultGrid {
     pub fn load_more_rows(&self) {
         if let Some(run) = &self.run {
             run.want_rows(self.loaded() + MORE_ROWS);
+        }
+    }
+
+    fn ask_for_more(&self, cx: &mut App) {
+        self.load_more_rows();
+        if let Some(on_more) = self.on_more.clone() {
+            cx.defer(move |cx| on_more(cx));
+        }
+    }
+
+    /// A save deleted every row loaded: with none left to scroll, the next ones come by themselves.
+    fn fill(&self, cx: &mut App) {
+        if self.more && self.row_count() == 0 {
+            self.ask_for_more(cx);
         }
     }
 
@@ -1218,7 +1368,7 @@ impl TableDelegate for ResultGrid {
             .join(", ");
         let under = match &score {
             Some(score) => score.measure.clone(),
-            None => column.type_name.clone().into(),
+            None => self.under_name(ix).into(),
         };
         v_flex()
             .id(("column-head", ix))
@@ -1400,14 +1550,18 @@ impl TableDelegate for ResultGrid {
                 .into_any_element();
         }
         let col = self.pins.col_at(col_ix - 1);
-        let area = match self
-            .editing
-            .as_ref()
-            .filter(|editing| editing.row == row_ix && editing.col == col)
-            .map(|editing| &editing.field)
-        {
-            Some(Field::Line(input)) => return self.render_editor(&input.clone(), cx),
-            Some(Field::Area(area)) => Some(self.render_area(&area.clone(), cx)),
+        let editing = self.editing.as_ref();
+        let area = match editing.filter(|it| it.is_cell(row_ix, col)) {
+            Some(Editing {
+                field: Field::Line(input),
+                typed,
+                ..
+            }) => return self.render_editor(input, typed.as_ref(), cx),
+            Some(Editing {
+                field: Field::Area(area),
+                typed,
+                ..
+            }) => Some(self.render_area(area, typed.as_ref(), cx)),
             None => None,
         };
         let added = self.edit.added(row_ix);
@@ -1420,8 +1574,15 @@ impl TableDelegate for ResultGrid {
         if value.is_none() && !new && !matches!(added, Some(Added::Unread(_))) {
             return div().into_any_element();
         }
-        let edited = !new && self.edit.edited(row_ix, col).is_some();
-        let failed = self.edit.edited(row_ix, col).is_some() && self.edit.failed == Some(row_ix);
+        let edited = !new && self.edit.is_edited(row_ix, col);
+        let path = self
+            .has_documents()
+            .then(|| self.path(col).unwrap_or_default());
+        let failed = self.edit.is_refused(row_ix, col, path);
+        let read = (edited && self.has_documents()).then(|| self.read_of(row_ix));
+        let changed = read
+            .flatten()
+            .and_then(|(read, at)| self.edit.changed_by_others(row_ix, col, (&read, at)));
         let read_only = self.edit.read_only(col).is_some();
         let found = self.found.at((row_ix, col), self.places()).map(|current| {
             let tint = if current {
@@ -1472,6 +1633,16 @@ impl TableDelegate for ResultGrid {
                         .border_color(color(tokens.accent)),
                 )
                 .child(area)
+            })
+            .when_some(changed, |this, text| {
+                let tip = crate::ui::tooltip::Tooltip::new("changed-tip", text);
+                this.child(
+                    div()
+                        .id(("changed", at * self.columns.len() + col))
+                        .absolute()
+                        .inset_0()
+                        .tooltip(tip.build()),
+                )
             });
         let Some(value) = value else {
             let unset = self.edit.unset(col);
@@ -1493,11 +1664,27 @@ impl TableDelegate for ResultGrid {
             return listing_cell(cell, listing, row_ix, col, &value, cx);
         }
         if matches!(value, Value::Null) {
+            let missing = self.is_missing(row_ix, col);
+            let cell = cell.text_color(color(tokens.fg2));
+            let cell = match missing {
+                true => cell.child(MISSING),
+                false => cell.text_size(px(TEXT_XS)).italic().child("NULL"),
+            };
+            if !self.has_documents() {
+                return cell.into_any_element();
+            }
+            let tip = match missing || self.linked(col).is_none() {
+                true => absent_tip(&self.columns[col].name, missing),
+                false => crate::ui::tooltip::Tooltip::new("absent-tip", t!("link.is_null")),
+            };
             return cell
-                .text_size(px(TEXT_XS))
-                .italic()
-                .text_color(color(tokens.fg2))
-                .child("NULL")
+                .child(
+                    div()
+                        .id(("absent", at * self.columns.len() + col))
+                        .absolute()
+                        .inset_0()
+                        .tooltip(tip.build()),
+                )
                 .into_any_element();
         }
         let mut scratch = String::new();
@@ -1508,7 +1695,8 @@ impl TableDelegate for ResultGrid {
             .when(read_only || faded, |this| {
                 this.text_color(color(tokens.fg2))
             });
-        if !new && !faded && self.links.ready().is_some_and(|links| links.is_key(col)) {
+        let foreign = || self.links.ready().is_some_and(|links| links.is_key(col));
+        if !new && !faded && (foreign() || self.linked(col).is_some()) {
             let picked = self.picked == Some((at, col_ix));
             return self.key_cell(cell, text, (at, col_ix), picked, edited, cx);
         }
@@ -1529,6 +1717,9 @@ impl TableDelegate for ResultGrid {
         let Some(value) = self.shown_value(row, col) else {
             return is_added(row).then(|| unset_text(self.edit.unset(col)));
         };
+        if self.is_missing(row, col) {
+            return Some(MISSING.into());
+        }
         let mut scratch = String::new();
         Some(value_text(&value, &mut scratch).to_owned().into())
     }
@@ -1559,11 +1750,11 @@ impl TableDelegate for ResultGrid {
         }
     }
 
-    fn load_more(&mut self, _: &mut Window, _: &mut Context<TableState<Self>>) {
+    fn load_more(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) {
         if self.arranged() {
             self.armed = false;
         }
-        self.load_more_rows();
+        self.ask_for_more(cx);
     }
 
     /// A cell of a new row left to the server copies as nothing: its value is not known yet.
@@ -1629,6 +1820,23 @@ impl ResultGrid {
         Some((row, table.delegate().result_col(col)?))
     }
 
+    /// The one row picked as a whole, as shown.
+    pub fn picked_row(table: &TableState<Self>) -> Option<usize> {
+        let grid = table.delegate();
+        if Self::selected_cell(table).or(grid.editing_cell()).is_some() {
+            return None;
+        }
+        // As `ResultGrid::pick`, without listing the rows: the panel asks on each frame.
+        match grid.rows.len() {
+            1 => grid.rows.first().and_then(|&row| grid.shown_row(row)),
+            0 => table.selected_row().or_else(|| {
+                let number = table.selected_cell().filter(|&(_, col)| col == 0);
+                number.map(|(row, _)| row)
+            }),
+            _ => None,
+        }
+    }
+
     fn select_cell(
         table: &mut TableState<Self>,
         (shown, col): (usize, usize),
@@ -1638,19 +1846,13 @@ impl ResultGrid {
         table.set_selected_cell(shown, col, cx);
     }
 
-    /// Scrolls a cell into view. A pinned column always is, and the table asked for one would
-    /// scroll the others back to their first.
     fn reveal(
         table: &mut TableState<Self>,
         (shown, col): (usize, usize),
         cx: &mut Context<TableState<Self>>,
     ) {
         table.scroll_to_row(shown, cx);
-        let grid = table.delegate();
-        if !grid.pins.has(col) {
-            let col = grid.table_col(col);
-            table.scroll_to_col(col, cx);
-        }
+        Self::show_column(table, col, cx);
     }
 
     /// Scrolls to a cell, its row as loaded, and selects it, if its row shows.
@@ -1703,7 +1905,7 @@ impl ResultGrid {
         if now < width(name, cx) {
             now
         } else {
-            now.max(width(name + PIN_CHARS, cx))
+            now.max(width(name + MARK_CHARS, cx))
         }
     }
 
@@ -1746,6 +1948,16 @@ impl ResultGrid {
             layout: grid.layout.as_ref(),
             pins: &grid.pins,
         });
+        Self::columns_moved(table, selected, cx);
+    }
+
+    /// The table draws its columns again, some at other places; `selected` is where its selected
+    /// cell is now.
+    fn columns_moved(
+        table: &mut TableState<Self>,
+        selected: Option<(usize, usize)>,
+        cx: &mut Context<TableState<Self>>,
+    ) {
         table.refresh(cx);
         if let Some(cell) = selected {
             Self::select_cell(table, cell, cx);
@@ -1757,6 +1969,77 @@ impl ResultGrid {
             table.set_selection(selection, cx);
         }
         cx.notify();
+    }
+
+    /// The same documents with other columns, those of `buffer`. The rows stay where they are; the
+    /// row or the cell selected, the pins and the widths stay with their columns.
+    pub fn set_columns(
+        table: &mut TableState<Self>,
+        buffer: Arc<ResultBuffer>,
+        served: Served,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let grid = table.delegate();
+        let Some(before) = grid.buffer.clone() else {
+            return;
+        };
+        let mut next = Self::new(buffer.clone(), None);
+        next.served = Some(served);
+        next.widen_for_marks();
+        let old = before.document_columns();
+        let from: Vec<Option<usize>> = buffer
+            .document_columns()
+            .iter()
+            .map(|column| old.iter().position(|known| known.path == column.path))
+            .collect();
+        let sized = from.iter().zip(&next.widths).map(|(from, fits)| {
+            let kept = from.and_then(|col| table.col_width(grid.table_col(col)));
+            kept.unwrap_or_else(|| width(*fits, cx))
+        });
+        let sized = sized.collect();
+        let mut pins = Pins::default();
+        for (col, from) in from.iter().enumerate() {
+            pins.set(col, from.is_some_and(|from| grid.pins.has(from)));
+        }
+        let selected = Self::selected_cell(table);
+        let moved = selected.and_then(|(row, col)| {
+            let col = from.iter().position(|from| *from == Some(col))?;
+            Some((row, col))
+        });
+
+        let grid = table.delegate_mut();
+        grid.clear_block();
+        grid.found.clear();
+        // Find looks through the columns there are now.
+        grid.epoch += 1;
+        grid.columns = next.columns;
+        grid.widths = next.widths;
+        grid.right = next.right;
+        grid.buffer = next.buffer;
+        grid.served = next.served;
+        grid.sized = sized;
+        grid.pins = pins;
+        grid.menu_col = None;
+        grid.filter_box = None;
+        grid.move_documents(&from);
+        if selected.is_some() && moved.is_none() {
+            table.clear_selection(cx);
+        }
+        Self::columns_moved(table, moved, cx);
+    }
+
+    /// Scrolls the columns until `col` is in view. A pinned one always is, and the table asked for
+    /// it would scroll the others back to their first.
+    pub fn show_column(
+        table: &mut TableState<Self>,
+        col: usize,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let grid = table.delegate();
+        if !grid.pins.has(col) {
+            let col = grid.table_col(col);
+            table.scroll_to_col(col, cx);
+        }
     }
 
     /// The pins of this result, for the next one at its place.
@@ -1906,8 +2189,41 @@ impl ResultGrid {
         matches!(self.edit.added(row), Some(Added::New | Added::Unread(_)))
     }
 
+    pub fn linked(&self, col: usize) -> Option<&LinkedCol> {
+        let links = &self.served.as_ref()?.links;
+        links.iter().find(|linked| linked.col == col)
+    }
+
+    /// The tooltip of the arrow of a cell that holds ids.
+    fn link_text(&self, linked: &LinkedCol, row: usize) -> SharedString {
+        if linked.gone {
+            return t!("link.gone", collection = linked.to).into();
+        }
+        if self.edit.is_edited(row, linked.col) {
+            return t!("follow.edited").into();
+        }
+        if self.is_made_id_at(row, linked.col) {
+            return t!("follow.new_row").into();
+        }
+        let ids = self.read_of(row).and_then(|(buffer, row)| {
+            let column = buffer.document_columns().get(linked.col)?;
+            let ids = buffer.id_filter(row, column.path.as_ref()?)?;
+            Some((column.name(), ids))
+        });
+        match ids {
+            Some((_, Ok(ids))) => {
+                t!("follow.open", relation = linked.to, condition = ids.said).into()
+            }
+            Some((key, Err(why))) => crate::documents_tab::no_ids(why, &key),
+            None => SharedString::default(),
+        }
+    }
+
     /// The tooltip of a cell's arrow.
     fn ways_text(&self, row: usize, col: usize) -> SharedString {
+        if let Some(linked) = self.linked(col) {
+            return self.link_text(linked, row);
+        }
         match self.ways(row, col) {
             Ways::None => SharedString::default(),
             Ways::Edited => t!("follow.edited").into(),
@@ -2004,21 +2320,48 @@ impl ResultGrid {
     }
 }
 
+/// The field of an editor, `left` of its frame.
+fn field_input(input: &Entity<InputState>, left: Pixels, cx: &App) -> Input {
+    Input::new(input)
+        .appearance(false)
+        .size_full()
+        .flex_1()
+        .min_w_0()
+        .pl(left)
+        .pr(px(4.))
+        .py_0()
+        .line_height(px(code_text_sm(cx) + 4.))
+        .font_family(code_font(cx))
+        .text_size(px(code_text_sm(cx)))
+}
+
 /// Editing cells. `row` counts rows as loaded; `col` counts the result's columns from 0, where the
 /// table's own count has the row numbers first.
 impl ResultGrid {
     fn render_editor(
         &self,
         input: &Entity<InputState>,
+        typed: Option<&Typed>,
         cx: &mut Context<TableState<Self>>,
     ) -> AnyElement {
         let tokens = tokens(cx);
-        div()
+        let kind = typed.map(|typed| self.kind_button(typed, cx));
+        let wrong = typed.is_some_and(|typed| typed.problem.is_some());
+        let problem = typed.and_then(|typed| {
+            let text = input.read(cx).value();
+            Self::problem_box(typed, &text, cx)
+        });
+        let editor = div()
             .id("cell-editor")
             .test_support()
             .relative()
-            .size_full()
             .bg(color(tokens.bg))
+            .when(kind.is_some(), |this| {
+                this.key_context(documents::KIND_CONTEXT)
+                    .on_action(cx.listener(|table, _: &crate::ChooseKind, window, cx| {
+                        Self::open_kinds(table, window, cx);
+                    }))
+            })
             .capture_action(cx.listener(|table, action: &Enter, window, cx| {
                 cx.stop_propagation();
                 if action.shift {
@@ -2040,15 +2383,10 @@ impl ResultGrid {
                 Self::step(table, true, window, cx);
             }))
             .child(
-                Input::new(input)
-                    .appearance(false)
+                h_flex()
                     .size_full()
-                    .pl(CELL_X)
-                    .pr(px(4.))
-                    .py_0()
-                    .line_height(px(code_text_sm(cx) + 4.))
-                    .font_family(code_font(cx))
-                    .text_size(px(code_text_sm(cx))),
+                    .child(field_input(input, CELL_X, cx))
+                    .children(kind.map(|kind| div().flex_none().pr(px(3.)).child(kind))),
             )
             // Drawn over the field, like an inset shadow, so the text keeps the cell's height and
             // stays where the cell drew it.
@@ -2057,8 +2395,20 @@ impl ResultGrid {
                     .absolute()
                     .inset_0()
                     .border_2()
-                    .border_color(color(tokens.accent)),
+                    .border_color(color(if wrong { tokens.err } else { tokens.accent })),
             )
+            .children(problem);
+        let Some(room) = typed.and_then(|typed| typed.room) else {
+            return editor.size_full().into_any_element();
+        };
+        // As high as a cell, which has the line under its row left out.
+        let editor = editor.occlude().w(room).h(px(grid_row(cx) - 1.));
+        let over = anchored().snap_to_window_with_margin(px(8.)).child(editor);
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .child(deferred(over).with_priority(1))
             .into_any_element()
     }
 
@@ -2067,9 +2417,20 @@ impl ResultGrid {
     fn render_area(
         &self,
         area: &Entity<TextareaState>,
+        typed: Option<&Typed>,
         cx: &mut Context<TableState<Self>>,
     ) -> AnyElement {
         let tokens = tokens(cx);
+        let kind = typed.map(|typed| self.kind_button(typed, cx));
+        let problem = typed.and_then(|typed| typed.problem.clone());
+        let wrong = problem.is_some();
+        let (width, lines) = match kind {
+            Some(_) => {
+                let lines = area.read(cx).value().split('\n').count() + 1;
+                (DOCUMENT_AREA_WIDTH, (lines as f32).clamp(AREA_LINES, 14.))
+            }
+            None => (AREA_WIDTH, AREA_LINES),
+        };
         let hint: SharedString = t!(
             "edit.area_hint",
             apply = crate::shortcuts::label("cmd-enter")
@@ -2103,7 +2464,13 @@ impl ResultGrid {
             .id("cell-area")
             .test_support()
             .occlude()
-            .w(AREA_WIDTH)
+            .w(width)
+            .when(kind.is_some(), |this| {
+                this.key_context(documents::KIND_CONTEXT)
+                    .on_action(cx.listener(|table, _: &crate::ChooseKind, window, cx| {
+                        Self::open_kinds(table, window, cx);
+                    }))
+            })
             .font_family(cx.theme().font_family.clone())
             .bg(color(tokens.bg))
             .border_2()
@@ -2136,13 +2503,18 @@ impl ResultGrid {
             .child(
                 Textarea::new(area)
                     .appearance(false)
-                    .h(px(area_line(cx) * AREA_LINES + 16.))
+                    .h(px(area_line(cx) * lines + 16.))
                     .px(px(10.))
                     .py(px(8.))
                     .line_height(px(area_line(cx)))
                     .font_family(code_font(cx))
                     .text_size(px(code_text_sm(cx))),
             )
+            .children(problem.map(|text| {
+                let said =
+                    crate::ui::message::plain("cell-problem", crate::ui::Tone::Err, text, cx);
+                div().whitespace_normal().child(said)
+            }))
             .child(
                 h_flex()
                     .gap(px(8.))
@@ -2153,6 +2525,7 @@ impl ResultGrid {
                     .bg(color(tokens.panel))
                     .text_size(px(TEXT_SM))
                     .text_color(color(tokens.fg2))
+                    .children(kind)
                     .child(
                         div()
                             .id("area-hint")
@@ -2164,14 +2537,18 @@ impl ResultGrid {
                     .child(
                         button("area-cancel", t!("dialog.cancel").into(), false).on_click(
                             cx.listener(|table, _, window, cx| {
-                                Self::finish_edit(table, false, true, window, cx)
+                                Self::finish_edit(table, false, true, window, cx);
                             }),
                         ),
                     )
                     .child(
-                        button("area-apply", t!("edit.apply").into(), true).on_click(cx.listener(
-                            |table, _, window, cx| Self::finish_edit(table, true, true, window, cx),
-                        )),
+                        button("area-apply", t!("edit.apply").into(), true)
+                            .when(wrong, |this| this.opacity(0.45))
+                            .when(!wrong, |this| {
+                                this.on_click(cx.listener(|table, _, window, cx| {
+                                    Self::finish_edit(table, true, true, window, cx);
+                                }))
+                            }),
                     ),
             );
         div()
@@ -2186,7 +2563,7 @@ impl ResultGrid {
     }
 
     /// `Shift+Enter` in the cell editor: the line breaks at the cursor, in the large editor.
-    fn to_area(
+    pub fn to_area(
         table: &mut TableState<Self>,
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
@@ -2194,8 +2571,9 @@ impl ResultGrid {
         let grid = table.delegate_mut();
         let Some(Editing {
             row,
-            col,
+            spot,
             field: Field::Line(input),
+            typed,
             ..
         }) = grid.editing.take()
         else {
@@ -2209,16 +2587,18 @@ impl ResultGrid {
             .find(|at| text.is_char_boundary(*at))
             .unwrap_or(0);
         text.insert(cursor, '\n');
-        Self::open_area(table, row, col, text, cursor + 1, true, window, cx);
+        let at = (row, spot);
+        Self::open_area(table, at, text, cursor + 1, typed, true, window, cx);
+        table.delegate_mut().check_typed(cx);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn open_area(
         table: &mut TableState<Self>,
-        row: usize,
-        col: usize,
+        (row, spot): (usize, Spot),
         text: String,
         at: usize,
+        typed: Option<Typed>,
         touched: bool,
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
@@ -2235,17 +2615,33 @@ impl ResultGrid {
             area.set_selected_range(at..at, cx);
             area.focus(window, cx);
         });
+        Self::start_editing(
+            table,
+            Editing {
+                row,
+                spot,
+                field: Field::Area(area),
+                touched,
+                typed,
+                _events: events,
+            },
+            cx,
+        );
+    }
+
+    fn start_editing(
+        table: &mut TableState<Self>,
+        editing: Editing,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        // The table draws its selection over the cell; the editor has its own frame.
+        if editing.col().is_some() {
+            table.clear_selection(cx);
+        }
         let grid = table.delegate_mut();
         grid.edit.notice = None;
         grid.edit.warning = None;
-        grid.editing = Some(Editing {
-            row,
-            col,
-            field: Field::Area(area),
-            touched,
-            _events: events,
-        });
-        table.clear_selection(cx);
+        grid.editing = Some(editing);
         cx.notify();
     }
 
@@ -2257,12 +2653,19 @@ impl ResultGrid {
     ) {
         match event {
             InputEvent::Change => {
-                if let Some(editing) = table.delegate_mut().editing.as_mut() {
+                let grid = table.delegate_mut();
+                if let Some(editing) = grid.editing.as_mut() {
                     editing.touched = true;
                 }
+                grid.check_typed(cx);
+                cx.notify();
             }
+            InputEvent::Blur if table.delegate().choosing() => {}
+            InputEvent::Blur if table.delegate().in_new_key(window, cx) => {}
             // A click elsewhere keeps the text, and leaves the selection to the click.
-            InputEvent::Blur => Self::finish_edit(table, true, false, window, cx),
+            InputEvent::Blur => {
+                Self::finish_edit(table, true, false, window, cx);
+            }
             _ => {}
         }
     }
@@ -2276,38 +2679,59 @@ impl ResultGrid {
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> Result<(), Refusal> {
-        let grid = table.delegate_mut();
-        if grid.editing.is_some() {
-            Self::finish_edit(table, true, false, window, cx);
-        }
+        Self::keep_edit(table, false, window, cx)?;
         let grid = table.delegate_mut();
         let new = grid.edit.is_new(row);
-        let refused = match grid.edit.check_cell(row, col, &grid.columns) {
+        let refused = match grid.may_edit(row, col) {
             Err(refusal) => Some(refusal),
             Ok(()) => (!new && grid.shown_value(row, col).is_none()).then_some(Refusal::Checking),
         };
         if let Some(refusal) = refused {
-            match &refusal {
-                Refusal::Result => grid.edit.stressed = true,
-                Refusal::Cell(why) => grid.edit.warning = Some(why.clone()),
-                Refusal::Checking => {}
-            }
+            grid.refused(&refusal);
             cx.notify();
             return Err(refusal);
         }
         let value = grid.shown_value(row, col);
         let placeholder: SharedString = match &value {
             None => unset_text(grid.edit.unset(col)),
+            Some(Value::Null) if grid.is_missing(row, col) => MISSING.into(),
             Some(Value::Null) => "NULL".into(),
             Some(_) => SharedString::default(),
         };
         let value = value.unwrap_or(Value::Null);
-        let text = edit::text_of(&value).unwrap_or_default();
-        if !edit::one_line(&value) {
+        let (text, typed, large) = match grid.typed_text(row, col) {
+            Some((text, typed)) => {
+                let large = documents::is_large(&value, &text);
+                (text, Some(typed), large)
+            }
+            None => (
+                edit::text_of(&value).unwrap_or_default(),
+                None,
+                !edit::one_line(&value),
+            ),
+        };
+        if large {
             let end = text.len();
-            Self::open_area(table, row, col, text, end, false, window, cx);
+            let at = (row, Spot::Cell(col));
+            Self::open_area(table, at, text, end, typed, false, window, cx);
             return Ok(());
         }
+        let drawn = table.col_width(table.delegate().table_col(col));
+        let typed = typed.map(|typed| typed.with_room(&text, drawn, cx));
+        let at = (row, Spot::Cell(col));
+        Self::open_line(table, at, text, placeholder, typed, window, cx);
+        Ok(())
+    }
+
+    fn open_line(
+        table: &mut TableState<Self>,
+        (row, spot): (usize, Spot),
+        text: String,
+        placeholder: SharedString,
+        typed: Option<Typed>,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(placeholder)
@@ -2324,53 +2748,85 @@ impl ResultGrid {
             input.select_all(window, cx);
             input.focus(window, cx);
         });
-        let grid = table.delegate_mut();
-        grid.edit.notice = None;
-        grid.edit.warning = None;
-        grid.editing = Some(Editing {
-            row,
-            col,
-            field: Field::Line(input),
-            touched: false,
-            _events: events,
-        });
-        // The table draws its selection over the cell; the editor has its own frame.
-        table.clear_selection(cx);
-        cx.notify();
-        Ok(())
+        Self::start_editing(
+            table,
+            Editing {
+                row,
+                spot,
+                field: Field::Line(input),
+                touched: false,
+                typed,
+                _events: events,
+            },
+            cx,
+        );
+    }
+
+    /// What is typed goes into its cell before something else is done; when it can't, its editor
+    /// takes the keys again and this is why.
+    pub fn keep_edit(
+        table: &mut TableState<Self>,
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Result<(), Refusal> {
+        if Self::finish_edit(table, true, back, window, cx) {
+            return Ok(());
+        }
+        Self::hold_editor(table, window, cx);
+        let why = table.delegate().unkept().cloned();
+        Err(Refusal::Cell(why.unwrap_or_default()))
     }
 
     /// `keep`: the text goes into the cell. `back`: the cell is selected again and takes the
-    /// keys, as after `Enter` or `Esc`.
+    /// keys, as after `Enter` or `Esc`. False when the text is no value of its kind: the editor
+    /// stays open and says why.
     pub fn finish_edit(
         table: &mut TableState<Self>,
         keep: bool,
         back: bool,
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
-    ) {
+    ) -> bool {
         let grid = table.delegate_mut();
-        let Some(editing) = grid.editing.take() else {
-            return;
+        let Some(mut editing) = grid.editing.take() else {
+            return true;
         };
-        if keep && editing.touched {
+        let keep = keep && !editing.is_blank(cx);
+        if editing.typed.is_some() {
+            if keep
+                && editing.touched
+                && grid.edit.target_document().is_some()
+                && let Err(wrong) = grid.keep_typed(&editing, cx)
+            {
+                editing.say(Some(wrong));
+                grid.editing = Some(editing);
+                // Not on a blur: the keys went elsewhere on purpose.
+                if back && let Some(name) = grid.held_in_tree() {
+                    name.update(cx, |name, cx| name.focus(window, cx));
+                }
+                cx.notify();
+                return false;
+            }
+        } else if let Some(col) = editing.col().filter(|_| keep && editing.touched) {
             let text = editing.text(cx);
             // Untouched, the text is what the cell shows; for NULL, or a cell of a new row left
             // to the server, that is an empty field, which must not become ''.
             if grid.edit.is_new(editing.row) {
-                grid.edit.set_added(editing.row, editing.col, Some(text));
-            } else if let Some(current) = grid.current_value(editing.row, editing.col) {
-                grid.edit
-                    .set(editing.row, editing.col, Some(text), &current);
+                grid.edit.set_added(editing.row, col, Some(text));
+            } else if let Some(current) = grid.current_value(editing.row, col) {
+                grid.edit.set(editing.row, col, Some(text), &current);
             }
         }
         if back {
-            if let Some(shown) = table.delegate().shown_row(editing.row) {
-                Self::select_cell(table, (shown, editing.col), cx);
+            let shown = table.delegate().shown_row(editing.row);
+            if let Some(cell) = shown.zip(editing.col()) {
+                Self::select_cell(table, cell, cx);
             }
             window.focus(&table.focus_handle(cx), cx);
         }
         cx.notify();
+        true
     }
 
     /// `Tab`: the next editable cell, across rows and columns as shown; `Shift+Tab` the one
@@ -2390,9 +2846,7 @@ impl ResultGrid {
         let cell = |at: usize| (at / width, grid.pins.col_at(at % width));
         let editable = |at: usize| {
             let (shown, col) = cell(at);
-            grid.edit
-                .check_cell(grid.row_at(shown), col, &grid.columns)
-                .is_ok()
+            grid.may_edit(grid.row_at(shown), col).is_ok()
         };
         let mut at = row * width + grid.pins.place(col);
         let next = loop {
@@ -2412,12 +2866,16 @@ impl ResultGrid {
         };
         match next {
             Some((shown, col)) => {
-                Self::finish_edit(table, true, false, window, cx);
+                if !Self::finish_edit(table, true, false, window, cx) {
+                    return;
+                }
                 Self::reveal(table, (shown, col), cx);
                 let row = table.delegate().row_at(shown);
                 let _ = Self::begin_edit(table, row, col, window, cx);
             }
-            None => Self::finish_edit(table, true, true, window, cx),
+            None => {
+                Self::finish_edit(table, true, true, window, cx);
+            }
         }
     }
 
@@ -2428,26 +2886,17 @@ impl ResultGrid {
         col: usize,
         cx: &mut Context<TableState<Self>>,
     ) -> Result<(), Refusal> {
+        if let Some(target) = table.delegate().edit.target_document() {
+            let null = target.texts.null_value();
+            return Self::put(table, row, col, Some(null), cx);
+        }
         let grid = table.delegate_mut();
-        if let Err(refusal) = grid.edit.check_cell(row, col, &grid.columns) {
-            match &refusal {
-                Refusal::Result => grid.edit.stressed = true,
-                Refusal::Cell(why) => grid.edit.warning = Some(why.clone()),
-                Refusal::Checking => {}
-            }
+        if let Err(refusal) = grid.may_edit(row, col) {
+            grid.refused(&refusal);
             cx.notify();
             return Err(refusal);
         }
-        if grid
-            .editing
-            .as_ref()
-            .is_some_and(|editing| editing.row == row && editing.col == col)
-        {
-            grid.editing = None;
-            if let Some(shown) = grid.shown_row(row) {
-                Self::select_cell(table, (shown, col), cx);
-            }
-        }
+        Self::drop_editor(table, row, col, cx);
         let grid = table.delegate_mut();
         if grid.edit.is_new(row) {
             grid.edit.set_added(row, col, None);
@@ -2458,9 +2907,44 @@ impl ResultGrid {
         Ok(())
     }
 
-    /// `Cmd+Z`: the last change to a cell goes back, and that cell is selected.
+    /// The editor of the cell goes, with what is typed in it, and the cell is selected.
+    fn drop_editor(
+        table: &mut TableState<Self>,
+        row: usize,
+        col: usize,
+        cx: &mut Context<TableState<Self>>,
+    ) {
+        let grid = table.delegate_mut();
+        let editing = grid.editing.as_ref();
+        if editing.is_some_and(|editing| editing.is_cell(row, col)) {
+            grid.editing = None;
+            if let Some(shown) = grid.shown_row(row) {
+                Self::select_cell(table, (shown, col), cx);
+            }
+        }
+    }
+
+    /// Why nothing can be edited, or not this cell: the footer stresses the one and says the other.
+    fn refused(&mut self, refusal: &Refusal) {
+        match refusal {
+            Refusal::Result => self.edit.stressed = true,
+            Refusal::Cell(why) => self.edit.warning = Some(why.clone()),
+            Refusal::Checking => {}
+        }
+    }
+
+    /// `Cmd+Z`: the last change to a cell goes back, and that cell is selected. A document picked
+    /// as a whole, which the panel shows, stays picked.
     pub fn undo(table: &mut TableState<Self>, cx: &mut Context<TableState<Self>>) {
-        if let Some(cell) = table.delegate_mut().edit.undo() {
+        let grid = table.delegate_mut();
+        let cell = match grid.edit.target_document() {
+            Some(_) => grid.undo_document(),
+            None => grid.edit.undo(),
+        };
+        let picked = Self::picked_row(table);
+        let picked = picked.map(|shown| table.delegate().row_at(shown));
+        let stays = table.delegate().has_documents() && picked.is_some();
+        if let Some(cell) = cell.filter(|(row, _)| !stays || picked != Some(*row)) {
             Self::go_to(table, cell, cx);
         }
         cx.notify();
@@ -2494,11 +2978,15 @@ impl ResultGrid {
         if grid
             .editing
             .as_ref()
-            .is_some_and(|editing| editing.row == row && editing.col == col)
+            .is_some_and(|editing| editing.is_cell(row, col))
         {
             grid.editing = None;
         }
-        grid.edit.revert(row, col);
+        if grid.edit.target_document().is_some() {
+            grid.revert_document(row, col);
+        } else {
+            grid.edit.revert(row, col);
+        }
         cx.notify();
     }
 
@@ -2516,7 +3004,7 @@ impl ResultGrid {
                 .delegate()
                 .editing
                 .as_ref()
-                .map(|editing| (editing.row, editing.col)),
+                .and_then(|editing| Some((editing.row, editing.col()?))),
         }
     }
 }
@@ -2611,21 +3099,29 @@ impl ResultGrid {
                 .checked_sub(1)
                 .map(|last| grid.row_at(last))
         });
-        if table.delegate().editing.is_some() {
-            Self::finish_edit(table, true, false, window, cx);
-        }
+        Self::keep_edit(table, false, window, cx)?;
         let grid = table.delegate_mut();
-        let row = grid.edit.add_row(above, Vec::new());
+        let documents = grid.edit.target_document().is_some();
+        let row = match grid.new_document(None).transpose() {
+            Ok(Some(document)) => grid.edit.add_document(above, document),
+            Ok(None) => grid.edit.add_row(above, Vec::new()),
+            Err(refusal) => {
+                grid.refused(&refusal);
+                cx.notify();
+                return Err(refusal);
+            }
+        };
         grid.clear_rows();
         grid.rows_changed();
-        let typeable = |col: &usize| grid.edit.check_cell(row, *col, &grid.columns).is_ok();
+        let typeable = |col: &usize| grid.may_edit(row, *col).is_ok();
         // A counter that takes a typed key is left to the server unless the user goes to it (the
         // editor starts past `id`).
         let shown_cols = || (0..grid.columns.len()).map(|place| grid.pins.col_at(place));
-        let first = shown_cols()
-            .filter(typeable)
-            .find(|&col| grid.edit.copied(col))
-            .or_else(|| shown_cols().find(typeable));
+        let first = shown_cols().filter(typeable).find(|&col| match documents {
+            true => !grid.is_made_id_at(row, col),
+            false => grid.edit.copied(col),
+        });
+        let first = first.or_else(|| shown_cols().filter(|_| !documents).find(typeable));
         if let Some(shown) = grid.shown_row(row) {
             match first {
                 Some(col) => {
@@ -2635,6 +3131,10 @@ impl ResultGrid {
                 None => {
                     table.scroll_to_row(shown, cx);
                     table.set_selected_row(shown, cx);
+                    // No document has shown a key yet: the first one is typed in the tree.
+                    if documents {
+                        let _ = Self::add_key(table, row, Vec::new(), None, window, cx);
+                    }
                 }
             }
         }
@@ -2655,12 +3155,21 @@ impl ResultGrid {
             return Err(refusal);
         }
         let rows = Self::target_rows(table, menu);
-        if table.delegate().editing.is_some() {
-            Self::finish_edit(table, true, false, window, cx);
-        }
+        Self::keep_edit(table, false, window, cx)?;
         let grid = table.delegate_mut();
         let mut last = None;
         for &source in &rows {
+            match grid.new_document(Some(source)) {
+                Some(Ok(document)) => {
+                    last = Some(grid.edit.add_document(Some(source), document));
+                    continue;
+                }
+                Some(Err(refusal)) => {
+                    grid.refused(&refusal);
+                    continue;
+                }
+                None => {}
+            }
             let cells: edit::Typed = (0..grid.columns.len())
                 .filter(|&col| grid.edit.copied(col))
                 .filter_map(|col| Some((col, edit::text_of(&grid.shown_value(source, col)?))))
@@ -2700,9 +3209,7 @@ impl ResultGrid {
             cx.notify();
             return Err(Refusal::Cell(why));
         }
-        if table.delegate().editing.is_some() {
-            Self::finish_edit(table, true, true, window, cx);
-        }
+        Self::keep_edit(table, true, window, cx)?;
         let selection = Self::selection(table);
         let grid = table.delegate_mut();
         let restored = grid.edit.delete_rows(&rows);
@@ -2762,8 +3269,7 @@ impl ResultGrid {
         self.sorting.is_none() && self.merging.is_none()
     }
 
-    /// A click on a column name: alone, the rows go by that column, ascending, descending, then
-    /// as loaded; with Shift, the column is added to the order, or turns in its place.
+    /// A click on a column name: see [`order::clicked`].
     pub fn click_header(
         table: &mut TableState<Self>,
         col: usize,
@@ -2775,31 +3281,11 @@ impl ResultGrid {
             return;
         }
         if let Some(served) = &table.delegate().served {
-            if let Some(ask) = served.ask.clone() {
-                ask(Asked::Click { col, shift }, window, cx);
-            }
+            let ask = served.ask.clone();
+            ask(Asked::Click { col, shift }, window, cx);
             return;
         }
-        let mut by = table.delegate().sort.clone();
-        let next = |direction: Option<Direction>| match direction {
-            None => Some(Direction::Ascending),
-            Some(Direction::Ascending) => Some(Direction::Descending),
-            Some(Direction::Descending) => None,
-        };
-        let at = by.iter().position(|sort| sort.col == col);
-        let now = at.map(|at| by[at].direction);
-        match (shift, at, next(now)) {
-            (true, Some(at), Some(direction)) => by[at].direction = direction,
-            (true, Some(at), None) => {
-                by.remove(at);
-            }
-            (true, None, _) => by.push(SortBy {
-                col,
-                direction: Direction::Ascending,
-            }),
-            (false, _, Some(direction)) => by = vec![SortBy { col, direction }],
-            (false, _, None) => by.clear(),
-        }
+        let by = order::clicked(table.delegate().sort.clone(), col, shift);
         Self::sort_by(table, by, cx);
     }
 
@@ -2843,9 +3329,8 @@ impl ResultGrid {
         cx: &mut Context<TableState<Self>>,
     ) {
         if let Some(served) = &table.delegate().served {
-            if let Some(ask) = served.ask.clone() {
-                ask(Asked::Filter(condition), window, cx);
-            }
+            let ask = served.ask.clone();
+            ask(Asked::Filter(condition), window, cx);
             return;
         }
         let mut filter = table.delegate().filter.clone();
@@ -3194,6 +3679,9 @@ impl ResultGrid {
         let selection = Self::selection(table);
         let grid = table.delegate_mut();
         let rows = grid.held_rows();
+        if grid.unkept().is_some() {
+            grid.editing = None;
+        }
         grid.edit.discard();
         grid.rows_changed();
         Self::select_again(table, selection, cx);
@@ -3416,8 +3904,8 @@ fn numeric(value: &Value) -> bool {
     )
 }
 
-/// What Copy takes: the picked rows, else the selected row, else the selected cell; rows as
-/// shown, in the order they show.
+/// What Copy takes: the block of cells, else the picked rows, else the selected row, else the
+/// selected cell; rows as shown, in the order they show.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pick {
     Rows(Vec<usize>),
@@ -3427,7 +3915,35 @@ pub enum Pick {
 }
 
 impl ResultGrid {
-    pub fn pick(state: &TableState<Self>) -> Option<Pick> {
+    /// For the menu (`menu`), the cell right-clicked, unless it is part of what is picked; its
+    /// row, from the number of a row.
+    pub fn pick(state: &TableState<Self>, menu: bool) -> Option<Pick> {
+        let grid = state.delegate();
+        let picked = Self::picked(state);
+        let Some((row, col)) = state
+            .right_clicked_cell()
+            .filter(|(row, _)| menu && *row < grid.row_count())
+        else {
+            return picked;
+        };
+        let col = grid.result_col(col);
+        let inside = match &picked {
+            Some(Pick::Rows(rows)) => rows.contains(&row),
+            Some(Pick::Block(rows, cols)) => {
+                rows.contains(&row) && col.is_some_and(|col| cols.contains(&col))
+            }
+            Some(Pick::Cell(..)) | None => false,
+        };
+        if inside {
+            return picked;
+        }
+        Some(match col {
+            Some(col) => Pick::Cell(row, col),
+            None => Pick::Rows(vec![row]),
+        })
+    }
+
+    fn picked(state: &TableState<Self>) -> Option<Pick> {
         let grid = state.delegate();
         if let Some(block) = grid.block {
             let rows = *block.rows().start()..*block.rows().end() + 1;
@@ -3507,7 +4023,10 @@ impl ResultGrid {
                         .flat_map(|rows| rows.iter())
                         .enumerate()
                     {
-                        let line: Vec<String> = row
+                        let edited = self.row_apart(start + offset);
+                        let line: Vec<String> = edited
+                            .as_ref()
+                            .unwrap_or(row)
                             .iter()
                             .enumerate()
                             .map(|(col, read)| {

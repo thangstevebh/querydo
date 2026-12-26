@@ -3,25 +3,25 @@
 //! [`Run`] and [`ResultBuffer`](crate::ResultBuffer) as a statement, so the grid and export take
 //! them as they are.
 
-use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use qd_core::{
     CollectionInfo, Error, FormFilter, MapQuery, NotForm, Point, PointFilter, PointId, PointMap,
-    PointQuery, Result, ServerInfo, Similar, TextMatch, Value,
+    PointQuery, Result, Row, ServerInfo, Similar, TextMatch, Value,
 };
 use qd_driver::{Canceller, Execution, Outcome, PointDriver, PointSession};
 use qd_tunnel::Tunnel;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::Settings;
-use crate::actor::{Batch, write};
+use crate::actor::write;
 use crate::awake::KeepAwake;
-use crate::buffer::{Budget, ResultBuffer};
+use crate::buffer::{Budget, ResultBuffer, row_bytes};
 use crate::export::{ExportBatch, ExportError, ExportSummary, RowSink};
-use crate::run::{CloseReason, Demand, Run, RunShared, RunState};
+use crate::reading::{self, Batches, Want, failure, fill, wanted};
+use crate::run::{CloseReason, MemoryCap, Run, RunShared, RunState};
 use crate::visualize::{self, GraphShape, MapReply, MapRun, PointGraph, SimilarPoint};
 
 type Reply<T> = oneshot::Sender<Result<T>>;
@@ -138,7 +138,18 @@ impl PointsHandle {
     /// Reads points into the run's buffer as the grid asks, as a statement's rows are
     /// ([`Run::want_rows`], [`Run::load_all`]).
     pub fn read(&self, info: CollectionInfo, query: PointQuery) -> Run {
-        let run = self.new_run();
+        self.read_instead(info, query, None)
+    }
+
+    /// As [`read`](Self::read), for a grid that keeps what it shows until the first points come:
+    /// `shown` does not stop this read at a memory cap.
+    pub fn read_instead(
+        &self,
+        info: CollectionInfo,
+        query: PointQuery,
+        shown: Option<&Arc<ResultBuffer>>,
+    ) -> Run {
+        let run = self.new_run(shown);
         let command = Command::Read(Box::new((info, query)), Arc::clone(&run));
         if self.inner.commands.send(command).is_err() {
             run.set(RunState::Failed(closed()), None);
@@ -156,7 +167,7 @@ impl PointsHandle {
     ) -> Result<ExportSummary, ExportError> {
         let (reply, answer) = oneshot::channel();
         // Only its cancel flag is used: a cancel between two pages has no request to close.
-        let run = self.new_run();
+        let run = self.new_run(None);
         let command = Command::Export(Box::new((info, query)), run, sink, reply);
         if self.inner.commands.send(command).is_err() {
             return Err(closed().into());
@@ -268,8 +279,8 @@ impl PointsHandle {
         self.inner.budget.used()
     }
 
-    fn new_run(&self) -> Arc<RunShared> {
-        let buffer = ResultBuffer::new(Arc::clone(&self.inner.budget));
+    fn new_run(&self, shown: Option<&Arc<ResultBuffer>>) -> Arc<RunShared> {
+        let buffer = ResultBuffer::new(Arc::clone(&self.inner.budget)).instead_of(shown);
         let run = Arc::new(RunShared::new(buffer, 1));
         *self.inner.current.lock().unwrap() = Arc::downgrade(&run);
         run
@@ -418,10 +429,27 @@ fn score(value: &Value) -> Option<f32> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Want {
-    target: usize,
-    size: usize,
+/// The points of a query, as rows.
+struct Rows<'a>(Box<dyn Execution + 'a>);
+
+impl Batches for Rows<'_> {
+    type Batch = Vec<Row>;
+
+    fn next(&mut self, size: usize) -> impl Future<Output = Result<Vec<Row>>> + Send {
+        self.0.next_batch(size)
+    }
+
+    fn len(batch: &Vec<Row>) -> usize {
+        batch.len()
+    }
+
+    fn bytes(batch: &Vec<Row>) -> usize {
+        batch.iter().map(row_bytes).sum()
+    }
+
+    fn keep(batch: Vec<Row>, buffer: &ResultBuffer) -> Option<MemoryCap> {
+        buffer.push(batch)
+    }
 }
 
 /// Fills the run as the grid asks; returns the command that ended it, if one did.
@@ -442,34 +470,30 @@ async fn read(
     run.set_busy(true);
     let opened = session.read(info, query).await;
     run.set_busy(false);
-    let mut execution = match opened {
-        Ok(execution) => execution,
+    let mut rows = match opened {
+        Ok(execution) => Rows(execution),
         Err(error) => {
             run.set(failure(run, error), Some(started));
             return None;
         }
     };
-    let outcome = execution.outcome().clone();
+    let outcome = rows.0.outcome().clone();
     run.set_outcome(outcome.clone(), false);
     if let Outcome::Rows { columns } = outcome {
         run.buffer.set_columns(columns);
     }
-    let first = settings.first_batch;
-    let mut want = Want {
-        target: first,
-        size: first,
-    };
+    let mut want = Want::first(settings);
     let mut demand = run.demand.subscribe();
     loop {
-        if let Some(state) = fill(&mut *execution, settings, run, &mut want, started).await {
-            let _ = execution.close().await;
+        if let Some(state) = fill(&mut rows, settings, run, &mut want, started).await {
+            let _ = rows.0.close().await;
             run.set(state, Some(started));
             return None;
         }
         run.wait();
         let wanted = tokio::select! {
             command = commands.recv() => {
-                let _ = execution.close().await;
+                let _ = rows.0.close().await;
                 let reason = command.as_ref().map_or(CloseReason::ByUser, Command::close_reason);
                 run.set(RunState::Closed(reason), Some(started));
                 return command;
@@ -480,88 +504,11 @@ async fn read(
         match wanted {
             Some(next) => want = next.with(settings, want),
             None => {
-                let _ = execution.close().await;
+                let _ = rows.0.close().await;
                 run.set(RunState::Closed(CloseReason::ByUser), Some(started));
                 return None;
             }
         }
-    }
-}
-
-impl Demand {
-    fn with(self, settings: &Settings, want: Want) -> Want {
-        if self.all {
-            Want {
-                target: usize::MAX,
-                size: settings.bulk_batch,
-            }
-        } else {
-            Want {
-                target: want.target.max(self.to),
-                size: want.size.max(settings.fetch_batch),
-            }
-        }
-    }
-}
-
-/// The next demand past what is loaded; `None` to close.
-async fn wanted(demand: &mut watch::Receiver<Demand>, run: &RunShared) -> Option<Demand> {
-    loop {
-        if demand.changed().await.is_err() {
-            return None;
-        }
-        let wanted = *demand.borrow_and_update();
-        if wanted.close || run.cancel_requested() {
-            return None;
-        }
-        if wanted.all || wanted.to > run.buffer.len() {
-            return Some(wanted);
-        }
-    }
-}
-
-/// Reads batches until `want.target` rows are loaded; `Some` with the final state when the
-/// read ended.
-async fn fill(
-    execution: &mut (dyn Execution + '_),
-    settings: &Settings,
-    run: &RunShared,
-    want: &mut Want,
-    started: Instant,
-) -> Option<RunState> {
-    loop {
-        if run.cancel_requested() {
-            return Some(RunState::Cancelled);
-        }
-        run.set_busy(true);
-        let fetched = execution.next_batch(want.size).await;
-        run.set_busy(false);
-        let batch = match fetched {
-            Ok(batch) => batch,
-            Err(error) => return Some(failure(run, error)),
-        };
-        if run.cancel_requested() {
-            return Some(RunState::Cancelled);
-        }
-        if batch.is_empty() {
-            return Some(RunState::Done);
-        }
-        if let Some(cap) = run.buffer.push(batch) {
-            return Some(RunState::CapReached(cap));
-        }
-        run.set(RunState::Reading, Some(started));
-        *want = run.demand.borrow().with(settings, *want);
-        if run.buffer.len() >= want.target {
-            return None;
-        }
-    }
-}
-
-fn failure(run: &RunShared, error: Error) -> RunState {
-    if run.cancel_requested() || error == Error::Cancelled {
-        RunState::Cancelled
-    } else {
-        RunState::Failed(error)
     }
 }
 
@@ -577,7 +524,7 @@ async fn export(
         return Err(Error::Cancelled.into());
     }
     let started = Instant::now();
-    let mut execution = session.read(info, query).await?;
+    let execution = session.read(info, query).await?;
     let outcome = execution.outcome().clone();
     let Outcome::Rows { columns } = &outcome else {
         return Ok(ExportSummary {
@@ -587,45 +534,15 @@ async fn export(
             warnings: Vec::new(),
         });
     };
-    // Capacity 1: the next page is read while the writer writes this one.
-    let (batches, receiver) = mpsc::channel(1);
-    let writer = {
+    let write = {
         let columns = columns.clone();
-        tokio::task::spawn_blocking(move || write(sink, &columns, receiver))
+        move |batches| write(sink, &columns, batches)
     };
-    let mut rows = 0u64;
-    let mut size = ExportBatch::new(settings.bulk_batch);
-    let stopped = loop {
-        if run.cancel_requested() {
-            break Some(Error::Cancelled);
-        }
-        match execution.next_batch(size.size()).await {
-            Err(error) => break Some(error),
-            Ok(batch) if batch.is_empty() => break None,
-            Ok(batch) => {
-                rows += batch.len() as u64;
-                size.read(&batch);
-                if batches.send(Batch::Rows(batch)).await.is_err() {
-                    break None;
-                }
-            }
-        }
-    };
-    if stopped.is_none() {
-        let _ = batches.send(Batch::End).await;
-    }
-    drop(batches);
-    let _ = execution.close().await;
-    drop(execution);
-    let written = match writer.await {
-        Ok(written) => written,
-        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-        Err(error) => Err(io::Error::other(error)),
-    };
-    if let Some(error) = stopped {
-        return Err(error.into());
-    }
-    written?;
+    let mut points = Rows(execution);
+    let size = ExportBatch::new(settings.bulk_batch);
+    let written = reading::export(&mut points, run, size, write).await;
+    let _ = points.0.close().await;
+    let (rows, ()) = written?;
     Ok(ExportSummary {
         outcome,
         rows,

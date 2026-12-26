@@ -1,10 +1,10 @@
 # Features
 
-Everything querydo 0.1.0 does, and at the end what it does not. Shortcuts are those of macOS; on Linux, `⌘` is `Ctrl`. Settings › Keyboard Shortcuts lists them all. They cannot be changed yet.
+Everything querydo 0.2.0 does, and at the end what it does not. Shortcuts are those of macOS; on Linux, `⌘` is `Ctrl`. Settings › Keyboard Shortcuts lists them all. They cannot be changed yet.
 
 ## Connections
 
-- PostgreSQL, MySQL, MariaDB, SQL Server, SQLite and Qdrant. The app and `qd` share the saved connections.
+- PostgreSQL, MySQL, MariaDB, SQL Server, SQLite, MongoDB and Qdrant. The app and `qd` share the saved connections.
 - Passwords and API keys stay in the macOS Keychain or, on Linux, in the keyring (Secret Service). They are never written to a file.
 - SSH tunnels with a password, a key or the SSH agent, through one jump host, or by a name from `~/.ssh/config`, however long its chain. A new host key is shown for you to trust. Databases on the same route share one SSH session.
 - TLS with a check of the server's certificate and name, your own CA file, and client certificates. A server other than this computer is checked unless you say otherwise.
@@ -61,10 +61,35 @@ Read only: querydo has no request that writes to Qdrant.
 - Collections open in a tab with the payload as columns. Filter with a form or with Qdrant's JSON, sort by an indexed key, open one point with its vectors, find similar points, export.
 - **Visualize** places up to 5,000 points on a map (UMAP), or up to 500 in a graph of nearest neighbors, colored by a payload key. Pick a point, select an area, find by text. The layout is computed on your computer. It needs Qdrant 1.12 or later.
 
+## MongoDB
+
+The app reads collections, and edits, adds and deletes their documents. `qd` and AI agents only read MongoDB.
+
+- Connect to one server, to a replica set, or by a `mongodb+srv://` name. An address pasted into Host fills in the fields.
+- A collection or a view opens in a tab with the keys of its documents as columns, more documents as you scroll. A key that a document does not have is a dash, apart from `NULL`.
+- A click on a row number shows the whole document, as a tree or as JSON.
+- Filter by typing, as in `mongosh`: `{total: {$gte: 400}, status: 'paid'}`. Key names are suggested with their types, and a mistake is shown at its place before anything is sent. Filter… in a column's menu writes the condition for you.
+- Count says how many documents match. When a filter finds nothing because it compares an ObjectId with text, the app says so and corrects it with one click.
+- A click on a column head sorts, `⇧` and a click add a second key. When no index can serve the sort of a large collection, a line says that the server reads all of it, and you can cancel.
+- A key inside an object, such as `address.city`, becomes a column from the menu of the document's tree, without a question to the server.
+- Copy for mongosh writes a value, or whole documents, as the shell reads them: `ObjectId('…')`, `ISODate('…')`.
+- Pipeline, beside Data in the same tab, runs an aggregation pipeline written as in `mongosh`. Run it whole, or up to one stage to see what comes out there; the stages after it are dimmed. Nothing is sent until you press Run, and `$out` and `$merge` are never sent.
+- While you type a pipeline, stages are suggested with a few words about each, and so are the keys of the documents. Start from Filter puts the filter and sort of the documents at the front of the pipeline.
+- Follow an id: press `⌘↓` on a cell such as `customer_id` and the document opens in the tab of its collection, with a button back. MongoDB keeps no relations, so the first time the app asks where the key points; the connection remembers it. An array of ids opens all of its documents.
+- Edit a value in the grid, as in a SQL table. It keeps its type: `150` typed over a `Decimal128` is a `Decimal128`. The type is shown beside the cell, and `⌥↓` chooses another. Remove Key and Set to NULL are two items of the menu.
+- Edit any value of a document in its tree, beside the grid: inside an object, or an item of an array such as `items.0.quantity`. Add Key After puts a new key there. Changed, new and removed keys are marked until you save, and only the places that changed are sent.
+- Add Row, Duplicate Row and Delete Row work as in a SQL table. A new document has only the keys you fill in, and an `ObjectId` made for it unless you type another `_id`. A copy has every key but `_id`, also those without a column. One save deletes up to 10,000 documents.
+- Review & Save… shows the `insertOne`, `updateOne` and `deleteOne` commands before they are sent. querydo first reads the documents again and compares them: if another program changed a value you edited, or anything in a document you delete, nothing is saved, and Read Again shows what is there now. On a replica set all changes are saved, or none. A standalone server has no transactions, and the dialog says what that means.
+- On Production, saving takes a click on Save to Production. A connection can be made read-only in its settings.
+- Properties, the third part of the tab, shows about how many documents there are, the sizes, the indexes with their options, and the pipeline of a view. It reads no document.
+- Export the documents of a tab, the rows you picked, or a whole collection to CSV, TSV, JSON or JSON Lines, also with gzip. JSON has whole documents, as `mongoexport` writes them, so `mongoimport` can load them again. Documents that are not loaded yet are read from the server while you go on working.
+- History keeps the filters, sorts and pipelines that ran. Open one again and its text is back in the tab, waiting for Run.
+- An AI agent sees the collections, indexes and the names of the keys, never a value, and can have a filter or a pipeline checked: see [AI agents](mcp.md#mongodb).
+
 ## Outside the window
 
 - [`qd`](cli.md), the command line tool.
-- [An MCP server](mcp.md), so that an AI agent can write SQL against your real schema.
+- [An MCP server](mcp.md), so that an AI agent can write SQL, or a pipeline for MongoDB, against your real schema.
 
 ## Look
 
@@ -74,7 +99,7 @@ Read only: querydo has no request that writes to Qdrant.
 ## What it does not do
 
 - Windows is not supported, and there is no plan for it yet.
-- No databases other than those above. MongoDB is planned next; the [README](../README.md#supported-databases) says what is being considered.
+- No databases other than those above. The [README](../README.md#supported-databases) says what is being considered.
 - No diagrams of a whole schema, no backup and restore, no management of users and rights.
-- No writing to Qdrant.
+- No writing to Qdrant. No bulk writes in MongoDB, such as `updateMany`.
 - No sync between computers, and no account.

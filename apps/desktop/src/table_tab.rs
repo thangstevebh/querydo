@@ -543,23 +543,7 @@ pub fn data_bar(
             cx,
         )
     });
-    let back = back.map(|title| {
-        ui::tooltip::around(
-            "data-back-tip",
-            ui::button::regular(
-                "data-back",
-                Some(IconName::ArrowLeft),
-                title.clone(),
-                ui::button::Look::Plain,
-                tokens.panel,
-                cx,
-            )
-            .flex_none()
-            .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
-            ui::tooltip::Tooltip::new("data-back-tooltip", t!("follow.back_tip", tab = title))
-                .keys("cmd-["),
-        )
-    });
+    let back = back.map(|title| back_button(title, cx));
     let open = ui::tooltip::around(
         "data-open-in-editor-tip",
         ui::button::square(
@@ -591,12 +575,33 @@ pub fn data_bar(
     )
 }
 
+/// `← orders` at the start of a bar: to the tab a key was followed from.
+pub(crate) fn back_button(title: SharedString, cx: &Context<MainWindow>) -> AnyElement {
+    ui::tooltip::around(
+        "data-back-tip",
+        ui::button::regular(
+            "data-back",
+            Some(IconName::ArrowLeft),
+            title.clone(),
+            ui::button::Look::Plain,
+            tokens(cx).panel,
+            cx,
+        )
+        .flex_none()
+        .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
+        ui::tooltip::Tooltip::new("data-back-tooltip", t!("follow.back_tip", tab = title))
+            .keys("cmd-["),
+    )
+    .into_any_element()
+}
+
 /// A field of a bar over a grid: WHERE or ORDER BY of a table's Data, or FILTER of a collection,
-/// which is the same field.
+/// of points or of documents, which is the same field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BarField {
     Data(FilterField),
     Points,
+    Documents,
 }
 
 impl BarField {
@@ -605,6 +610,7 @@ impl BarField {
             Self::Data(FilterField::Where) => "data-where",
             Self::Data(FilterField::OrderBy) => "data-order",
             Self::Points => "points-filter",
+            Self::Documents => "documents-filter",
         }
     }
 
@@ -612,7 +618,7 @@ impl BarField {
         match self {
             Self::Data(FilterField::Where) => t!("data.where").into(),
             Self::Data(FilterField::OrderBy) => t!("data.order_by").into(),
-            Self::Points => t!("point_filter.filter_word").into(),
+            Self::Points | Self::Documents => t!("point_filter.filter_word").into(),
         }
     }
 }

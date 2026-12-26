@@ -8,6 +8,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_perc
 use secrecy::SecretString;
 use url::{Host, Url};
 
+use crate::servers::{self, ServerSet};
 use crate::{Database, Error, Login, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -97,6 +98,16 @@ pub struct ConnectionConfig {
     /// them a config pointing at its local port. Never part of a URL.
     pub ssh: Option<SshRoute>,
     pub tls: TlsConfig,
+    pub set: ServerSet,
+}
+
+/// What an address says: [`ConnectionConfig::read_url`].
+#[derive(Debug)]
+pub struct UrlRead {
+    pub config: ConnectionConfig,
+    pub secret: Option<SecretString>,
+    /// Options left out because they do not change reading, for the shell to name.
+    pub ignored: Vec<String>,
 }
 
 /// TLS with the database.
@@ -315,6 +326,7 @@ impl ConnectionConfig {
             read_only: false,
             ssh: None,
             tls: TlsConfig::default(),
+            set: ServerSet::default(),
         }
     }
 
@@ -332,17 +344,31 @@ impl ConnectionConfig {
     }
 
     /// Reads `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, `sqlserver://`, `mssql://`,
-    /// `qdrant://` and `sqlite:` URLs. A Qdrant URL holds its API key where a password goes:
-    /// `qdrant://:KEY@host`.
+    /// `qdrant://`, `mongodb://`, `mongodb+srv://` and `sqlite:` URLs. A Qdrant URL holds its API key
+    /// where a password goes: `qdrant://:KEY@host`.
     ///
     /// Error messages quote only the scheme and option names, never values: the input may
     /// hold the password.
     pub fn from_url(input: &str) -> Result<(Self, Option<SecretString>)> {
-        let url = Url::parse(input).map_err(|err| invalid(format!("not a URL: {err}")))?;
+        Self::read_url(input).map(|read| (read.config, read.secret))
+    }
+
+    /// As [`from_url`](Self::from_url), with the options that were left out.
+    pub fn read_url(input: &str) -> Result<UrlRead> {
+        let input = input.trim();
+        let mongodb = input.split_once("://").is_some_and(|(scheme, _)| {
+            Database::from_scheme(&scheme.to_ascii_lowercase()) == Some(Database::MongoDb)
+        });
+        let (first, more) = if mongodb {
+            servers::split_hosts(input)?
+        } else {
+            (input.to_owned(), Vec::new())
+        };
+        let url = Url::parse(&first).map_err(|err| invalid(format!("not a URL: {err}")))?;
         let kind = Database::from_scheme(url.scheme()).ok_or_else(|| {
             invalid(format!(
                 "unknown scheme `{}`; expected postgres, postgresql, mysql, mariadb, sqlserver, \
-                 mssql, sqlite or qdrant",
+                 mssql, sqlite, qdrant, mongodb or mongodb+srv",
                 url.scheme()
             ))
         })?;
@@ -353,15 +379,21 @@ impl ConnectionConfig {
         }
         let (mut options, query_password) = parse_query(url.query())?;
         let mut config = Self::new(kind);
-        config.tls = take_tls(kind, &mut options)?;
-        config.options = options;
+        if !mongodb {
+            config.tls = take_tls(kind, &mut options)?;
+            config.options = std::mem::take(&mut options);
+        }
 
         if kind == DbKind::Sqlite {
             config.path = Some(sqlite_path(&url)?);
             if query_password.is_some() {
                 return Err(invalid("SQLite takes no password"));
             }
-            return Ok((config, None));
+            return Ok(UrlRead {
+                config,
+                secret: None,
+                ignored: Vec::new(),
+            });
         }
 
         if !url.has_authority() {
@@ -398,14 +430,28 @@ impl ConnectionConfig {
             (Some(encoded), None) => Some(SecretString::from(decode(encoded)?)),
             (None, from_query) => from_query,
         };
-        Ok((config, password))
+        let ignored = if mongodb {
+            let srv = url.scheme() == servers::SRV_SCHEME;
+            servers::take_options(&mut config, srv, more, options)?
+        } else {
+            Vec::new()
+        };
+        Ok(UrlRead {
+            config,
+            secret: password,
+            ignored,
+        })
     }
 
     /// The URL that [`from_url`](Self::from_url) reads back as this config. It never holds a
     /// password, since the config has none, nor [`read_only`](Self::read_only),
     /// [`ssh`](Self::ssh) or [`TlsConfig::server_name`].
     pub fn to_url(&self) -> String {
-        let mut url = format!("{}:", self.kind.schemes()[0]);
+        let scheme = match self.set.srv {
+            true => servers::SRV_SCHEME,
+            false => self.kind.schemes()[0],
+        };
+        let mut url = format!("{scheme}:");
         if self.kind == DbKind::Sqlite {
             let path = self
                 .path
@@ -422,15 +468,10 @@ impl ConnectionConfig {
                 url.extend(utf8_percent_encode(user, COMPONENT));
                 url.push('@');
             }
-            match &self.host {
-                Some(host) if host.parse::<Ipv6Addr>().is_ok() => {
-                    let _ = write!(url, "[{host}]");
-                }
-                Some(host) => url.extend(utf8_percent_encode(host, COMPONENT)),
-                None => {}
-            }
-            if let Some(port) = self.port {
-                let _ = write!(url, ":{port}");
+            push_place(&mut url, self.host.as_deref(), self.port);
+            for server in &self.set.more {
+                url.push(',');
+                push_place(&mut url, Some(&server.host), server.port);
             }
             if let Some(database) = &self.database {
                 url.push('/');
@@ -438,7 +479,11 @@ impl ConnectionConfig {
             }
         }
         let mut options = self.options.clone();
-        put_tls(self.kind, &self.tls, &mut options);
+        if self.kind.reach().server_set {
+            servers::put_options(self, &mut options);
+        } else {
+            put_tls(self.kind, &self.tls, &mut options);
+        }
         for (i, (key, value)) in options.iter().enumerate() {
             url.push(if i == 0 { '?' } else { '&' });
             url.extend(utf8_percent_encode(key, COMPONENT));
@@ -446,6 +491,19 @@ impl ConnectionConfig {
             url.extend(utf8_percent_encode(value, COMPONENT));
         }
         url
+    }
+}
+
+fn push_place(url: &mut String, host: Option<&str>, port: Option<u16>) {
+    match host {
+        Some(host) if host.parse::<Ipv6Addr>().is_ok() => {
+            let _ = write!(url, "[{host}]");
+        }
+        Some(host) => url.extend(utf8_percent_encode(host, COMPONENT)),
+        None => {}
+    }
+    if let Some(port) = port {
+        let _ = write!(url, ":{port}");
     }
 }
 
@@ -472,7 +530,7 @@ pub enum TransactionStatus {
 /// Product name and version the server reports at connect time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerInfo {
-    /// `PostgreSQL`, `MySQL`, `MariaDB`, `SQLite` or `SQL Server`.
+    /// `PostgreSQL`, `MySQL`, `MariaDB`, `SQLite`, `SQL Server`, `Qdrant` or `MongoDB`.
     pub product: String,
     /// As the server reports it, e.g. `18.1` or `11.8.3-MariaDB-ubu2404`.
     pub version: String,
@@ -480,11 +538,11 @@ pub struct ServerInfo {
     pub tls: Option<TlsInfo>,
 }
 
-fn invalid(message: impl Into<String>) -> Error {
+pub(crate) fn invalid(message: impl Into<String>) -> Error {
     Error::InvalidConfig(message.into())
 }
 
-fn decode(encoded: &str) -> Result<String> {
+pub(crate) fn decode(encoded: &str) -> Result<String> {
     percent_decode_str(encoded)
         .decode_utf8()
         .map(|text| text.into_owned())
@@ -544,7 +602,7 @@ fn tls_names(kind: Database) -> Option<TlsNames> {
             cert: "ssl_cert",
             key: "ssl_key",
         }),
-        Database::Sql(DbKind::Sqlite | DbKind::SqlServer) => None,
+        Database::Sql(DbKind::Sqlite | DbKind::SqlServer) | Database::MongoDb => None,
     }
 }
 
@@ -675,6 +733,9 @@ fn put_tls(kind: Database, tls: &TlsConfig, options: &mut BTreeMap<String, Strin
             options.insert(SQLSERVER_CA.into(), path.to_string_lossy().into_owned());
         }
         return;
+    }
+    if kind.reach().server_set {
+        return servers::put_tls(tls, options);
     }
     let Some(names) = tls_names(kind) else {
         return;
@@ -1037,6 +1098,7 @@ mod tests {
                     mode: Some(TlsMode::Disable),
                     ..TlsConfig::default()
                 },
+                set: ServerSet::default(),
             }
         );
         assert_eq!(password.as_deref(), Some("qd_test"));
@@ -1333,7 +1395,7 @@ mod tests {
         assert_eq!(
             parse_err("oracle://sa@localhost/xe"),
             "unknown scheme `oracle`; expected postgres, postgresql, mysql, mariadb, sqlserver, \
-             mssql, sqlite or qdrant"
+             mssql, sqlite, qdrant, mongodb or mongodb+srv"
         );
         assert!(parse_err("localhost:5432").contains("unknown scheme `localhost`"));
         assert!(parse_err("not a url").starts_with("not a URL"));

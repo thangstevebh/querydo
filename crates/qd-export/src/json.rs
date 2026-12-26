@@ -29,6 +29,8 @@ pub enum JsonLayout {
 pub struct JsonSink<W: Write> {
     out: BufWriter<W>,
     layout: JsonLayout,
+    /// Each row is one document already written as JSON.
+    documents: bool,
     /// `"name":`, escaped once per export.
     keys: Vec<Vec<u8>>,
     rows: u64,
@@ -40,10 +42,37 @@ impl<W: Write> JsonSink<W> {
         Self {
             out: BufWriter::with_capacity(64 << 10, writer),
             layout,
+            documents: false,
             keys: Vec::new(),
             rows: 0,
             scratch: String::new(),
         }
+    }
+
+    /// For the documents of [`DocumentShape::Whole`](qd_engine::DocumentShape::Whole): one cell a
+    /// row, written as it is and not under the name of its column.
+    pub fn documents(writer: W, layout: JsonLayout) -> Self {
+        Self {
+            documents: true,
+            ..Self::new(writer, layout)
+        }
+    }
+
+    fn row(&mut self, row: &Row) -> io::Result<()> {
+        if self.documents
+            && let [Value::Json(document)] = &row[..]
+        {
+            return self.out.write_all(document.as_bytes());
+        }
+        self.out.write_all(b"{")?;
+        for (i, (key, value)) in self.keys.iter().zip(row).enumerate() {
+            if i > 0 {
+                self.out.write_all(b",")?;
+            }
+            self.out.write_all(key)?;
+            write_value(&mut self.out, value, &mut self.scratch)?;
+        }
+        self.out.write_all(b"}")
     }
 }
 
@@ -71,15 +100,7 @@ impl<W: Write + Send> RowSink for JsonSink<W> {
                 JsonLayout::Array => self.out.write_all(b",\n")?,
                 JsonLayout::Lines => {}
             }
-            self.out.write_all(b"{")?;
-            for (i, (key, value)) in self.keys.iter().zip(row).enumerate() {
-                if i > 0 {
-                    self.out.write_all(b",")?;
-                }
-                self.out.write_all(key)?;
-                write_value(&mut self.out, value, &mut self.scratch)?;
-            }
-            self.out.write_all(b"}")?;
+            self.row(row)?;
             if self.layout == JsonLayout::Lines {
                 self.out.write_all(b"\n")?;
             }
@@ -410,6 +431,33 @@ mod tests {
         assert_eq!(json(JsonLayout::Array, &["n"], &[]), "[]\n");
         assert_eq!(json(JsonLayout::Array, &["n"], &[Vec::new()]), "[]\n");
         assert_eq!(json(JsonLayout::Lines, &["n"], &[]), "");
+    }
+
+    #[test]
+    fn a_document_is_written_as_it_is() {
+        let document = |text: &str| vec![Value::Json(text.to_owned())];
+        let rows = [
+            document(r#"{"_id":{"$oid":"66"},"n":1E+06}"#),
+            document("{}"),
+        ];
+        for (layout, text) in [
+            (
+                JsonLayout::Array,
+                "[\n{\"_id\":{\"$oid\":\"66\"},\"n\":1E+06},\n{}\n]\n",
+            ),
+            (
+                JsonLayout::Lines,
+                "{\"_id\":{\"$oid\":\"66\"},\"n\":1E+06}\n{}\n",
+            ),
+        ] {
+            let mut out = Vec::new();
+            let mut sink = JsonSink::documents(&mut out, layout);
+            sink.begin(&columns(&["document"])).unwrap();
+            sink.rows(&rows).unwrap();
+            sink.finish().unwrap();
+            drop(sink);
+            assert_eq!(String::from_utf8(out).unwrap(), text);
+        }
     }
 
     #[test]

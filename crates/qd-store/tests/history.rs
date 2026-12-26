@@ -7,16 +7,25 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use qd_core::{Database, DbKind, PointId, PointOrder, Similar};
+use qd_core::{CollectionName, Database, DbKind, DocumentOrder, PointId, PointOrder, Similar};
 use qd_store::{
-    ConnectionId, Entry, EntryKind, HistoryConnection, HistoryQuery, HistoryStore,
-    MAX_SAVED_SQL_BYTES, NewEntry, Omitted, PointsRead, Status, StoreError,
+    ConnectionId, DocumentsAsked, DocumentsRead, DocumentsWrite, Entry, EntryKind,
+    HistoryConnection, HistoryQuery, HistoryStore, MAX_SAVED_SQL_BYTES, NewEntry, Omitted,
+    PointsRead, Status, StoreError,
 };
+use serde_json::{Value, json};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("qd-history-test-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     dir
+}
+
+/// The JSON of the first line, and what follows. `serde_json` writes the keys by name, or as they
+/// were put in when another crate of the build asks for that, so the text itself is not compared.
+fn head_and_rest(text: &str) -> (Value, String) {
+    let (head, rest) = text.split_once('\n').unwrap();
+    (serde_json::from_str(head).unwrap(), rest.to_owned())
 }
 
 fn mode(path: &Path) -> u32 {
@@ -305,7 +314,7 @@ fn imports_are_their_own_kind_and_filter_apart() {
         let query = HistoryQuery {
             text: text.to_owned(),
             connection,
-            kind,
+            kinds: Option::into_iter(kind).collect(),
             ..HistoryQuery::default()
         };
         texts(&store.search(&query).unwrap())
@@ -341,7 +350,7 @@ fn imports_are_their_own_kind_and_filter_apart() {
 
     let imports = store
         .search(&HistoryQuery {
-            kind: Some(EntryKind::Import),
+            kinds: vec![EntryKind::Import],
             ..HistoryQuery::default()
         })
         .unwrap();
@@ -363,7 +372,7 @@ fn imports_are_their_own_kind_and_filter_apart() {
     );
     let next = store
         .search(&HistoryQuery {
-            kind: Some(EntryKind::Import),
+            kinds: vec![EntryKind::Import],
             after: Some(imports[0].cursor()),
             limit: 1,
             ..HistoryQuery::default()
@@ -413,7 +422,7 @@ fn a_copy_is_its_own_kind_and_unknown_kinds_are_skipped() {
 
     let store = open(&dir);
     let query = |kind, after, limit| HistoryQuery {
-        kind,
+        kinds: Option::into_iter(kind).collect(),
         after,
         limit,
         ..HistoryQuery::default()
@@ -545,7 +554,7 @@ fn a_version_1_history_is_upgraded_and_keeps_its_entries() {
     let store = HistoryStore::open(&path).unwrap();
     let imports = store
         .search(&HistoryQuery {
-            kind: Some(EntryKind::Import),
+            kinds: vec![EntryKind::Import],
             ..HistoryQuery::default()
         })
         .unwrap();
@@ -887,7 +896,7 @@ fn a_read_of_points_is_kept_with_its_collection_filter_sort_and_search() {
 
     let points = store
         .search(&HistoryQuery {
-            kind: Some(EntryKind::Points),
+            kinds: vec![EntryKind::Points],
             ..HistoryQuery::default()
         })
         .unwrap();
@@ -1304,4 +1313,214 @@ fn time_with_100_000_entries() {
     let cleared = store.clear(None).unwrap();
     eprintln!("clear all {cleared} entries: {}", millis(one.elapsed()));
     fs::remove_dir_all(&dir).unwrap();
+}
+
+fn orders(asked: DocumentsAsked) -> DocumentsRead {
+    DocumentsRead {
+        name: CollectionName::new("shop", "orders"),
+        asked,
+    }
+}
+
+fn by(path: &[&str], descending: bool) -> DocumentOrder {
+    DocumentOrder {
+        path: path.iter().map(|name| (*name).to_owned()).collect(),
+        descending,
+    }
+}
+
+#[test]
+fn a_read_of_documents_is_its_own_kind_and_found_by_its_words() {
+    let dir = temp_dir("documents");
+    let store = open(&dir);
+    let connection = ConnectionId::new();
+    let filtered = orders(DocumentsAsked::Filter {
+        filter: Some("{ status: 'paid' }".into()),
+        order: vec![by(&["total"], true)],
+    });
+    let read = NewEntry {
+        db_kind: Database::MongoDb,
+        kind: EntryKind::Documents,
+        ..entry(connection, 2, &filtered.text())
+    };
+    store.record(entry(connection, 1, "select 1")).unwrap();
+    store.record(read).unwrap();
+    let found = |text: &str| {
+        let query = HistoryQuery {
+            text: text.into(),
+            kinds: vec![EntryKind::Documents],
+            ..HistoryQuery::default()
+        };
+        store.search(&query).unwrap()
+    };
+    for text in ["", "orders", "'paid'"] {
+        let entries = found(text);
+        assert_eq!(entries.len(), 1, "{text}");
+        assert_eq!(entries[0].kind, EntryKind::Documents);
+        assert_eq!(entries[0].db_kind, Database::MongoDb);
+        assert_eq!(
+            DocumentsRead::parse(entries[0].sql.as_deref().unwrap()).as_ref(),
+            Some(&filtered)
+        );
+    }
+    assert!(found("select").is_empty());
+
+    let points = NewEntry {
+        db_kind: Database::Qdrant,
+        kind: EntryKind::Points,
+        ..entry(connection, 3, "{\"collection\":\"products\"}")
+    };
+    store.record(points).unwrap();
+    let mut both = HistoryQuery {
+        kinds: vec![EntryKind::Points, EntryKind::Documents],
+        ..HistoryQuery::default()
+    };
+    let kinds = |query: &HistoryQuery| -> Vec<EntryKind> {
+        let entries = store.search(query).unwrap();
+        entries.iter().map(|entry| entry.kind).collect()
+    };
+    assert_eq!(kinds(&both), [EntryKind::Points, EntryKind::Documents]);
+    both.limit = 1;
+    both.after = Some(store.search(&both).unwrap()[0].cursor());
+    assert_eq!(kinds(&both), [EntryKind::Documents]);
+}
+
+#[test]
+fn a_command_that_changed_documents_is_its_own_kind_and_found_by_its_words() {
+    let dir = temp_dir("documents-write");
+    let store = open(&dir);
+    let connection = ConnectionId::new();
+    let command =
+        "db.orders.updateOne(\n  {_id: 7, status: 'paid'},\n  {$set: {status: 'sent'}}\n)";
+    let write = DocumentsWrite {
+        name: CollectionName::new("shop", "orders"),
+        command: command.into(),
+    };
+    assert_eq!(
+        head_and_rest(&write.text()),
+        (
+            json!({"collection": "orders", "database": "shop"}),
+            command.to_owned()
+        )
+    );
+    let read = orders(DocumentsAsked::Filter {
+        filter: Some("{status: 'paid'}".into()),
+        order: Vec::new(),
+    });
+    let of = |secs, kind, text: &str, script_run| NewEntry {
+        db_kind: Database::MongoDb,
+        kind,
+        script_run,
+        ..entry(connection, secs, text)
+    };
+    store
+        .record(of(1, EntryKind::Documents, &read.text(), None))
+        .unwrap();
+    for secs in [2, 3] {
+        let saved = of(secs, EntryKind::DocumentsWrite, &write.text(), Some(9));
+        store.record(saved).unwrap();
+    }
+    let found = |text: &str, kinds: &[EntryKind]| {
+        let query = HistoryQuery {
+            text: text.into(),
+            kinds: kinds.to_vec(),
+            ..HistoryQuery::default()
+        };
+        store.search(&query).unwrap()
+    };
+    let writes = found("", &[EntryKind::DocumentsWrite]);
+    assert_eq!(writes.len(), 2);
+    for saved in &writes {
+        assert_eq!(saved.kind, EntryKind::DocumentsWrite);
+        assert_eq!(saved.script_run, Some(9));
+        let text = saved.sql.as_deref().unwrap();
+        assert_eq!(DocumentsWrite::parse(text).as_ref(), Some(&write));
+    }
+    assert_eq!(found("$set", &[]), writes);
+    assert_eq!(found("'paid'", &[]).len(), 3);
+    assert_eq!(found("", &[EntryKind::Documents]).len(), 1);
+
+    let secret = DocumentsWrite {
+        command: "db.users.updateOne({_id: 1}, {$set: {passwordHash: 'x9'}})".into(),
+        ..write.clone()
+    };
+    let saved = NewEntry {
+        error: Some("121: refuse passwordHash: 'x9'".into()),
+        ..of(4, EntryKind::DocumentsWrite, &secret.text(), None)
+    };
+    store.record(saved).unwrap();
+    let kept = &found("", &[EntryKind::DocumentsWrite])[0];
+    assert_eq!((&kept.sql, &kept.error), (&None, &None));
+    assert_eq!(kept.omitted, Some(Omitted::Password));
+
+    let later = "{\"collection\":\"orders\",\"database\":\"shop\",\"later\":1}\ndb";
+    assert_eq!(DocumentsWrite::parse(later).unwrap().command, "db");
+    for junk in [
+        "",
+        "update orders set a = 1",
+        r#"{"collection":"orders","database":"shop"}"#,
+        "{\"collection\":\"orders\"}\ndb",
+        "{\"collection\":1,\"database\":\"shop\"}\ndb",
+        "[]\ndb",
+    ] {
+        assert_eq!(DocumentsWrite::parse(junk), None, "{junk}");
+    }
+}
+
+#[test]
+fn a_read_of_documents_comes_back_from_its_text_as_it_was() {
+    let typed = "{\n  status: 'paid', // \u{111}\u{1a1}n\n}";
+    let filter = orders(DocumentsAsked::Filter {
+        filter: Some(typed.into()),
+        order: vec![by(&["address", "city.name"], false), by(&["_id"], true)],
+    });
+    let sort = json!([
+        {"key": ["address", "city.name"], "descending": false},
+        {"key": ["_id"], "descending": true},
+    ]);
+    assert_eq!(
+        head_and_rest(&filter.text()),
+        (
+            json!({"collection": "orders", "database": "shop", "sort": sort}),
+            typed.to_owned()
+        )
+    );
+    let stages = "[\n  { $match: {} },\n  { $limit: 5 },\n]";
+    let pipeline = |up_to| {
+        orders(DocumentsAsked::Pipeline {
+            stages: stages.into(),
+            up_to,
+        })
+    };
+    let up_to_one =
+        json!({"collection": "orders", "database": "shop", "pipeline": true, "up_to": 1});
+    assert_eq!(
+        head_and_rest(&pipeline(Some(1)).text()),
+        (up_to_one, stages.to_owned())
+    );
+    let plain = orders(DocumentsAsked::Filter {
+        filter: None,
+        order: Vec::new(),
+    });
+    for read in [&filter, &pipeline(None), &pipeline(Some(0)), &plain] {
+        assert_eq!(DocumentsRead::parse(&read.text()).as_ref(), Some(read));
+        assert_eq!(read.is_plain(), read == &plain);
+    }
+    let later = r#"{"collection":"orders","database":"shop","later":{"x":1}}"#;
+    assert_eq!(DocumentsRead::parse(later), Some(plain));
+    for junk in [
+        "select 1",
+        "",
+        "[]",
+        r#"{"collection":"orders"}"#,
+        r#"{"database":"shop"}"#,
+        r#"{"database":"shop","collection":"orders","pipeline":true}"#,
+        "{\"database\":\"shop\",\"collection\":\"orders\",\"pipeline\":1}\n[]",
+        "{\"database\":\"shop\",\"collection\":\"orders\",\"pipeline\":true,\"up_to\":-1}\n[]",
+        r#"{"database":"shop","collection":"orders","sort":"total"}"#,
+        r#"{"database":"shop","collection":"orders","sort":[{"key":[],"descending":true}]}"#,
+        r#"{"database":"shop","collection":"orders","sort":[{"key":["a"]}]}"#,
+    ] {
+        assert_eq!(DocumentsRead::parse(junk), None, "{junk}");
+    }
 }

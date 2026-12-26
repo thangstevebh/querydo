@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::time::Duration;
 
-use qd_core::{DbKind, Error};
+use qd_core::{DbKind, Error, TextProblem};
 use qd_engine::{MemoryCap, Settings, Warning};
 use qd_sql::{Statement, TokenKind};
 use unicode_width::UnicodeWidthChar;
@@ -14,9 +14,9 @@ pub fn rows_line(rows: u64, elapsed: Duration) -> String {
     format!("({}, {})", counted(rows, "row"), elapsed_text(elapsed))
 }
 
-/// As [`rows_line`], of a read of points.
-pub fn points_line(points: u64, elapsed: Duration) -> String {
-    format!("({}, {})", counted(points, "point"), elapsed_text(elapsed))
+/// As [`rows_line`], of a read of points or documents: `unit` is one of them.
+pub fn read_line(count: u64, unit: &str, elapsed: Duration) -> String {
+    format!("({}, {})", counted(count, unit), elapsed_text(elapsed))
 }
 
 /// `1 row`, `3 rows`
@@ -107,23 +107,7 @@ pub fn statement_error(input: &Input, range: Range<usize>, error: &Error) -> Str
         let _ = write!(out, " ({code})");
     }
     if let Some(at) = at {
-        let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-        let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
-        let prefix = format!("LINE {line_number}: ");
-        let _ = write!(
-            out,
-            "\n{prefix}{}\n{}",
-            text[start..end].trim_end_matches('\r'),
-            " ".repeat(prefix.len())
-        );
-        for c in text[start..at].chars() {
-            if c == '\t' {
-                out.push('\t');
-            } else {
-                out.extend(std::iter::repeat_n(' ', c.width().unwrap_or(0)));
-            }
-        }
-        out.push('^');
+        out.push_str(&spot(text, at));
     }
     if let Some(detail) = &database.detail {
         let _ = write!(out, "\nDETAIL: {detail}");
@@ -132,6 +116,39 @@ pub fn statement_error(input: &Input, range: Range<usize>, error: &Error) -> Str
         let _ = write!(out, "\nHINT: {hint}");
     }
     out
+}
+
+/// The line of `text` that holds byte `at`, below what was said before, with a `^` under the spot.
+fn spot(text: &str, at: usize) -> String {
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let prefix = format!("LINE {}: ", text[..at].matches('\n').count() + 1);
+    let mut out = format!(
+        "\n{prefix}{}\n{}",
+        text[start..end].trim_end_matches('\r'),
+        " ".repeat(prefix.len())
+    );
+    for c in text[start..at].chars() {
+        if c == '\t' {
+            out.push('\t');
+        } else {
+            out.extend(std::iter::repeat_n(' ', c.width().unwrap_or(0)));
+        }
+    }
+    out.push('^');
+    out
+}
+
+/// Why the text of `flag`, or of a file, is no filter or no pipeline, laid out as the error of a
+/// statement is.
+pub fn text_error(input: &Input, flag: &str, problem: &TextProblem) -> String {
+    let text = &input.text;
+    let at = problem.at.start.min(text.len());
+    let said = match &input.label {
+        Some(label) => format!("{label}:{}: error: {problem}", problem.place(text).0),
+        None => format!("error: {flag}: {problem}"),
+    };
+    said + &spot(text, at)
 }
 
 /// What is wrong with the result of the statement at `range`, which the server ran.
@@ -197,8 +214,8 @@ mod tests {
             "UPDATE 3 (42 ms)"
         );
         assert_eq!(command_line(None, Duration::ZERO), "OK (0.0 ms)");
-        assert_eq!(points_line(1, Duration::ZERO), "(1 point, 0.0 ms)");
-        assert_eq!(points_line(0, Duration::ZERO), "(0 points, 0.0 ms)");
+        assert_eq!(read_line(1, "point", Duration::ZERO), "(1 point, 0.0 ms)");
+        assert_eq!(read_line(0, "point", Duration::ZERO), "(0 points, 0.0 ms)");
     }
 
     #[test]

@@ -19,9 +19,10 @@ use qd_engine::RunState;
 use qd_store::ResultsState;
 use rust_i18n::t;
 
+use crate::documents_tab::DocumentsView;
 use crate::edit;
 use crate::export_file::Exporting;
-use crate::grid::{Edge, ResultGrid};
+use crate::grid::{Edge, LinkedCol, ResultGrid};
 use crate::key_links::{Links, Way, Ways};
 use crate::order::Direction;
 use crate::result::{self, Icon as MessageIcon, Line, Phase, Results, Shown, Slot};
@@ -49,6 +50,9 @@ pub const GRID_CONTEXT: &str = "QdGrid";
 pub const RESULTS_MIN: f32 = 140.;
 /// Hidden, only the bar is left, its top line included.
 const BAR: f32 = 32.;
+/// The least of a grid that has no bar over it, and of one line that says something of it.
+pub const GRID_MIN: f32 = RESULTS_MIN - BAR;
+pub const MESSAGE: f32 = 33.;
 /// The strip of the sort and the filter over the grid.
 const STRIP: f32 = 36.;
 
@@ -193,6 +197,7 @@ pub fn render(
         strip,
         body,
         panel: panel.filter(|_| grid_shown),
+        note: None,
         footer,
     };
     page.fill(area, cx).into_any_element()
@@ -202,13 +207,15 @@ pub fn render(
 pub(crate) type Panel = (AnyElement, Rc<Cell<Pixels>>);
 
 /// The parts of a grid's area, from its top: Find, what is said of the rows, their sort and
-/// filter, the grid with the value panel beside it, and the line under it.
+/// filter, the grid with the value panel beside it, a note that must not move the grid as it comes
+/// and goes, and the line under it.
 pub(crate) struct Page {
     pub find: Option<Entity<ResultFind>>,
     pub message: Option<AnyElement>,
     pub strip: Option<AnyElement>,
     pub body: AnyElement,
     pub panel: Option<Panel>,
+    pub note: Option<AnyElement>,
     pub footer: Option<Footer>,
 }
 
@@ -222,7 +229,7 @@ impl Page {
                     let find = find.clone();
                     move |this, _: &input::Copy, _, cx| {
                         if find.read(cx).query().read(cx).selected_range().is_empty() {
-                            this.copy(false, cx);
+                            this.copy(cx);
                             cx.stop_propagation();
                         }
                     }
@@ -248,7 +255,15 @@ impl Page {
                 row.child(panel).child(
                     canvas(
                         |_, _, _| {},
-                        move |area, _, _, _| drawn.set(area.size.width),
+                        move |area, _, window, cx| {
+                            let width = area.size.width;
+                            if drawn.replace(width) != width {
+                                // What follows the width, like the bytes on a line, was drawn for
+                                // the old one, and nothing else may draw the window again.
+                                let view = window.current_view();
+                                window.defer(cx, move |_, cx| cx.notify(view));
+                            }
+                        },
                     )
                     .absolute()
                     .size_full(),
@@ -258,6 +273,14 @@ impl Page {
             .children(self.message)
             .children(self.strip)
             .child(row)
+            .children(self.note.map(|note| {
+                let line = color(tokens(cx).line);
+                div()
+                    .flex_none()
+                    .border_t_1()
+                    .border_color(line)
+                    .child(note)
+            }))
             .children(self.footer.map(|footer| footer.line_under(cx)))
     }
 }
@@ -743,29 +766,7 @@ fn slot_parts(
     let shown = slot.table.as_ref().map(|table| table.read(cx).delegate());
     let mut messages: Vec<AnyElement> = Vec::new();
     if let Some(shown) = shown {
-        if !shown.edit.is_empty() {
-            messages.push(edit_bar(shown, cx));
-        }
-        if let Some(notice) = &shown.edit.notice {
-            let discard = notice.discard.then(|| {
-                small_button("notice-discard", None, t!("edit.discard_edits").into(), cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.discard_edits(cx)))
-            });
-            let icon = match notice.tone {
-                Tone::Ok => MessageIcon::Done,
-                Tone::Err => MessageIcon::Error,
-                _ => MessageIcon::Warn,
-            };
-            messages.push(message_row(
-                "edit-notice",
-                notice.tone,
-                icon,
-                notice.text.clone(),
-                None,
-                discard.into_iter().collect(),
-                cx,
-            ));
-        }
+        messages.extend(edit_lines(shown, cx));
     }
     if let Some(mut message) = slot.message() {
         let capped = slot
@@ -803,7 +804,7 @@ fn slot_parts(
         (Phase::Failed(_), _) => div().into_any_element(),
         (Phase::Run(_), Some(table)) => {
             let exportable = tab.read(cx).can_export(slot.id);
-            grid(Some(tab), table, menu, exportable, cx)
+            grid(GridOf::Results(tab), table, menu, exportable, cx)
         }
         (Phase::Run(_), None) => {
             if slot
@@ -837,7 +838,9 @@ fn slot_parts(
         return (message, body, Some(Footer::picked(bar)));
     } else if picked > 1 {
         let exportable = tab.read(cx).can_export(slot.id);
-        let bar = selection_bar(Some((tab, slot.id)), exportable, picked, cx);
+        let rows = slot.table.as_ref().map(|table| table.read(cx));
+        let rows = rows.filter(|_| !tab.read(cx).is_running());
+        let bar = selection_bar(rows, Some(exportable), picked, cx);
         return (message, body, Some(Footer::picked(bar)));
     } else if let Some((rows, time)) = slot.footer(cx) {
         let rows = slot
@@ -1023,7 +1026,7 @@ pub(crate) fn block_bar(grid: &ResultGrid, cx: &Context<MainWindow>) -> Vec<AnyE
             t!("selection.copy").into(),
             cx,
         )
-        .on_click(cx.listener(|this, _, _, cx| this.copy(false, cx)))
+        .on_click(cx.listener(|this, _, _, cx| this.copy(cx)))
         .into_any_element(),
         ui::tooltip::around(
             "selection-clear-tip",
@@ -1039,11 +1042,11 @@ pub(crate) fn block_bar(grid: &ResultGrid, cx: &Context<MainWindow>) -> Vec<AnyE
     parts
 }
 
-/// The rows picked, Copy as `⌘C`, Export Selection…, and × as `Esc`. `result`: the Result tab whose
-/// rows can be changed.
+/// The rows picked, Copy as `⌘C`, Export Selection…, and × as `Esc`. `table`: of rows that can be
+/// deleted now. `exportable`: whether Export Selection… is on; `None` without it.
 pub(crate) fn selection_bar(
-    result: Option<(&Entity<QueryTab>, u64)>,
-    exportable: bool,
+    table: Option<&gpui_kit::component::table::TableState<ResultGrid>>,
+    exportable: Option<bool>,
     rows: usize,
     cx: &Context<MainWindow>,
 ) -> Vec<AnyElement> {
@@ -1074,8 +1077,10 @@ pub(crate) fn selection_bar(
             t!("selection.copy").into(),
             cx,
         )
-        .on_click(cx.listener(|this, _, _, cx| this.copy(false, cx)))
+        .on_click(cx.listener(|this, _, _, cx| this.copy(cx)))
         .into_any_element(),
+    ];
+    parts.extend(exportable.map(|exportable| {
         ui::button::off(
             small_button(
                 "selection-export",
@@ -1086,15 +1091,10 @@ pub(crate) fn selection_bar(
             .on_click(cx.listener(|this, _, window, cx| this.open_export_selection(window, cx))),
             !exportable,
         )
-        .into_any_element(),
-    ];
+        .into_any_element()
+    }));
     // An editable result deletes the rows picked, or restores them.
-    let table = result.and_then(|(tab, slot)| {
-        let tab = tab.read(cx);
-        let table = tab.results().slot(slot)?.table.as_ref()?.read(cx);
-        (!tab.is_running() && table.delegate().edit.takes_rows().is_ok()).then_some(table)
-    });
-    if let Some(table) = table {
+    if let Some(table) = table.filter(|table| table.delegate().edit.takes_rows().is_ok()) {
         let restores = ResultGrid::restores(table, false);
         let (id, icon, label) = if restores {
             (
@@ -1247,13 +1247,61 @@ pub(crate) fn selected_cell(table: &Table, cx: &App) -> Option<SharedString> {
     Some(t!("result.cell", row = number, column = name).into())
 }
 
+/// Over the grid: what is not saved, and what came of the last save.
+pub(crate) fn edit_lines(grid: &ResultGrid, cx: &Context<MainWindow>) -> Vec<AnyElement> {
+    let mut lines = Vec::new();
+    if grid.holds_edits() {
+        lines.push(edit_bar(grid, cx));
+    }
+    let Some(notice) = &grid.edit.notice else {
+        return lines;
+    };
+    let ways = notice.ways;
+    let read_again = ways.read_again.map(|row| {
+        let text = t!("documents.read_again_button").into();
+        small_button("notice-read-again", None, text, cx)
+            .on_click(cx.listener(move |this, _, _, cx| this.read_row_again(row, cx)))
+    });
+    let check = ways.check_again.then(|| {
+        let text = t!("documents.check_again").into();
+        small_button("notice-check-again", None, text, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.check_save(cx)))
+    });
+    let discard = ways.discard.then(|| {
+        small_button("notice-discard", None, t!("edit.discard_edits").into(), cx)
+            .on_click(cx.listener(|this, _, _, cx| this.discard_edits(cx)))
+    });
+    let icon = match notice.tone {
+        Tone::Ok => MessageIcon::Done,
+        Tone::Err => MessageIcon::Error,
+        Tone::Warn => MessageIcon::Warn,
+        Tone::Info => MessageIcon::Info,
+    };
+    lines.push(message_row(
+        "edit-notice",
+        notice.tone,
+        icon,
+        notice.text.clone(),
+        None,
+        read_again.into_iter().chain(check).chain(discard).collect(),
+        cx,
+    ));
+    lines
+}
+
 /// Rows added, changed and to delete, Discard, Review & Save…, off over the rows one save deletes.
 fn edit_bar(grid: &ResultGrid, cx: &Context<MainWindow>) -> AnyElement {
     let tokens = tokens(cx);
-    let tally = grid.edit.tally();
+    let tally = grid.tally();
     let too_many = tally.too_many();
+    let documents = grid.edit.target_document().is_some();
     let text: SharedString = if too_many {
-        edit::too_many_text(tally.deleted).into()
+        match documents {
+            true => edit::documents::too_many_text(tally.deleted).into(),
+            false => edit::too_many_text(tally.deleted).into(),
+        }
+    } else if documents {
+        edit::documents::bar_text(tally).into()
     } else {
         edit::bar_text(tally).into()
     };
@@ -1297,7 +1345,7 @@ fn edit_bar(grid: &ResultGrid, cx: &Context<MainWindow>) -> AnyElement {
 
 /// The right end of the line under the grid: why a cell can't be edited, then the table and
 /// `editable`, or `Read-only: …`.
-fn edit_footer(grid: &ResultGrid, cx: &App) -> Vec<AnyElement> {
+pub(crate) fn edit_footer(grid: &ResultGrid, cx: &App) -> Vec<AnyElement> {
     let tokens = tokens(cx);
     let mut parts = Vec::new();
     if let Some(warning) = &grid.edit.warning {
@@ -1348,19 +1396,32 @@ pub(crate) type GridMenu<'a> = (Point<Pixels>, Option<usize>, &'a Entity<MenuSta
 
 pub(crate) type Table = Entity<gpui_kit::component::table::TableState<ResultGrid>>;
 
+/// What the rows of a grid are, which decides the menu of its cells.
+#[derive(Clone, Copy)]
+pub(crate) enum GridOf<'a> {
+    Results(&'a Entity<QueryTab>),
+    /// The points of a collection, which only read.
+    Points,
+    /// The documents of a collection.
+    Documents(&'a Entity<DocumentsView>),
+}
+
 const HEADER: Pixels = px(36.);
 const PINNED_EDGE: Pixels = px(2.);
 
-/// `tab`: absent for the points of a collection, which only read. `exportable`: Export… of the
-/// cell's menu is on.
+/// `exportable`: Export… of the cell's menu is on, where the menu has it.
 pub(crate) fn grid(
-    tab: Option<&Entity<QueryTab>>,
+    of: GridOf,
     table: &Table,
     menu: Option<GridMenu>,
     exportable: bool,
     cx: &Context<MainWindow>,
 ) -> AnyElement {
-    let running = tab.is_some_and(|tab| tab.read(cx).is_running());
+    let running = match of {
+        GridOf::Results(tab) => tab.read(cx).is_running(),
+        GridOf::Points => false,
+        GridOf::Documents(view) => !view.read(cx).takes_edits(),
+    };
     let can_undo = !running && table.read(cx).delegate().edit.can_undo();
     // Bound only while they do something, so the Edit menu greys them out.
     let takes_rows = !running && table.read(cx).delegate().edit.takes_rows().is_ok();
@@ -1374,11 +1435,11 @@ pub(crate) fn grid(
         .key_context(GRID_CONTEXT)
         .test_support()
         .on_action(cx.listener(move |this, _: &CopyCells, _, cx| {
-            this.copy(false, cx);
+            this.copy(cx);
         }))
         // The menu bar's Edit menu: Copy copies the cells, Undo takes back the last cell edited,
         // Select All picks every row; Cut and Paste stay greyed out.
-        .on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy(false, cx)))
+        .on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy(cx)))
         .when(can_undo, |this| {
             this.on_action(cx.listener(|this, _: &input::Undo, _, cx| this.undo_edit(cx)))
         })
@@ -1475,8 +1536,9 @@ pub(crate) fn grid(
             Some(col) => {
                 this.child(column_menu(position, col, state, table, cx).into_any_element())
             }
-            None => this
-                .child(grid_menu(position, state, tab, table, exportable, cx).into_any_element()),
+            None => {
+                this.child(grid_menu(position, state, of, table, exportable, cx).into_any_element())
+            }
         })
         .into_any_element()
 }
@@ -1536,19 +1598,25 @@ fn drag_edges(table: &Table) -> impl IntoElement + use<> {
 pub const GRID_MENU_ITEMS: usize = 9;
 /// Of a cell of a collection: Find Similar Points, Copy and Copy with Headers.
 pub const POINT_MENU_ITEMS: usize = 3;
+/// Of a cell of a document: those of [`edit_items`] and [`row_items`], Copy, Copy with Headers, Copy
+/// for the database's shell, Export… and Follow Link.
+pub const DOCUMENT_MENU_ITEMS: usize = 12;
 
-/// The rows of a column's menu.
-pub fn column_menu_items(grid: &ResultGrid) -> usize {
+/// The rows of the menu of column `col`.
+pub fn column_menu_items(grid: &ResultGrid, col: usize) -> usize {
     match &grid.served {
         None => 9,
-        Some(served) if served.ask.is_some() => 8,
-        Some(_) => 4,
+        Some(served) => {
+            let linked = served.links.iter().any(|linked| linked.col == col);
+            8 + usize::from(served.added.contains(&col)) + usize::from(linked)
+        }
     }
 }
 
 /// A column's menu: Sort Ascending, Sort Descending, Clear Sort; Filter…, Clear Filter; Pin Column
-/// or Unpin Column; then Select Column, Copy Column and Copy Name. Points sort by a number or date
-/// key with an index only.
+/// or Unpin Column; Select Column, Copy Column and Copy Name; where a key of documents points;
+/// Remove Column of one the user added.
+/// Points sort by a number or date key with an index only.
 fn column_menu(
     position: Point<Pixels>,
     col: usize,
@@ -1565,7 +1633,6 @@ fn column_menu(
         .map(|sort| sort.direction);
     let filtered = grid.condition(col).is_some();
     let served = grid.served.as_ref();
-    let arranges = served.is_none_or(|served| served.ask.is_some());
     let sort = move |direction: Option<Direction>| {
         ui::listen(cx, move |this: &mut MainWindow, window, cx| {
             this.sort_column(col, direction, window, cx);
@@ -1580,50 +1647,46 @@ fn column_menu(
             this.close_grid_menu(window, cx)
         }),
     );
-    let unsortable = served.and_then(|served| {
-        served
-            .unsortable
-            .iter()
-            .find(|(at, _)| *at == col)
-            .map(|(_, why)| why.clone())
-    });
+    let why = |off: &[(usize, SharedString)]| {
+        let found = off.iter().find(|(at, _)| *at == col);
+        found.map(|(_, why)| why.clone())
+    };
+    let unsortable = served.and_then(|served| why(&served.unsortable));
     let sort_item = |item: MenuItem, direction: Direction| match &unsortable {
         Some(why) => item.disabled(true).detail(why.clone()),
         None => item.on_choose(sort(Some(direction))),
     };
-    if arranges {
-        menu = menu
-            .item(sort_item(
-                MenuItem::new("menu-sort-ascending", t!("sort.ascending"))
-                    .icon(IconName::ArrowUp)
-                    .checked(direction == Some(Direction::Ascending)),
-                Direction::Ascending,
-            ))
-            .item(sort_item(
-                MenuItem::new("menu-sort-descending", t!("sort.descending"))
-                    .icon(IconName::ArrowDown)
-                    .checked(direction == Some(Direction::Descending)),
-                Direction::Descending,
-            ))
-            .item(
-                MenuItem::new("menu-clear-sort", t!("sort.clear"))
-                    .disabled(direction.is_none())
-                    .on_choose(sort(None)),
-            )
-            .item({
-                let item = MenuItem::new("menu-filter", t!("filter.filter"))
-                    .icon(IconName::Funnel)
-                    .rule_before(true);
-                match grid.score_col() == Some(col) {
-                    true => item.disabled(true).detail(t!("similar.not_a_key")),
-                    false => {
-                        item.on_choose(ui::listen(cx, move |this: &mut MainWindow, window, cx| {
-                            this.filter_column(col, window, cx)
-                        }))
-                    }
-                }
-            });
-    }
+    menu = menu
+        .item(sort_item(
+            MenuItem::new("menu-sort-ascending", t!("sort.ascending"))
+                .icon(IconName::ArrowUp)
+                .checked(direction == Some(Direction::Ascending)),
+            Direction::Ascending,
+        ))
+        .item(sort_item(
+            MenuItem::new("menu-sort-descending", t!("sort.descending"))
+                .icon(IconName::ArrowDown)
+                .checked(direction == Some(Direction::Descending)),
+            Direction::Descending,
+        ))
+        .item(
+            MenuItem::new("menu-clear-sort", t!("sort.clear"))
+                .disabled(direction.is_none())
+                .on_choose(sort(None)),
+        );
+    let unfilterable = match grid.score_col() == Some(col) {
+        true => Some(t!("similar.not_a_key").into()),
+        false => served.and_then(|served| why(&served.unfilterable)),
+    };
+    let item = MenuItem::new("menu-filter", t!("filter.filter"))
+        .icon(IconName::Funnel)
+        .rule_before(true);
+    menu = menu.item(match unfilterable {
+        Some(why) => item.disabled(true).detail(why),
+        None => item.on_choose(ui::listen(cx, move |this: &mut MainWindow, window, cx| {
+            this.filter_column(col, window, cx)
+        })),
+    });
     // Data has no filter of its own to clear: the WHERE field holds it.
     if served.is_none() {
         menu = menu.item(
@@ -1651,7 +1714,7 @@ fn column_menu(
         pin.disabled(true).detail(t!("pin.no_room"))
     };
     let menu = menu
-        .item(pin.rule_before(arranges))
+        .item(pin.rule_before(true))
         .item(
             MenuItem::new("menu-select-column", t!("sort.select_column"))
                 .rule_before(true)
@@ -1672,7 +1735,17 @@ fn column_menu(
                     this.copy_column_name(col, cx)
                 })),
         );
-    ui::menu::at(position, menu)
+    let linked = grid.linked(col);
+    let menu = menu.items(linked.map(|linked| links_item(state, linked, cx)));
+    let added = served.is_some_and(|served| served.added.contains(&col));
+    let remove = added.then(|| {
+        MenuItem::new("menu-remove-column", t!("documents.remove_column"))
+            .rule_before(true)
+            .on_choose(ui::listen(cx, move |this: &mut MainWindow, window, cx| {
+                this.remove_column(col, window, cx)
+            }))
+    });
+    ui::menu::at(position, menu.items(remove))
 }
 
 /// The strip over a sorted or filtered grid: a chip for each column of the order, then one for each
@@ -1885,7 +1958,7 @@ fn strip(table: &Table, cx: &Context<MainWindow>) -> Option<AnyElement> {
 fn grid_menu(
     position: Point<Pixels>,
     state: &Entity<MenuState>,
-    tab: Option<&Entity<QueryTab>>,
+    of: GridOf,
     table: &Table,
     exportable: bool,
     cx: &Context<MainWindow>,
@@ -1905,23 +1978,38 @@ fn grid_menu(
                 .keys(crate::shortcuts::label("cmd-c"))
                 .rule_before(rule)
                 .on_choose(ui::listen(cx, |this: &mut MainWindow, _, cx| {
-                    this.copy(false, cx)
+                    this.copy_from_menu(false, cx)
                 })),
             MenuItem::new("menu-copy-headers", t!("result.copy_headers"))
                 .on_choose(ui::listen(cx, |this: &mut MainWindow, _, cx| {
-                    this.copy(true, cx)
+                    this.copy_from_menu(true, cx)
                 })),
         ]
     };
     let close = ui::listen(cx, |this: &mut MainWindow, window, cx| {
         this.close_grid_menu(window, cx)
     });
-    let Some(tab) = tab else {
-        let menu = Menu::new("grid-menu", state, 220., close)
-            .item(similar_item(table, cx))
-            .items(copy(true))
-            .item(export);
-        return ui::menu::at(position, menu);
+    let tab = match of {
+        GridOf::Results(tab) => tab,
+        GridOf::Points => {
+            let menu = Menu::new("grid-menu", state, 220., close)
+                .item(similar_item(table, cx))
+                .items(copy(true))
+                .item(export);
+            return ui::menu::at(position, menu);
+        }
+        GridOf::Documents(view) => {
+            let menu = Menu::new("grid-menu", state, 260., close)
+                .items(edit_items(view, table, cx))
+                .items(row_items(table, view.read(cx).takes_edits(), cx))
+                .items(copy(true))
+                .item(notation_item(view, cx))
+                .item(export)
+                .item(follow_item(view, table, cx))
+                // Items that say why they are off make it higher than twelve rows.
+                .full();
+            return ui::menu::at(position, menu);
+        }
     };
     let running = tab.read(cx).is_running();
     let shown = tab
@@ -1940,10 +2028,6 @@ fn grid_menu(
             ))
         })
         .unwrap_or((false, false));
-    // Off for a result that can't be edited, as Edit Cell is.
-    let rows = !running && shown.is_some_and(|table| table.delegate().edit.takes_rows().is_ok());
-    let restores = shown.is_some_and(|table| ResultGrid::restores(table, true));
-    let only_unread = shown.is_some_and(|table| ResultGrid::only_unread(table, true));
     let keys = key_items(state, tab, cx);
     // Show Referencing Rows and the reason a key leads nowhere fit on their lines.
     let width = if keys.is_empty() { 220. } else { 260. };
@@ -1975,50 +2059,175 @@ fn grid_menu(
                     this.focus_grid(window, cx);
                 })),
         )
-        .item(
-            MenuItem::new("menu-add-row", t!("edit.add_row"))
-                .icon(IconName::ListPlus)
-                .keys(crate::shortcuts::label("alt-cmd-i"))
-                .disabled(!rows)
-                .on_choose(ui::listen(cx, |this: &mut MainWindow, window, cx| {
-                    this.close_grid_menu(window, cx);
-                    this.add_row(true, window, cx);
-                })),
-        )
-        .item(
-            MenuItem::new("menu-duplicate-row", t!("edit.duplicate_row"))
-                .icon(IconName::CopyPlus)
-                .keys(crate::shortcuts::label("cmd-d"))
-                .disabled(!rows)
-                .on_choose(ui::listen(cx, |this: &mut MainWindow, window, cx| {
-                    this.duplicate_row(true, window, cx);
-                    this.focus_grid(window, cx);
-                })),
-        )
-        .item(
-            MenuItem::new(
-                "menu-delete-row",
-                if restores {
-                    t!("edit.restore_row")
-                } else {
-                    t!("edit.delete_row")
-                },
-            )
-            .icon(if restores {
-                IconName::Undo2
-            } else {
-                IconName::Trash
-            })
-            .keys(crate::shortcuts::label("cmd-backspace"))
-            .disabled(!rows || only_unread)
-            .on_choose(ui::listen(cx, |this: &mut MainWindow, window, cx| {
-                this.delete_row(true, window, cx);
-            })),
-        )
+        .items(row_items(table, !running, cx))
         .items(copy(true))
         .item(export)
         .items(keys);
     ui::menu::at(position, menu)
+}
+
+/// Add Row, Duplicate Row, and Delete Row or Restore Row, off where Edit Cell is off for every cell.
+/// `takes`: nothing under way keeps the rows as they are.
+fn row_items(table: &Table, takes: bool, cx: &Context<MainWindow>) -> [MenuItem; 3] {
+    let table = table.read(cx);
+    let rows = takes && table.delegate().edit.takes_rows().is_ok();
+    let restores = ResultGrid::restores(table, true);
+    let only_unread = ResultGrid::only_unread(table, true);
+    [
+        MenuItem::new("menu-add-row", t!("edit.add_row"))
+            .icon(IconName::ListPlus)
+            .keys(crate::shortcuts::label("alt-cmd-i"))
+            .disabled(!rows)
+            .on_choose(ui::listen(cx, |this: &mut MainWindow, window, cx| {
+                this.close_grid_menu(window, cx);
+                this.add_row(true, window, cx);
+            })),
+        MenuItem::new("menu-duplicate-row", t!("edit.duplicate_row"))
+            .icon(IconName::CopyPlus)
+            .keys(crate::shortcuts::label("cmd-d"))
+            .disabled(!rows)
+            .on_choose(ui::listen(cx, |this: &mut MainWindow, window, cx| {
+                this.duplicate_row(true, window, cx);
+                this.focus_grid(window, cx);
+            })),
+        MenuItem::new(
+            "menu-delete-row",
+            match restores {
+                true => t!("edit.restore_row"),
+                false => t!("edit.delete_row"),
+            },
+        )
+        .icon(match restores {
+            true => IconName::Undo2,
+            false => IconName::Trash,
+        })
+        .keys(crate::shortcuts::label("cmd-backspace"))
+        .disabled(!rows || only_unread)
+        .on_choose(ui::listen(cx, |this: &mut MainWindow, window, cx| {
+            this.delete_row(true, window, cx);
+        })),
+    ]
+}
+
+/// What a cell of a document can be made into. Removing its key is another thing than NULL in it.
+fn edit_items(
+    view: &Entity<DocumentsView>,
+    table: &Table,
+    cx: &Context<MainWindow>,
+) -> [MenuItem; 4] {
+    let cell = ResultGrid::target_cell(table.read(cx), true);
+    let cell = cell.filter(|_| view.read(cx).takes_edits());
+    let grid = table.read(cx).delegate();
+    let editable = cell.is_some_and(|(row, col)| grid.may_edit(row, col).is_ok());
+    let missing =
+        cell.is_some_and(|(row, col)| grid.is_missing(row, col) || grid.is_made_id_at(row, col));
+    let edited = cell.is_some_and(|(row, col)| grid.edit.is_edited(row, col));
+    [
+        MenuItem::new("menu-edit-cell", t!("edit.edit_cell"))
+            .icon(IconName::Pencil)
+            .keys(crate::shortcuts::label("enter"))
+            .disabled(!editable)
+            .on_choose(ui::listen(cx, |this: &mut MainWindow, window, cx| {
+                this.edit_cell(true, window, cx)
+            })),
+        MenuItem::new("menu-set-null", t!("edit.set_null"))
+            .keys(crate::shortcuts::label("cmd-shift-n"))
+            .disabled(!editable)
+            .on_choose(ui::listen(cx, |this: &mut MainWindow, window, cx| {
+                this.set_null(true, cx);
+                this.focus_grid(window, cx);
+            })),
+        MenuItem::new("menu-remove-key", t!("documents.remove_key"))
+            .disabled(!editable || missing)
+            .on_choose(ui::listen(cx, |this: &mut MainWindow, window, cx| {
+                this.remove_key(cx);
+                this.focus_grid(window, cx);
+            })),
+        MenuItem::new("menu-revert", t!("edit.revert"))
+            .icon(IconName::Undo2)
+            .disabled(!edited)
+            .on_choose(ui::listen(cx, |this: &mut MainWindow, window, cx| {
+                this.revert_cell(cx);
+                this.focus_grid(window, cx);
+            })),
+    ]
+}
+
+/// Copy of what Copy takes as the shell of the database reads it.
+fn notation_item(view: &Entity<DocumentsView>, cx: &Context<MainWindow>) -> MenuItem {
+    let view = view.read(cx);
+    let label = t!("result.copy_for", shell = view.notation());
+    let item = MenuItem::new("menu-copy-notation", label);
+    match view.nothing_typed(cx) {
+        Some(why) => item.disabled(true).detail(why),
+        None => item.on_choose(ui::listen(cx, |this: &mut MainWindow, _, cx| {
+            this.copy_notation(cx)
+        })),
+    }
+}
+
+/// Follow Link of a cell of a document, or Follow Link… while no one said where its key points.
+fn follow_item(view: &Entity<DocumentsView>, table: &Table, cx: &Context<MainWindow>) -> MenuItem {
+    let cell = ResultGrid::target_cell(table.read(cx), true);
+    let lead = cell.map(|(row, col)| (row, col, view.read(cx).lead(row, col, cx)));
+    let known = cell.and_then(|(_, col)| table.read(cx).delegate().linked(col));
+    let label = match known.is_some_and(|linked| !linked.gone) {
+        true => t!("link.follow"),
+        false => t!("link.choose"),
+    };
+    let item = MenuItem::new("menu-follow-link", label)
+        .icon(IconName::ArrowRight)
+        .keys(crate::shortcuts::label("cmd-down"))
+        .rule_before(true);
+    match lead {
+        Some((row, col, Ok(_))) => {
+            let item = match known.filter(|linked| linked.gone) {
+                Some(linked) => item.detail(t!("link.gone", collection = linked.to)),
+                None => item,
+            };
+            item.on_choose(ui::listen(cx, move |this: &mut MainWindow, window, cx| {
+                this.follow_id_at(row, col, window, cx)
+            }))
+        }
+        Some((_, _, Err(why))) => item.disabled(true).detail(why),
+        None => item.disabled(true),
+    }
+}
+
+/// Links to customers ▸ of the menu of a head: Change… and Remove Link beside it.
+fn links_item(state: &Entity<MenuState>, linked: &LinkedCol, cx: &Context<MainWindow>) -> MenuItem {
+    let col = linked.col;
+    let sub = state.read(cx).sub().cloned().map(|sub| {
+        let parent = state.clone();
+        Menu::new("links-menu", &sub, 180., move |window, cx| {
+            ui::menu::close_sub(&parent, window, cx)
+        })
+        .nested()
+        .item(
+            MenuItem::new("menu-change-link", t!("link.change")).on_choose(ui::listen(
+                cx,
+                move |this: &mut MainWindow, window, cx| {
+                    this.close_grid_menu(window, cx);
+                    this.change_link(col, window, cx);
+                },
+            )),
+        )
+        .item(
+            MenuItem::new("menu-remove-link", t!("link.remove")).on_choose(ui::listen(
+                cx,
+                move |this: &mut MainWindow, window, cx| {
+                    this.close_grid_menu(window, cx);
+                    this.remove_link(col, window, cx);
+                },
+            )),
+        )
+    });
+    let parent = state.clone();
+    MenuItem::new("menu-links", t!("link.links_to", collection = linked.to))
+        .icon(IconName::ArrowRight)
+        .rule_before(true)
+        .opens(sub)
+        .on_choose(move |window, cx| ui::menu::open_sub(&parent, 2, window, cx))
 }
 
 /// Find Similar Points of a row of a collection.

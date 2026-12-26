@@ -42,6 +42,7 @@ The databases start with a user `qd` and the password `qd_test`, on ports of the
 | MariaDB 11.8 | `mysql://qd@127.0.0.1:53307/qd_test` |
 | SQL Server 2022 | `sqlserver://qd@127.0.0.1:51433/qd_test` |
 | Qdrant 1.20 | `qdrant://localhost:56333`, with TLS |
+| MongoDB 9.0 | `mongodb://qd@localhost:57017`, with TLS |
 
 Starting them accepts the license of the SQL Server Developer edition. `docker compose -f docker/compose.yml stop` stops them and keeps their data.
 

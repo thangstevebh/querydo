@@ -180,7 +180,7 @@ fn any_picker(view: &Entity<CollectionView>, cx: &mut Context<MainWindow>) -> An
 }
 
 /// The frame of a chip: an icon, then its text in the code font.
-fn chip_frame(
+pub(crate) fn chip_frame(
     id: ElementId,
     icon: IconName,
     text: SharedString,
@@ -211,7 +211,7 @@ fn chip_frame(
 }
 
 /// × of a chip, with its tooltip.
-fn remove(
+pub(crate) fn remove(
     id: ElementId,
     label: SharedString,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -361,7 +361,8 @@ pub fn lines(view: &Entity<CollectionView>, cx: &mut Context<MainWindow>) -> Vec
         return lines;
     }
     if let Some(problem) = read.filter_problem() {
-        lines.push(problem_line(problem.text.clone(), cx));
+        let text = problem.text.clone();
+        lines.push(problem_line("points-filter-problem", text, None, cx));
     }
     if let Some((points, order)) = read.left_out() {
         let date = read
@@ -422,11 +423,16 @@ pub fn lines(view: &Entity<CollectionView>, cx: &mut Context<MainWindow>) -> Vec
     lines
 }
 
-/// JSON the app did not send, or what the server said of the filter.
-fn problem_line(text: SharedString, cx: &App) -> AnyElement {
+/// Text the app did not send, or what the server said of the filter; `fix` puts it right.
+pub(crate) fn problem_line(
+    id: &'static str,
+    text: SharedString,
+    fix: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let tokens = tokens(cx);
     h_flex()
-        .id("points-filter-problem")
+        .id(id)
         .test_support()
         .aria_label(text.clone())
         .flex_none()
@@ -464,5 +470,6 @@ fn problem_line(text: SharedString, cx: &App) -> AnyElement {
                 .text_color(color(tokens.fg))
                 .child(text),
         )
+        .children(fix)
         .into_any_element()
 }

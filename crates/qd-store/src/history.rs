@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use qd_core::{Database, PointId, PointOrder, Similar};
+use qd_core::{CollectionName, Database, DocumentOrder, PointId, PointOrder, Similar};
 use rusqlite::types::Type;
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use serde_json::{Map, Value, json};
@@ -51,7 +51,7 @@ create index entries_connection_time on entries (connection_id, started_at);
 /// Version 1 to 2: entries before it are statements.
 const ADD_KIND: &str = "alter table entries add column kind text not null default 'statement';";
 
-const KNOWN_KINDS: &str = "'statement', 'import', 'copy', 'points'";
+const KNOWN_KINDS: &str = "'statement', 'import', 'copy', 'points', 'documents', 'documents_write'";
 
 const COLUMNS: &str = "id, connection_id, connection_name, db_kind, started_at, duration_ms, \
      status, row_count, error, sql, omitted, sql_bytes, script_run, kind";
@@ -79,6 +79,11 @@ pub enum EntryKind {
     /// A read of points with a filter, or a search for similar points; its text is
     /// [`PointsRead::text`].
     Points,
+    /// A read of documents with a condition, an order or a pipeline; its text is
+    /// [`DocumentsRead::text`].
+    Documents,
+    /// One command that changed documents; its text is [`DocumentsWrite::text`].
+    DocumentsWrite,
 }
 
 /// Why an entry has no text.
@@ -186,6 +191,144 @@ impl PointsRead {
     }
 }
 
+/// A read of documents the history keeps: what the collection tab needs to ask it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentsRead {
+    pub name: CollectionName,
+    pub asked: DocumentsAsked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocumentsAsked {
+    Filter {
+        /// Kept as it was typed.
+        filter: Option<String>,
+        order: Vec<DocumentOrder>,
+    },
+    Pipeline {
+        /// Kept as it was typed, the stages after `up_to` too.
+        stages: String,
+        /// Only this many of the stages were run; `None` for all.
+        up_to: Option<usize>,
+    },
+}
+
+impl DocumentsRead {
+    /// Nothing but a look at the collection, which the history does not keep.
+    pub fn is_plain(&self) -> bool {
+        match &self.asked {
+            DocumentsAsked::Filter { filter, order } => filter.is_none() && order.is_empty(),
+            DocumentsAsked::Pipeline { .. } => false,
+        }
+    }
+
+    /// The entry's text: one line of JSON with the database, the collection and the order, then the
+    /// condition or the pipeline as it was typed, so that a search of the history finds its words.
+    pub fn text(&self) -> String {
+        let mut head = Map::new();
+        head.insert("database".into(), self.name.database.clone().into());
+        head.insert("collection".into(), self.name.collection.clone().into());
+        let typed = match &self.asked {
+            DocumentsAsked::Filter { filter, order } => {
+                if !order.is_empty() {
+                    let order = order
+                        .iter()
+                        .map(|by| json!({ "key": by.path, "descending": by.descending }));
+                    head.insert("sort".into(), order.collect());
+                }
+                filter.as_ref()
+            }
+            DocumentsAsked::Pipeline { stages, up_to } => {
+                head.insert("pipeline".into(), true.into());
+                if let Some(up_to) = up_to {
+                    head.insert("up_to".into(), (*up_to).into());
+                }
+                Some(stages)
+            }
+        };
+        let mut text = Value::Object(head).to_string();
+        if let Some(typed) = typed {
+            text.push('\n');
+            text.push_str(typed);
+        }
+        text
+    }
+
+    /// `None` when `text` is not one; names a later querydo adds to the first line are left
+    /// out.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (head, typed) = match text.split_once('\n') {
+            Some((head, typed)) => (head, Some(typed.to_owned())),
+            None => (text, None),
+        };
+        let head: Map<String, Value> = serde_json::from_str(head).ok()?;
+        let name = |key: &str| head.get(key)?.as_str();
+        let name = CollectionName::new(name("database")?, name("collection")?);
+        let asked = match head.get("pipeline") {
+            Some(pipeline) if pipeline.as_bool()? => DocumentsAsked::Pipeline {
+                stages: typed?,
+                up_to: match head.get("up_to") {
+                    None => None,
+                    Some(up_to) => Some(usize::try_from(up_to.as_u64()?).ok()?),
+                },
+            },
+            _ => DocumentsAsked::Filter {
+                filter: typed,
+                order: match head.get("sort") {
+                    None => Vec::new(),
+                    Some(sort) => sort
+                        .as_array()?
+                        .iter()
+                        .map(order_of)
+                        .collect::<Option<_>>()?,
+                },
+            },
+        };
+        Some(Self { name, asked })
+    }
+}
+
+/// A command that changed documents, as it was shown before it was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentsWrite {
+    pub name: CollectionName,
+    pub command: String,
+}
+
+impl DocumentsWrite {
+    /// The entry's text: one line of JSON with the database and the collection, then the command.
+    pub fn text(&self) -> String {
+        let head = json!({
+            "database": self.name.database,
+            "collection": self.name.collection,
+        });
+        format!("{head}\n{}", self.command)
+    }
+
+    /// `None` when `text` is not one; names a later querydo adds to the first line are left
+    /// out.
+    pub fn parse(text: &str) -> Option<Self> {
+        let (head, command) = text.split_once('\n')?;
+        let head: Map<String, Value> = serde_json::from_str(head).ok()?;
+        let name = |key: &str| head.get(key)?.as_str();
+        Some(Self {
+            name: CollectionName::new(name("database")?, name("collection")?),
+            command: command.to_owned(),
+        })
+    }
+}
+
+fn order_of(sort: &Value) -> Option<DocumentOrder> {
+    let path = sort.get("key")?.as_array()?.iter();
+    let path: Vec<String> = path
+        .map(|name| name.as_str().map(str::to_owned))
+        .collect::<Option<_>>()?;
+    (!path.is_empty()).then_some(DocumentOrder {
+        path,
+        descending: sort.get("descending")?.as_bool()?,
+    })
+}
+
 /// A statement that reached its end: done, failed or cancelled.
 #[derive(Debug, Clone)]
 pub struct NewEntry {
@@ -250,7 +393,8 @@ pub struct HistoryQuery {
     pub connection: Option<ConnectionId>,
     /// Entries started at or after it.
     pub since: Option<SystemTime>,
-    pub kind: Option<EntryKind>,
+    /// Entries of these kinds; empty for every kind.
+    pub kinds: Vec<EntryKind>,
     /// `Entry::cursor` of the last entry already shown.
     pub after: Option<Cursor>,
     pub limit: usize,
@@ -262,7 +406,7 @@ impl Default for HistoryQuery {
             text: String::new(),
             connection: None,
             since: None,
-            kind: None,
+            kinds: Vec::new(),
             after: None,
             limit: HISTORY_PAGE,
         }
@@ -368,13 +512,13 @@ impl HistoryStore {
         |source| history_error(&self.path, source)
     }
 
-    /// Text with a password (`qd_sql::contains_password`) or longer than
-    /// `MAX_SAVED_SQL_BYTES` is not kept.
+    /// A statement or a command that changed documents is not kept when it names a password, and no
+    /// text longer than `MAX_SAVED_SQL_BYTES` is.
     pub fn record(&self, entry: NewEntry) -> Result<EntryId, StoreError> {
-        let password = entry
-            .db_kind
-            .sql()
-            .is_some_and(|kind| qd_sql::contains_password(&entry.sql, kind));
+        let password = match entry.db_kind.sql() {
+            Some(kind) => qd_sql::contains_password(&entry.sql, kind),
+            None => entry.kind == EntryKind::DocumentsWrite && qd_sql::names_password(&entry.sql),
+        };
         let sql_bytes = entry.sql.len() as u64;
         let (sql, omitted) = if password {
             (None, Some(Omitted::Password))
@@ -446,9 +590,11 @@ impl HistoryStore {
             sql.push_str(" and started_at >= ?");
             values.push(millis(since).into());
         }
-        if let Some(kind) = query.kind {
-            sql.push_str(" and kind = ?");
-            values.push(entry_kind_name(kind).to_owned().into());
+        if !query.kinds.is_empty() {
+            let places = vec!["?"; query.kinds.len()].join(", ");
+            sql.push_str(&format!(" and kind in ({places})"));
+            let kinds = query.kinds.iter();
+            values.extend(kinds.map(|kind| entry_kind_name(*kind).to_owned().into()));
         }
         if let Some(after) = query.after {
             sql.push_str(" and (started_at < ? or (started_at = ? and id < ?))");
@@ -637,6 +783,8 @@ fn entry_kind_name(kind: EntryKind) -> &'static str {
         EntryKind::Import => "import",
         EntryKind::Copy => "copy",
         EntryKind::Points => "points",
+        EntryKind::Documents => "documents",
+        EntryKind::DocumentsWrite => "documents_write",
     }
 }
 
@@ -646,6 +794,8 @@ fn parse_entry_kind(text: &str) -> Option<EntryKind> {
         "import" => Some(EntryKind::Import),
         "copy" => Some(EntryKind::Copy),
         "points" => Some(EntryKind::Points),
+        "documents" => Some(EntryKind::Documents),
+        "documents_write" => Some(EntryKind::DocumentsWrite),
         _ => None,
     }
 }

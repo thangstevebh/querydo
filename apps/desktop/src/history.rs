@@ -1,18 +1,19 @@
 //! The query history of the app. Each statement run in a tab is recorded once its last result set
 //! reaches its end: read to the end, failed, cancelled, closed or capped. A result left open for
 //! more rows is recorded when it closes: the next statement, the idle limit, closing the tab or
-//! quitting. A read of points is recorded at its first answer: nothing closes one left open.
+//! quitting. A read of points or documents is recorded at its first answer: nothing closes one
+//! left open.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::{App, Global};
-use qd_core::{Database, Error, MapProblem};
+use qd_core::{CollectionName, Database, Error, MapProblem};
 use qd_engine::{Outcome, Run, RunState};
 use qd_store::{
-    ConnectionId, EntryKind, HistoryStore, NewEntry, PointsRead, SavedConnection, Status,
-    StoreError,
+    ConnectionId, DocumentsRead, DocumentsWrite, EntryKind, HistoryStore, NewEntry, PointsRead,
+    SavedConnection, Status, StoreError,
 };
 use rust_i18n::t;
 use tokio::runtime::Handle;
@@ -171,6 +172,12 @@ impl Recorder {
     /// The `UPDATE` statements of a save of edited cells: one entry each, with one `script_run`.
     /// The engine times the whole save, so each entry has its share of the time.
     pub fn saved(&self, statements: &[String], elapsed: Duration) {
+        let statements = statements.iter().map(|it| (it.clone(), 1));
+        self.each(EntryKind::Statement, statements.collect(), elapsed);
+    }
+
+    /// Each text with how many rows it is about.
+    fn each(&self, kind: EntryKind, statements: Vec<(String, u64)>, elapsed: Duration) {
         if statements.is_empty() {
             return;
         }
@@ -182,9 +189,8 @@ impl Recorder {
         let store = self.store.clone();
         let failure = self.failure.clone();
         let target = self.target.clone();
-        let statements = statements.to_vec();
         let task = self.runtime.spawn(async move {
-            for (ix, sql) in statements.into_iter().enumerate() {
+            for (ix, (sql, rows)) in statements.into_iter().enumerate() {
                 let entry = NewEntry {
                     connection_id: target.connection,
                     connection_name: target.name.clone(),
@@ -192,16 +198,31 @@ impl Recorder {
                     started_at: started_at + share * ix as u32,
                     duration: share,
                     status: Status::Ok,
-                    row_count: Some(1),
+                    row_count: Some(rows),
                     error: None,
                     sql,
                     script_run,
-                    kind: EntryKind::Statement,
+                    kind,
                 };
                 write(store.clone(), &failure, entry).await;
             }
         });
         self.keep(task);
+    }
+
+    /// The commands of a save of documents, each with how many it is about: one entry each, with
+    /// one `script_run`. The engine times the whole save, so each entry has its share of the time.
+    pub fn documents_saved(
+        &self,
+        name: &CollectionName,
+        commands: Vec<(String, u64)>,
+        elapsed: Duration,
+    ) {
+        let texts = commands.into_iter().map(|(command, documents)| {
+            let name = name.clone();
+            (DocumentsWrite { name, command }.text(), documents)
+        });
+        self.each(EntryKind::DocumentsWrite, texts.collect(), elapsed);
     }
 
     /// One entry for a whole CSV import: `text` is one comment line, `rows` the rows the table
@@ -249,9 +270,19 @@ impl Recorder {
     }
 
     /// A read of points about to be sent; its entry is written when it answers.
-    pub fn points(self, read: &PointsRead) -> PointsAsked {
-        PointsAsked {
-            text: Some(read.text()),
+    pub fn points(self, read: &PointsRead) -> ReadAsked {
+        self.asked(EntryKind::Points, read.text())
+    }
+
+    /// As [`Self::points`], of documents.
+    pub fn documents(self, read: &DocumentsRead) -> ReadAsked {
+        self.asked(EntryKind::Documents, read.text())
+    }
+
+    fn asked(self, kind: EntryKind, text: String) -> ReadAsked {
+        ReadAsked {
+            kind,
+            text: Some(text),
             recorder: self,
             started_at: SystemTime::now(),
             since: Instant::now(),
@@ -298,19 +329,20 @@ impl Recorder {
 }
 
 /// Dropped without its answer, the read was given up: its tab closed, or another took its place.
-pub struct PointsAsked {
+pub struct ReadAsked {
     recorder: Recorder,
+    kind: EntryKind,
     /// Taken once written.
     text: Option<String>,
     started_at: SystemTime,
     since: Instant,
 }
 
-impl PointsAsked {
+impl ReadAsked {
     /// `took` is the time the tab shows, when it has one of its own.
-    pub fn answered(mut self, points: Result<usize, &Error>, took: Option<Duration>) {
-        let (status, rows, error) = match points {
-            Ok(points) => (Status::Ok, Some(points as u64), None),
+    pub fn answered(mut self, came: Result<usize, &Error>, took: Option<Duration>) {
+        let (status, rows, error) = match came {
+            Ok(came) => (Status::Ok, Some(came as u64), None),
             Err(Error::Cancelled) => (Status::Cancelled, None, None),
             Err(error) if was_not_sent(error) => {
                 self.text = None;
@@ -333,7 +365,7 @@ impl PointsAsked {
         };
         let duration = took.unwrap_or_else(|| self.since.elapsed());
         self.recorder.whole(
-            EntryKind::Points,
+            self.kind,
             text,
             self.started_at,
             duration,
@@ -344,7 +376,7 @@ impl PointsAsked {
     }
 }
 
-impl Drop for PointsAsked {
+impl Drop for ReadAsked {
     fn drop(&mut self) {
         self.write(Status::Cancelled, None, None, None);
     }

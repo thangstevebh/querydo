@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthStr;
 /// column as wide as its widest value. Control characters show escaped so each row stays on
 /// one line, and a value cannot send escape sequences to the terminal. `rows` is called twice:
 /// once to measure, once to write. Returns `false` when `stop` asked to quit before the last row.
-pub fn write_table<'a, I: Iterator<Item = &'a Row>>(
+pub fn write_table<R: Borrow<Row>, I: Iterator<Item = R>>(
     out: &mut impl Write,
     columns: &[Column],
     rows: impl Fn() -> I,
@@ -24,7 +24,7 @@ pub fn write_table<'a, I: Iterator<Item = &'a Row>>(
         .collect();
     let mut right = vec![false; columns.len()];
     for row in rows() {
-        for (i, value) in row.iter().enumerate() {
+        for (i, value) in row.borrow().iter().enumerate() {
             right[i] |= is_number(value);
             widths[i] = widths[i].max(cell(value, null, &mut scratch).width());
         }
@@ -57,7 +57,7 @@ pub fn write_table<'a, I: Iterator<Item = &'a Row>>(
             return Ok(false);
         }
         line.clear();
-        for (i, value) in row.iter().enumerate() {
+        for (i, value) in row.borrow().iter().enumerate() {
             if i > 0 {
                 line.push('|');
             }

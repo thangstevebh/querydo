@@ -6,9 +6,9 @@
 #   mysql.*                   a server certificate with no name, like MySQL's own
 #   client.pem, client.key    a client certificate for the PostgreSQL user qd_cert
 #   sqlserver.*               an RSA server certificate for localhost and the service name
-#   qdrant.*                  a server certificate for localhost and the service name
+#   qdrant.*, mongodb.*       server certificates for localhost and the service name
 # A file that is missing is made again with the CA already here. Delete the folder to make a new
-# CA, then restart postgres, mysql, mariadb, sqlserver and qdrant.
+# CA, then restart postgres, mysql, mariadb, sqlserver, qdrant and mongodb.
 set -eu
 cd /certs
 
@@ -49,6 +49,9 @@ server='basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedK
 sign postgres "/CN=postgres" "${server}subjectAltName=DNS:localhost,DNS:postgres\n"
 sign mariadb "/CN=mariadb" "${server}subjectAltName=DNS:localhost,DNS:mariadb\n"
 sign qdrant "/CN=qdrant" "${server}subjectAltName=DNS:localhost,DNS:qdrant\n"
+# A replica set member shows its certificate as a client too, also when it connects to itself.
+sign mongodb "/CN=mongodb" \
+  'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:localhost,DNS:mongodb\n'
 sign mysql "/CN=MySQL_Server_8.4_Auto_Generated_Server_Certificate" "$server"
 sign client "/CN=qd_cert" 'basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n'
 # RSA, the key type of Microsoft's TLS guide for SQL Server on Linux.

@@ -488,6 +488,37 @@ async fn sqlite_new_rows_and_rows_to_delete(cx: &mut TestAppContext) {
     );
 }
 
+/// In the smallest window the buttons stay in sight under every format and message, and the fields
+/// scroll between them and the title.
+#[gpui_kit::test]
+async fn sqlite_it_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let url = sqlite_url("shop.sqlite");
+    build(&url, ORDERS);
+    let window = window_of(cx, "shop", &url, Setup::default()).await;
+    run(cx, window, "select * from orders order by id").await;
+    label_starting(cx, window, "edit-state", "main.orders · editable").await;
+    edit(cx, window, 1, 3, "not saved", "enter");
+    open_dialog(cx, window).await;
+    for format in [
+        "format-csv",
+        "format-tsv",
+        "format-json",
+        "format-jsonl",
+        "format-insert",
+    ] {
+        click(cx, window, format);
+        at_each_size(cx, window, |window, cx| {
+            assert_eq!(window.find(format).selected(), Some(true));
+            fits(
+                window,
+                "export-dialog",
+                &["export-subtitle", "export-dismiss", "export-confirm"],
+            );
+            scrolls(window, "export-fields", "format-csv", "export-unsaved", cx);
+        });
+    }
+}
+
 /// Double-clicks a cell, types `text` over what it held, then presses `key`.
 fn edit(
     cx: &mut TestAppContext,

@@ -8,6 +8,8 @@ mod confirm;
 mod conn;
 mod connect;
 mod copy;
+mod document_schema;
+mod documents;
 mod exit;
 mod export;
 mod files;
@@ -16,6 +18,7 @@ mod input;
 mod insert;
 mod output;
 mod points;
+mod reading;
 mod report;
 mod schema;
 mod signals;
@@ -60,6 +63,7 @@ fn main() {
             format,
         })),
         Some(cli::Command::Points(args)) => runtime.block_on(points::run(args)),
+        Some(cli::Command::Documents(args)) => runtime.block_on(documents::run(*args)),
         Some(cli::Command::Check(args)) => runtime.block_on(check::run(args)),
         Some(cli::Command::Mcp(_)) => unreachable!("it has a runtime of its own"),
         Some(cli::Command::Export(args)) => runtime.block_on(export::run(args)),

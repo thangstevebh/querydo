@@ -1,9 +1,9 @@
 //! Suggestions in the editor. Names come from the `Metadata` cache the schema tree reads; what is
 //! missing is read in the background. The menu is the app's own: the icons, the kind of each name
 //! and the line under the list are not in gpui-component's menu. The FILTER field of a collection
-//! has the same menu, with the words of Qdrant and the payload keys; where they go is
-//! `json_suggest`. So have the fields of a visual query that take SQL, with the boxes of the canvas
-//! in place of the server's names.
+//! has the same menu, with the words of Qdrant and the payload keys, whose places `json_suggest`
+//! knows, or with the keys of its documents, whose places their driver knows. So have the fields of
+//! a visual query that take SQL, with the boxes of the canvas in place of the server's names.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -17,8 +17,10 @@ use gpui_kit::component::input::{
     MovePageUp, MoveUp, Rope,
 };
 use gpui_kit::*;
-use qd_core::{ColumnInfo, DbKind, Error, NamespaceKind, RelationKind};
-use qd_engine::{Catalog, Load, Metadata};
+use qd_core::{
+    ColumnInfo, DbKind, DocumentColumn, Error, Name, NamesAt, NamespaceKind, RelationKind,
+};
+use qd_engine::{Catalog, DocumentTexts, Load, Metadata};
 use qd_sql::{
     Candidate, CandidateKind, Context as Expect, Offered, Place, QuoteReason, RANK_LIMIT,
     RelationRef,
@@ -44,6 +46,8 @@ pub enum ItemKind {
     /// A box of the canvas, by its short name: its columns come next.
     CanvasBox,
     Keyword,
+    /// Of a pipeline.
+    Stage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +90,8 @@ pub enum Status {
     Failed(Failure, Error),
     /// A collection no point of which is read yet: its keys come with them.
     KeysAfterRead,
+    /// As [`Status::KeysAfterRead`], of documents.
+    KeysAfterDocuments,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -431,6 +437,96 @@ pub fn find_in_filter(
     })
 }
 
+/// The texts of a tab of documents that have suggestions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DocumentPart {
+    Filter,
+    Pipeline,
+}
+
+/// What such a text is suggested.
+pub struct DocumentKeys {
+    pub part: DocumentPart,
+    pub texts: DocumentTexts,
+    /// Those a read of the tab found, with the line of each: `date · index`.
+    pub keys: Vec<(DocumentColumn, String)>,
+    /// Whether any document was read.
+    pub read: bool,
+}
+
+impl DocumentKeys {
+    fn at(self, text: &str, cursor: usize) -> Option<(NamesAt, Vec<Item>)> {
+        let (columns, notes): (Vec<DocumentColumn>, Vec<String>) = self.keys.into_iter().unzip();
+        let at = match self.part {
+            DocumentPart::Filter => self.texts.names_in_filter(text, cursor, &columns),
+            DocumentPart::Pipeline => self.texts.names_in_pipeline(text, cursor, &columns),
+        }?;
+        let items = at.names.iter().map(|it| {
+            let (label, kind, note) = match it.name {
+                Name::Key(at) => (columns[at].name(), ItemKind::Column, notes[at].clone()),
+                Name::Stage { name, does } => (name.to_owned(), ItemKind::Stage, does.to_owned()),
+            };
+            Item {
+                insert: it.text.clone(),
+                kind,
+                note,
+                detail: match it.text == label {
+                    true => String::new(),
+                    false => it.text.clone(),
+                },
+                label,
+            }
+        });
+        let items = items.collect();
+        Some((at, items))
+    }
+}
+
+/// What to offer at `cursor` of a text about documents.
+pub fn find_in_documents(text: &str, cursor: usize, known: DocumentKeys) -> Option<Found> {
+    let read = known.read;
+    let (at, items) = known.at(text, cursor)?;
+    let stages = items.iter().any(|item| item.kind == ItemKind::Stage);
+    // The name of every stage begins with a `$`.
+    let items = match at.typed.is_empty() || (stages && at.typed == "$") {
+        true => items,
+        false => ranked(&at.typed, items),
+    };
+    let status = match read || stages {
+        true => Status::Ready,
+        false => Status::KeysAfterDocuments,
+    };
+    Some(Found {
+        auto: !at.replace.is_empty() && !items.is_empty(),
+        replace: at.replace,
+        typed: at.typed,
+        complete: false,
+        keyword_place: false,
+        items,
+        status,
+        wants: Vec::new(),
+    })
+}
+
+/// The name of `item` as it goes in where the cursor is now.
+fn insert_in_documents(
+    text: &str,
+    cursor: usize,
+    known: DocumentKeys,
+    item: &Item,
+) -> Option<Insert> {
+    let (at, items) = known.at(text, cursor)?;
+    let same = |it: &Item| it.label == item.label && it.kind == item.kind;
+    let chosen = items.iter().position(same)?;
+    let chosen = at.names.into_iter().nth(chosen)?;
+    Some(Insert {
+        replace: at.replace,
+        more: item.kind == ItemKind::Stage && chosen.text != item.label,
+        text: chosen.text,
+        select: chosen.select,
+    })
+}
+
 fn key_item(key: FilterKey) -> Item {
     let quoted = key.written != key.name && key.written.starts_with('"');
     Item {
@@ -489,7 +585,7 @@ fn candidate_kind(kind: ItemKind) -> CandidateKind {
         ItemKind::Table | ItemKind::View | ItemKind::Namespace | ItemKind::CanvasBox => {
             CandidateKind::Relation
         }
-        ItemKind::Keyword => CandidateKind::Keyword,
+        ItemKind::Keyword | ItemKind::Stage => CandidateKind::Keyword,
     }
 }
 
@@ -847,6 +943,7 @@ pub fn status_text(status: &Status, name: &str, product: Option<&str>) -> Option
     let text = match status {
         Status::Ready => return None,
         Status::KeysAfterRead => (t!("suggest.keys_after_read").into_owned(), false),
+        Status::KeysAfterDocuments => (t!("suggest.keys_after_documents").into_owned(), false),
         Status::NotConnected => (
             t!(
                 "suggest.keywords_only",
@@ -914,6 +1011,9 @@ impl Menu {
 /// The keys known of the collection the field filters, and whether any point of it was read.
 pub type FilterKeys = Rc<dyn Fn(&App) -> (Vec<FilterKey>, bool)>;
 
+/// None until the database of the tab's connection is known.
+pub type DocumentKeysNow = Rc<dyn Fn(&App) -> Option<DocumentKeys>>;
+
 /// What stands before the text of a field of a canvas. The table is never read: it only makes
 /// what follows a condition.
 const CANVAS_PREFIX: &str = "select * from t where ";
@@ -931,16 +1031,17 @@ enum Source {
         boxes: Option<Arc<Vec<CanvasBox>>>,
     },
     Filter(FilterKeys),
+    Documents(DocumentKeysNow),
 }
 
 /// What a chosen item does to the editor's text.
 struct Insert {
     replace: Range<usize>,
     text: String,
-    /// The caret, from the start of `replace`.
-    caret: usize,
+    /// What is selected then, from the start of `replace`: nothing for the caret alone.
+    select: Range<usize>,
     /// What goes on from there is suggested where the caret lands: the payload keys, the columns
-    /// of a box.
+    /// of a box, the keys a stage takes.
     more: bool,
 }
 
@@ -1022,6 +1123,15 @@ impl Suggest {
         Self::with(editor, Source::Filter(keys), cx)
     }
 
+    /// The suggestions of a text about documents: the FILTER field, the stages of Pipeline.
+    pub fn of_documents(
+        editor: Entity<EditorState>,
+        keys: DocumentKeysNow,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with(editor, Source::Documents(keys), cx)
+    }
+
     fn with(editor: Entity<EditorState>, source: Source, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![
             cx.subscribe(&editor, |this, _, event: &InputEvent, cx| match event {
@@ -1036,7 +1146,7 @@ impl Suggest {
                     let start = edit.start_byte.min(end);
                     let put = text.slice(start..end);
                     // A quote typed comes with the one that closes it.
-                    put.chars().nth(1).is_some() && put != "\"\""
+                    put.chars().nth(1).is_some() && put != "\"\"" && put != "''"
                 });
             }),
             cx.observe(&editor, |this, _, cx| this.moved(cx)),
@@ -1123,7 +1233,7 @@ impl Suggest {
     fn prefix(&self) -> &str {
         match &self.source {
             Source::Sql { prefix, .. } => prefix,
-            Source::Filter(_) => "",
+            Source::Filter(_) | Source::Documents(_) => "",
         }
     }
 
@@ -1247,8 +1357,9 @@ impl Suggest {
                     _ => ("", 0),
                 };
                 let text = format!("{}{add}", item.insert);
+                let caret = text.len() + over;
                 Insert {
-                    caret: text.len() + over,
+                    select: caret..caret,
                     more: on_box && text.ends_with('.'),
                     text,
                     replace: self.in_editor(replace),
@@ -1260,14 +1371,24 @@ impl Suggest {
                 };
                 insert
             }
+            Source::Documents(keys) => {
+                let insert =
+                    keys(cx).and_then(|known| insert_in_documents(&text, cursor, known, &item));
+                let Some(insert) = insert else {
+                    return false;
+                };
+                insert
+            }
         };
-        let caret = insert.replace.start + insert.caret;
+        let start = insert.replace.start;
+        let select = start + insert.select.start..start + insert.select.end;
+        let caret = select.end;
         let editor = self.editor.clone();
         editor.update(cx, |editor, cx| {
             editor.set_selected_range(insert.replace, cx);
             editor.replace(insert.text, window, cx);
-            if editor.cursor() != caret {
-                editor.set_selected_range(caret..caret, cx);
+            if editor.cursor() != caret || !select.is_empty() {
+                editor.set_selected_range(select, cx);
             }
         });
         self.skip_at = Some(caret);
@@ -1280,7 +1401,7 @@ impl Suggest {
     fn metadata(&self, cx: &App) -> Option<Metadata> {
         match &self.source {
             Source::Sql { connection, .. } => connection.and_then(|id| Catalogs::get(id, cx)),
-            Source::Filter(_) => None,
+            Source::Filter(_) | Source::Documents(_) => None,
         }
     }
 
@@ -1301,10 +1422,16 @@ impl Suggest {
         }
         let text = editor.text();
         let before = char_before(text, cursor);
-        // In JSON the quote opens the menu, and a key may hold any character.
-        let json = matches!(self.source, Source::Filter(_));
+        // In a filter the quote opens the menu, and a quoted key may hold any character.
+        let json = !matches!(self.source, Source::Sql { .. });
         let word = before.is_some_and(|c| {
-            c.is_alphanumeric() || matches!(c, '_' | '$' | '.') || (json && c == '"')
+            c.is_alphanumeric()
+                || matches!(c, '_' | '$' | '.')
+                || match self.source {
+                    Source::Sql { .. } => false,
+                    Source::Filter(_) => c == '"',
+                    Source::Documents(_) => matches!(c, '"' | '\''),
+                }
         });
         if self.menu.is_some() || self.explicit {
             if !json
@@ -1345,6 +1472,13 @@ impl Suggest {
             Source::Filter(keys) => {
                 let started = Instant::now();
                 let found = find_in_filter(&editor.value(), editor.cursor(), || (keys.clone())(cx));
+                self.show(found, started.elapsed(), None, None, cx);
+                return;
+            }
+            Source::Documents(keys) => {
+                let started = Instant::now();
+                let (text, cursor) = (editor.value(), editor.cursor());
+                let found = keys(cx).and_then(|known| find_in_documents(&text, cursor, known));
                 self.show(found, started.elapsed(), None, None, cx);
                 return;
             }
@@ -1504,9 +1638,10 @@ fn insert_in_filter(text: &str, cursor: usize, item: &Item) -> Option<Insert> {
         text.push_str(shape.text);
         (back, more) = (shape.back, shape.keys);
     }
+    let caret = text.len() - back;
     Some(Insert {
         replace: at.whole,
-        caret: text.len() - back,
+        select: caret..caret,
         text,
         more,
     })
@@ -1623,6 +1758,7 @@ pub fn menu(
                         ItemKind::Table | ItemKind::CanvasBox => Some(IconName::Table2),
                         ItemKind::View => Some(IconName::Eye),
                         ItemKind::Namespace => Some(IconName::Layers),
+                        ItemKind::Stage => Some(IconName::StepForward),
                         ItemKind::Keyword => None,
                     };
                     let label: SharedString = item.label.clone().into();

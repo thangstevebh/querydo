@@ -308,14 +308,16 @@ kind = \"postgres\"
     assert_eq!(
         skipped,
         [
-            "line 3: connection `sales`: kind `oracle` is not supported by this qd",
+            "line 3: connection `sales`: kind `oracle` is not supported by this version",
             "line 13: connection `OK`: an earlier connection has this name",
             "line 18: connection `no-id`: `id` is missing",
         ]
     );
     let error = store.find("sales").unwrap_err().to_string();
     assert!(
-        error.ends_with("line 3: connection `sales`: kind `oracle` is not supported by this qd"),
+        error.ends_with(
+            "line 3: connection `sales`: kind `oracle` is not supported by this version"
+        ),
         "{error}"
     );
     assert!(matches!(
@@ -670,7 +672,7 @@ fn sql_server_connections_are_kept_as_sqlserver() {
     assert!(listing.connections.is_empty());
     let skipped = listing.skipped[0].to_string();
     assert!(
-        skipped.ends_with("connection `orders`: kind `mssql` is not supported by this qd"),
+        skipped.ends_with("connection `orders`: kind `mssql` is not supported by this version"),
         "{skipped}"
     );
 }
@@ -1125,7 +1127,7 @@ product = \"mariadb\"
     assert_eq!(
         skipped,
         [
-            "line 3: connection `tidb`: product `tidb` is not supported by this qd",
+            "line 3: connection `tidb`: product `tidb` is not supported by this version",
             "line 9: connection `number`: `product` must be text",
         ]
     );

@@ -227,7 +227,7 @@ fn import_entries(cx: &mut TestAppContext) -> Vec<Entry> {
     let store = cx.update(|cx| cx.global::<History>().store().unwrap());
     store
         .search(&HistoryQuery {
-            kind: Some(EntryKind::Import),
+            kinds: vec![EntryKind::Import],
             ..HistoryQuery::default()
         })
         .unwrap()
@@ -641,6 +641,62 @@ async fn sqlite_what_stops_import_before_it_runs(cx: &mut TestAppContext) {
         import_entries(cx).is_empty(),
         "nothing ran, nothing recorded"
     );
+}
+
+/// In the smallest window the buttons stay in sight in the preview and after a refused row, and
+/// what is between them and the title scrolls.
+#[gpui_kit::test]
+async fn sqlite_it_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let url = shop();
+    let saved = store(&[("shop", &url)]);
+    let window = window_on(cx, &saved).await;
+    show_table(cx, window, "shop", None, "orders").await;
+    let lines: String = (2..40).map(|id| format!("{id},paid,x\n")).collect();
+    let file = csv(
+        "bad.csv",
+        format!("id,status,other\n{lines}40,,x\n").as_bytes(),
+    );
+    open_import(cx, window, "orders", 0, &file).await;
+    act(cx, window, |window, _| {
+        assert!(shows(window, "import-columns-note"));
+        assert!(!disabled(window, "import-confirm"));
+    });
+    at_each_size(cx, window, |window, cx| {
+        fits(
+            window,
+            "import-dialog",
+            &[
+                "import-title",
+                "import-subtitle",
+                "import-dismiss",
+                "import-confirm",
+            ],
+        );
+        scrolls(
+            window,
+            "import-fields",
+            "import-file",
+            "import-columns-note",
+            cx,
+        );
+    });
+
+    act(cx, window, |window, cx| window.click("import-confirm", cx));
+    label_starting(cx, window, "import-failed", "Import stopped").await;
+    at_each_size(cx, window, |window, cx| {
+        fits(
+            window,
+            "import-dialog",
+            &["import-copy-error", "import-back", "import-close"],
+        );
+        scrolls(
+            window,
+            "import-fields",
+            "import-failed",
+            ("import-error", 3usize),
+            cx,
+        );
+    });
 }
 
 #[gpui_kit::test]

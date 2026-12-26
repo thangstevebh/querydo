@@ -1207,3 +1207,112 @@ async fn qdrant_through_ssh_saves_and_lists_its_collections(cx: &mut TestAppCont
         "{below:?}"
     );
 }
+
+fn fill_documents(window: &mut Window, host: &str, port: u16, password: &str, cx: &mut App) {
+    page(window, "page-general", cx);
+    pick_type(window, "type-mongodb", cx);
+    fill(window, "field-name", "documents", cx);
+    fill(window, "field-host", host, cx);
+    fill(window, "field-port", &port.to_string(), cx);
+    fill(window, "field-user", "qd", cx);
+    fill(window, "field-password", password, cx);
+}
+
+/// What MongoDB answers a connection without TLS, a wrong password and a login database that does
+/// not have the user, and the button that puts it right.
+#[gpui_kit::test]
+async fn mongodb_failures_say_what_to_change(cx: &mut TestAppContext) {
+    let window = open(cx, &store(&[]));
+    let ca = ca_file().display().to_string();
+    act(cx, window, |window, cx| {
+        window.press(&common::key("cmd-n"), cx);
+        fill_documents(window, "localhost", 57017, PASSWORD, cx);
+        assert_eq!(label(window, "page-tls"), "TLS, Off");
+        window.click("test-connection", cx);
+    });
+    assert_eq!(
+        failure(cx, window).await,
+        (
+            "Could not connect: the server closed the connection. It may need TLS.".to_owned(),
+            None
+        )
+    );
+    act(cx, window, |window, cx| {
+        assert_eq!(fix_label(window).as_deref(), Some("Open TLS Tab"));
+        window.click("fix-error", cx);
+        window.render_frame(cx);
+        choose_mode(window, 3, cx);
+        fill(window, "field-ca-file", &ca, cx);
+        window.click("test-connection", cx);
+    });
+    let text = message_starting(cx, window, "Connected to MongoDB 9.").await;
+    assert!(
+        text.ends_with(" ms. TLS 1.3, certificate verified."),
+        "{text}"
+    );
+
+    for (password, login_database) in [("wrong", ""), (PASSWORD, "qd_test")] {
+        act(cx, window, |window, cx| {
+            page(window, "page-general", cx);
+            fill(window, "field-password", password, cx);
+            fill(window, "field-login-database", login_database, cx);
+            window.click("test-connection", cx);
+        });
+        let other = if login_database.is_empty() {
+            "admin"
+        } else {
+            login_database
+        };
+        assert_eq!(
+            failure(cx, window).await,
+            (
+                format!(
+                    "Could not connect: the server did not accept this user and password. The \
+                     user may have been created in a database other than {other}."
+                ),
+                None
+            )
+        );
+        act(cx, window, |window, _| {
+            assert_eq!(fix_label(window).as_deref(), Some("Edit Login Database"));
+        });
+    }
+}
+
+/// The password, the certificate and SSH together: saved, then the databases and a collection of
+/// the server list through the tunnel, to the address the replica set gives inside.
+#[gpui_kit::test]
+async fn mongodb_through_ssh_saves_and_lists_its_databases(cx: &mut TestAppContext) {
+    let saved = store(&[]);
+    let window = open_with_known_hosts(cx, &saved, trusting());
+    act(cx, window, |window, cx| {
+        window.press(&common::key("cmd-n"), cx);
+        fill_documents(window, "mongodb", 27017, PASSWORD, cx);
+        fill_ssh(window, "qd", Login::Password(PASSWORD), cx);
+        page(window, "page-tls", cx);
+        assert_eq!(label(window, "page-tls"), "TLS, Verify CA and host name");
+        fill(
+            window,
+            "field-ca-file",
+            &ca_file().display().to_string(),
+            cx,
+        );
+        window.click("save", cx);
+    });
+    dialog_closed(cx, window).await;
+    let list = saved.list();
+    let id = list[0].id;
+    assert_eq!(list[0].config.kind, qd_core::Database::MongoDb);
+    assert_eq!(accounts(&saved), [id.password_account(), id.ssh_account()]);
+
+    first_row(cx, window).await;
+    act(cx, window, |window, cx| {
+        window.click(("tree-toggle", 0_usize), cx);
+        window.render_frame(cx);
+    });
+    // The server always has these, after whatever else it holds.
+    settle(cx, window, "the databases", |window, cx| {
+        node_names(window, cx).ends_with(&["admin", "config", "local"].map(str::to_owned))
+    })
+    .await;
+}

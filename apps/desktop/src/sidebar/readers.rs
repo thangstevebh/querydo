@@ -1,0 +1,378 @@
+//! The connection the tree reads a database without SQL over: one for the tree, apart from those of
+//! the tabs. It opens the first time a node needs it; each part is read when its node opens.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui_kit::*;
+use qd_core::{CollectionInfo, CollectionName, DocumentCollection, DocumentIndex, Error};
+use qd_engine::{DocumentsHandle, Load, PointsHandle};
+use qd_store::{CollectionPage, ConnectionId, DocumentsPage, SavedConnection};
+use rust_i18n::t;
+
+use super::{Sidebar, SidebarEvent};
+use crate::bridge::EngineBridge;
+use crate::connect::{self, Reader};
+use crate::tree::{Collections, Databases, NodeKey, Phase, Want};
+
+pub(super) struct ReadTree {
+    pub phase: Phase,
+    /// Of a database that keeps points.
+    pub collections: Collections,
+    /// Of one that keeps documents.
+    pub databases: Databases,
+    /// The database the settings name opens after the first read of their names.
+    open_default: bool,
+    reader: Option<Reader>,
+    connecting: Option<Task<()>>,
+    reading: HashMap<Want, Task<()>>,
+}
+
+impl Default for ReadTree {
+    fn default() -> Self {
+        Self {
+            phase: Phase::Closed,
+            collections: Collections::default(),
+            databases: Databases::default(),
+            open_default: true,
+            reader: None,
+            connecting: None,
+            reading: HashMap::new(),
+        }
+    }
+}
+
+impl ReadTree {
+    pub fn is_connected(&self) -> bool {
+        self.reader.is_some()
+    }
+}
+
+impl Sidebar {
+    /// Whether a query can run there; an unknown connection may.
+    pub(crate) fn takes_sql(&self, id: ConnectionId) -> bool {
+        self.connection(id)
+            .is_none_or(|saved| saved.config.kind.sql().is_some())
+    }
+
+    /// Reads a part an open node shows, connecting first when needed. The wants of a tree still
+    /// connecting come again once it is open.
+    pub(super) fn want_read(&mut self, id: ConnectionId, want: Want, cx: &mut Context<Self>) {
+        let Some(saved) = self.connection(id).cloned() else {
+            return;
+        };
+        let tree = self.readers.entry(id).or_default();
+        match (&tree.phase, &tree.reader) {
+            (Phase::Connecting | Phase::Failed(_), _) => {}
+            (Phase::Open | Phase::Closed, Some(reader)) => {
+                tree.reading
+                    .entry(want.clone())
+                    .or_insert_with(|| read(id, want, reader.clone(), cx));
+            }
+            (Phase::Open | Phase::Closed, None) => {
+                tree.phase = Phase::Connecting;
+                tree.connecting = Some(open(saved, cx));
+            }
+        }
+    }
+
+    fn reader_connected(
+        &mut self,
+        id: ConnectionId,
+        result: Result<Reader, SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tree) = self.readers.get_mut(&id) else {
+            return;
+        };
+        tree.connecting = None;
+        match result {
+            Ok(reader) => {
+                tree.phase = Phase::Open;
+                tree.reader = Some(reader);
+            }
+            Err(reason) => {
+                let text = t!("connection.not_connected", reason = reason);
+                tree.phase = Phase::Failed(text.as_ref().into());
+            }
+        }
+        self.rebuild(cx);
+    }
+
+    fn part_read(&mut self, id: ConnectionId, want: Want, part: Part, cx: &mut Context<Self>) {
+        let Some(tree) = self.readers.get_mut(&id) else {
+            return;
+        };
+        if part.lost() {
+            // The next read opens a new one: the driver opens its own again, but not SSH.
+            tree.phase = Phase::Closed;
+            tree.reading.clear();
+            connect::close_readers(tree.reader.take(), cx);
+        }
+        tree.reading.remove(&want);
+        match part {
+            Part::Collections(names) => tree.collections.names = loaded(names),
+            Part::Collection(name, info) => {
+                tree.collections
+                    .infos
+                    .insert(name.to_string(), loaded(info));
+            }
+            Part::Databases(names) => {
+                tree.databases.names = loaded(names);
+                self.open_named_database(id);
+            }
+            Part::DocumentCollections(database, collections) => {
+                let collections = loaded(collections);
+                tree.databases
+                    .collections
+                    .insert(database.to_string(), collections);
+            }
+            Part::DocumentIndexes(name, indexes) => {
+                tree.databases.indexes.insert(name, loaded(indexes));
+            }
+        }
+        self.rebuild(cx);
+    }
+
+    fn open_named_database(&mut self, id: ConnectionId) {
+        let named = self
+            .connection(id)
+            .and_then(|saved| saved.config.database.as_deref().map(Into::into));
+        if let Some(tree) = self.readers.get_mut(&id)
+            && tree.databases.names.loaded().is_some()
+            && std::mem::take(&mut tree.open_default)
+            && let Some(name) = named
+        {
+            self.open.insert(NodeKey::Database(id, name));
+        }
+    }
+
+    /// Refresh and Retry: what was read goes, and is read again as far as it shows. A
+    /// connection that failed to open tries again.
+    pub(super) fn refresh_read(&mut self, id: ConnectionId, key: &NodeKey, cx: &mut Context<Self>) {
+        if let Some(tree) = self.readers.get_mut(&id) {
+            if let Some(name) = key.collection() {
+                tree.reading.remove(&Want::Collection(name.clone()));
+                tree.collections.infos.remove(&**name);
+            } else if let Some((database, name)) = key.documents() {
+                let want = Want::DocumentIndexes(database.clone(), name.clone());
+                tree.reading.remove(&want);
+                let name = CollectionName::new(&**database, &**name);
+                tree.databases.indexes.remove(&name);
+            } else if let Some(name) = key.database() {
+                tree.reading.retain(|want, _| match want {
+                    Want::DocumentCollections(database) | Want::DocumentIndexes(database, _) => {
+                        database != name
+                    }
+                    _ => true,
+                });
+                tree.databases.forget(name);
+            } else {
+                tree.reading.clear();
+                tree.collections = Collections::default();
+                tree.databases = Databases::default();
+            }
+            if matches!(tree.phase, Phase::Failed(_)) {
+                tree.phase = Phase::Closed;
+            }
+        }
+        self.rebuild(cx);
+    }
+
+    /// The branch opens again after its connection failed: it is tried again.
+    pub(super) fn retry_reader(&mut self, id: ConnectionId) {
+        if let Some(tree) = self.readers.get_mut(&id)
+            && matches!(tree.phase, Phase::Failed(_))
+        {
+            tree.phase = Phase::Closed;
+        }
+    }
+
+    /// Those of the connections `gone` names close.
+    pub(super) fn drop_readers(&mut self, gone: impl Fn(ConnectionId) -> bool, cx: &App) {
+        let gone = self.readers.extract_if(|id, _| gone(*id));
+        connect::close_readers(gone.filter_map(|(_, tree)| tree.reader), cx);
+    }
+
+    /// On quit, for the window to close them with the sessions.
+    pub fn take_readers(&mut self) -> Vec<Reader> {
+        self.readers
+            .drain()
+            .filter_map(|(_, tree)| tree.reader)
+            .collect()
+    }
+
+    /// The collections of a database as a tab just read them. The tree takes them where it shows
+    /// those it read earlier.
+    pub fn collections_read(
+        &mut self,
+        id: ConnectionId,
+        database: &str,
+        collections: Vec<DocumentCollection>,
+        cx: &mut Context<Self>,
+    ) {
+        let tree = self.readers.get_mut(&id);
+        let known = tree.and_then(|tree| tree.databases.collections.get_mut(database));
+        if let Some(known) = known.filter(|known| known.loaded().is_some()) {
+            *known = Load::Loaded(Arc::new(collections));
+            self.rebuild(cx);
+        }
+    }
+
+    /// The tree read the collections of the database, and this one is not there.
+    pub fn lacks_collection(&self, id: ConnectionId, name: &CollectionName) -> bool {
+        let tree = self.readers.get(&id);
+        let known = tree.and_then(|tree| tree.databases.collections.get(&name.database));
+        known.and_then(Load::loaded).is_some_and(|known| {
+            let mut known = known.iter();
+            // Those the server keeps for itself are not in its list.
+            !name.collection.starts_with("system.")
+                && !known.any(|collection| collection.name == name.collection)
+        })
+    }
+
+    /// The tab of the collection of documents `key` is.
+    pub(super) fn open_documents(
+        &mut self,
+        key: &NodeKey,
+        page: DocumentsPage,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((saved, name)) = self.documents_of(key) {
+            cx.emit(SidebarEvent::OpenDocuments(saved, name, page));
+        }
+    }
+
+    pub(super) fn export_collection(&mut self, key: &NodeKey, cx: &mut Context<Self>) {
+        if let Some((saved, name)) = self.documents_of(key) {
+            cx.emit(SidebarEvent::ExportCollection(saved, name));
+        }
+    }
+
+    fn documents_of(&self, key: &NodeKey) -> Option<(SavedConnection, CollectionName)> {
+        let NodeKey::Documents(_, database, name) = key else {
+            return None;
+        };
+        let saved = self.saved_of(key)?.clone();
+        Some((saved, CollectionName::new(database.as_ref(), name.as_ref())))
+    }
+
+    /// Double-click and `Enter` on a collection, and Open Collection and Open Properties of its
+    /// menu.
+    pub(super) fn open_collection(
+        &mut self,
+        key: &NodeKey,
+        page: CollectionPage,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(name), Some(saved)) = (key.collection(), self.saved_of(key)) {
+            cx.emit(SidebarEvent::OpenCollection(
+                saved.clone(),
+                name.to_string(),
+                page,
+            ));
+        }
+    }
+}
+
+/// A part of the tree as the server answered it.
+enum Part {
+    Collections(Result<Vec<String>, Error>),
+    Collection(Arc<str>, Result<CollectionInfo, Error>),
+    Databases(Result<Vec<String>, Error>),
+    DocumentCollections(Arc<str>, Result<Vec<DocumentCollection>, Error>),
+    DocumentIndexes(CollectionName, Result<Vec<DocumentIndex>, Error>),
+}
+
+impl Part {
+    /// Of a read that never came back.
+    fn failed(want: &Want, error: Error) -> Option<Self> {
+        Some(match want {
+            Want::Collections => Self::Collections(Err(error)),
+            Want::Collection(name) => Self::Collection(name.clone(), Err(error)),
+            Want::Databases => Self::Databases(Err(error)),
+            Want::DocumentCollections(name) => Self::DocumentCollections(name.clone(), Err(error)),
+            Want::DocumentIndexes(database, name) => {
+                Self::DocumentIndexes(CollectionName::new(&**database, &**name), Err(error))
+            }
+            _ => return None,
+        })
+    }
+
+    fn lost(&self) -> bool {
+        let error = match self {
+            Self::Collections(read) | Self::Databases(read) => read.as_ref().err(),
+            Self::Collection(_, read) => read.as_ref().err(),
+            Self::DocumentCollections(_, read) => read.as_ref().err(),
+            Self::DocumentIndexes(_, read) => read.as_ref().err(),
+        };
+        error.is_some_and(connect::is_lost)
+    }
+}
+
+fn loaded<T>(answer: Result<T, Error>) -> Load<T> {
+    match answer {
+        Ok(value) => Load::Loaded(Arc::new(value)),
+        Err(error) => Load::Failed(error),
+    }
+}
+
+fn open(saved: SavedConnection, cx: &mut Context<Sidebar>) -> Task<()> {
+    let id = saved.id;
+    let opening = connect::open_reader(&saved, cx);
+    cx.spawn(async move |this, cx| {
+        let result = opening.await;
+        let result = result
+            .map(|(reader, _)| reader)
+            .map_err(|failure| failure.reason);
+        let _ = this.update(cx, |this, cx| this.reader_connected(id, result, cx));
+    })
+}
+
+async fn read_points(want: Want, points: PointsHandle) -> Option<Part> {
+    Some(match want {
+        Want::Collections => Part::Collections(points.collections().await),
+        Want::Collection(name) => {
+            let info = points.collection(&name).await;
+            Part::Collection(name, info)
+        }
+        _ => return None,
+    })
+}
+
+async fn read_documents(want: Want, documents: DocumentsHandle) -> Option<Part> {
+    Some(match want {
+        Want::Databases => Part::Databases(documents.databases().await),
+        Want::DocumentCollections(database) => {
+            let collections = documents.collections(&database).await;
+            Part::DocumentCollections(database, collections)
+        }
+        Want::DocumentIndexes(database, name) => {
+            let name = CollectionName::new(&*database, &*name);
+            let indexes = documents.indexes(&name).await;
+            Part::DocumentIndexes(name, indexes)
+        }
+        _ => return None,
+    })
+}
+
+fn read(id: ConnectionId, want: Want, reader: Reader, cx: &mut Context<Sidebar>) -> Task<()> {
+    let asked = want.clone();
+    let reading = cx.global::<EngineBridge>().spawn(async move {
+        match reader {
+            Reader::Points(points) => read_points(asked, points).await,
+            Reader::Documents(documents) => read_documents(asked, documents).await,
+        }
+    });
+    cx.spawn(async move |this, cx| {
+        let part = reading.await.unwrap_or_else(|_| {
+            let stopped = Error::ConnectionLost {
+                message: t!("connection.engine_stopped").into_owned(),
+            };
+            Part::failed(&want, stopped)
+        });
+        if let Some(part) = part {
+            let _ = this.update(cx, |this, cx| this.part_read(id, want, part, cx));
+        }
+    })
+}

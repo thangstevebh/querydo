@@ -32,7 +32,7 @@ fn format_input(
     conn: Option<&str>,
 ) -> Result<Exit, Failure> {
     let kind = dialect_of(dialect, url, conn)?;
-    let input = input::read_sql(
+    let input = input::read_text(
         None,
         file,
         io::stdin().is_terminal(),

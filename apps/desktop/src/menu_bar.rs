@@ -33,6 +33,8 @@ pub struct Shown {
     pub value_panel_open: bool,
     /// The tab is a file: Save to File… is Save As….
     pub file: bool,
+    /// Pipeline of a tab is in front: Run Script is Run to Stage.
+    pub to_stage: bool,
     /// The rows Delete Row acts on are all marked to delete: it is Restore Row.
     pub restore_row: bool,
     pub manual_commit: bool,
@@ -286,7 +288,14 @@ pub fn lists(shown: &Shown, system: System) -> Vec<List> {
         "menu_bar.query",
         vec![
             item("menu_bar.run", &RunStatement),
-            item("menu_bar.run_script", &RunScript),
+            item(
+                &pick(
+                    shown.to_stage,
+                    "pipeline.run_to_stage",
+                    "menu_bar.run_script",
+                ),
+                &RunScript,
+            ),
             item("menu_bar.cancel", &CancelRun),
             Line::Rule,
             item("menu_bar.show_suggestions", &ShowSuggestions),

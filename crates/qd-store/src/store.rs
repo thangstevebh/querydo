@@ -8,17 +8,22 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use qd_core::{ConnectionConfig, DbKind, Login, ServerInfo, SshRoute, check_ssh_alias};
+use qd_core::{
+    CollectionName, ConnectionConfig, Database, DbKind, Login, ServerInfo, SshRoute,
+    check_ssh_alias,
+};
 use secrecy::SecretString;
 use uuid::Uuid;
 
 use crate::StoreError;
 use crate::environment::{Environment, EnvironmentId, NotCopiedInto, Safety, check_environment};
 use crate::file::{
-    self, Entry, EnvironmentEntry, FileError, FolderEntry, Parsed, Skipped, has_tls, offered,
+    self, Entry, EnvironmentEntry, FileError, FolderEntry, Parsed, Skipped, check_servers, has_tls,
+    offered,
 };
 use crate::folder::{self, ConnectionFolder, FolderChoice, FolderId, FolderRemoval};
 use crate::keychain::Keychain;
+use crate::links::{Link, LinkedKey};
 use crate::name::{check_name, copy_name, same_name};
 use crate::old_name::{OLD_NAME, WithOldSecrets, folder_in};
 use crate::private::{create_dir, write_file};
@@ -150,6 +155,8 @@ pub struct SavedConnection {
     pub read_only: bool,
     /// `None` at the top, also when the file names a folder it does not have.
     pub folder: Option<FolderId>,
+    /// Always empty but for MongoDB; [`ConnectionStore::set_link`] changes them.
+    pub links: Vec<Link>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -326,6 +333,7 @@ pub struct EnvironmentRemoval {
 pub struct ConnectionStore {
     dir: PathBuf,
     secrets: Arc<dyn SecretStore>,
+    left_out: Option<Database>,
 }
 
 impl ConnectionStore {
@@ -355,7 +363,16 @@ impl ConnectionStore {
         Self {
             dir: dir.into(),
             secrets,
+            left_out: None,
         }
+    }
+
+    /// For a shell that has nothing to show of `kind`: its connections are listed among the
+    /// skipped ones and stay in the file as they are, and none is saved.
+    #[must_use]
+    pub fn without(mut self, kind: Database) -> Self {
+        self.left_out = Some(kind);
+        self
     }
 
     pub fn path(&self) -> PathBuf {
@@ -432,7 +449,7 @@ impl ConnectionStore {
         prompt: Prompt,
     ) -> Result<SavedConnection, StoreError> {
         check_name(name)?;
-        let mut config = checked(config)?;
+        let mut config = self.checked(config)?;
         config.read_only = options.read_only;
         let _lock = self.lock()?;
         let mut parsed = self.read()?;
@@ -459,6 +476,7 @@ impl ConnectionStore {
             environment: options.environment,
             read_only: options.read_only,
             folder,
+            links: Vec::new(),
         };
         parsed.add(&saved);
         let secrets = [password, ssh_secret, ssh_jump_secret];
@@ -481,7 +499,10 @@ impl ConnectionStore {
         if let Some(new_name) = update.name {
             check_name(new_name)?;
         }
-        let config = update.config.map(checked).transpose()?;
+        let config = update
+            .config
+            .map(|config| self.checked(config))
+            .transpose()?;
         let lock = self.lock()?;
         let mut parsed = self.read()?;
         let Some(index) = parsed.position(name) else {
@@ -522,6 +543,9 @@ impl ConnectionStore {
         }
         if saved.config.kind != DbKind::MySql {
             saved.product = None;
+        }
+        if saved.config.kind != Database::MongoDb {
+            saved.links.clear();
         }
         if let Some(environment) = update.environment {
             saved.environment = environment;
@@ -772,6 +796,17 @@ impl ConnectionStore {
         self.change(|parsed| parsed.move_connections(moves))
     }
 
+    /// Says that the value at `key` is the `_id` of a document in `to`; `None` forgets it. Gives
+    /// the connection as it is afterwards.
+    pub fn set_link(
+        &self,
+        id: ConnectionId,
+        key: &LinkedKey,
+        to: Option<&CollectionName>,
+    ) -> Result<SavedConnection, StoreError> {
+        self.change(|parsed| parsed.set_link(id, key, to))
+    }
+
     /// Reads the file, changes it and writes it back under the lock; an error writes nothing.
     fn change<T>(
         &self,
@@ -875,7 +910,7 @@ impl ConnectionStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             Err(source) => return Err(StoreError::Io { path, source }),
         };
-        file::parse(&text).map_err(|error| match error {
+        file::parse(&text, self.left_out).map_err(|error| match error {
             FileError::Invalid {
                 line,
                 column,
@@ -918,6 +953,13 @@ impl ConnectionStore {
                 Err(TryLockError::Error(source)) => return Err(StoreError::Io { path, source }),
             }
         }
+    }
+
+    fn checked(&self, config: &ConnectionConfig) -> Result<ConnectionConfig, StoreError> {
+        if self.left_out == Some(config.kind) {
+            return Err(StoreError::NotSaved(config.kind));
+        }
+        checked(config)
     }
 
     /// A reader without the lock sees the old file or the new one, never half of one.
@@ -966,6 +1008,7 @@ fn checked(config: &ConnectionConfig) -> Result<ConnectionConfig, StoreError> {
     }
     offered(config.kind, &config.tls)?;
     let reach = config.kind.reach();
+    check_servers(config)?;
     if config.user.is_some() && reach.login == Login::ApiKey {
         return Err(StoreError::NoUserName(config.kind));
     }
@@ -974,6 +1017,9 @@ fn checked(config: &ConnectionConfig) -> Result<ConnectionConfig, StoreError> {
     }
     let mut config = config.clone();
     config.tls.server_name = None;
+    if !config.set.more.is_empty() {
+        config.host.get_or_insert_with(|| "localhost".to_owned());
+    }
     if config.kind == DbKind::Sqlite
         && let Some(path) = &config.path
         && path.is_relative()

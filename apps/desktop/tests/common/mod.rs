@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 use qd_core::ConnectionConfig;
 use qd_desktop::bridge::EngineBridge;
+use qd_desktop::menu_row::InWindow;
 use qd_desktop::sidebar::Connections;
 use qd_desktop::tree::{Line, NodeKey, Row};
 use qd_desktop::window::MainWindow;
@@ -280,6 +281,85 @@ pub fn act(
         f(window, cx)
     })
     .unwrap();
+}
+
+/// One update in the smallest window the app allows, in a usual one and in a tall one, each
+/// without the menu row of Linux and with it.
+pub fn at_each_size(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    mut f: impl FnMut(&mut Window, &mut App),
+) {
+    for row in [false, true] {
+        for (width, height) in [(720., 420.), (1200., 760.), (1600., 1200.)] {
+            cx.update(|cx| cx.set_global(InWindow(row)));
+            cx.simulate_window_resize(window, size(px(width), px(height)));
+            act(cx, window, &mut f);
+        }
+    }
+    cx.update(|cx| cx.set_global(InWindow(false)));
+}
+
+/// `inner` is whole inside `outer`.
+pub fn holds(window: &Window, outer: &'static str, inner: impl Into<ElementId>) {
+    let inner = inner.into();
+    let (around, within) = (
+        window.find(outer).bounds(),
+        window.find(inner.clone()).bounds(),
+    );
+    // A box with a line over it scrolls by its whole height, the line too.
+    assert!(
+        within.top() >= around.top() && within.bottom() <= around.bottom() + px(1.),
+        "{inner} is at {}..{}, {outer} at {}..{}, in a window of {:?}",
+        within.top(),
+        within.bottom(),
+        around.top(),
+        around.bottom(),
+        window.viewport_size()
+    );
+}
+
+/// The dialog ends inside the window, with its title and `buttons` whole in it.
+pub fn fits(window: &Window, dialog: &'static str, buttons: &[&'static str]) {
+    let room = window.viewport_size();
+    let bottom = window.find(dialog).bounds().bottom();
+    assert!(
+        bottom <= room.height,
+        "{dialog} ends at {bottom} in a window of {room:?}"
+    );
+    for button in buttons {
+        holds(window, dialog, *button);
+    }
+}
+
+/// The wheel over `id`: up to its start or down to its end.
+pub fn wheel(window: &mut Window, id: &'static str, down: bool, cx: &mut App) {
+    let by = px(if down { -9000. } else { 9000. });
+    window.scroll(id, ScrollDelta::Pixels(point(px(0.), by)), cx);
+}
+
+/// The window has room for the dialog as it is drawn, so nothing in it scrolls.
+pub fn roomy(window: &Window) -> bool {
+    window.viewport_size().height >= px(760.)
+}
+
+/// The `middle` of a dialog scrolls from `first` to `last`; with room for both it does not move.
+pub fn scrolls(
+    window: &mut Window,
+    middle: &'static str,
+    first: impl Into<ElementId>,
+    last: impl Into<ElementId>,
+    cx: &mut App,
+) {
+    let (first, last) = (first.into(), last.into());
+    if roomy(window) {
+        holds(window, middle, first.clone());
+        holds(window, middle, last.clone());
+    }
+    wheel(window, middle, true, cx);
+    holds(window, middle, last);
+    wheel(window, middle, false, cx);
+    holds(window, middle, first);
 }
 
 pub async fn message_starting(

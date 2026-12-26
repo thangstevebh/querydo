@@ -13,7 +13,7 @@ use crate::theme::{ICON, color, tokens};
 use crate::ui::button::Look;
 use crate::ui::menu::{Menu, MenuItem, MenuState};
 use crate::ui::toggle::Switch;
-use crate::ui::{self, Size};
+use crate::ui::{self, Size, Tone};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use qd_core::Login;
@@ -64,33 +64,26 @@ impl ConnectionDialog {
             });
             let reach = self.kind.reach();
             let by_key = reach.login == Login::ApiKey;
+            // Without a query to run there, the database is where the tree opens.
+            let database_hint = (!self.kind.takes_sql())
+                .then(|| SharedString::from(t!("connection.hint.database_in_tree")));
             body = body
-                .child(
-                    self.field(
-                        t!("connection.field.host").into(),
-                        h_flex()
-                            .gap(px(8.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(input(&self.host, "field-host")),
-                            )
-                            .child(
-                                div()
-                                    .w(px(80.))
-                                    .flex_none()
-                                    .child(input(&self.port, "field-port")),
-                            ),
-                        seen_from,
-                        cx,
-                    ),
+                .child(ui::field::field(
+                    t!("connection.field.host"),
+                    self.host_field(seen_from, working, cx),
+                    cx,
+                ))
+                .children(
+                    self.servers
+                        .filled
+                        .clone()
+                        .map(|text| ui::message::plain("address-filled", Tone::Info, text, cx)),
                 )
                 .when(reach.names_database, |body| {
                     body.child(self.field(
                         t!("connection.field.database").into(),
                         input(&self.database, "field-database"),
-                        None,
+                        database_hint,
                         cx,
                     ))
                 })
@@ -113,17 +106,25 @@ impl ConnectionDialog {
                     SecretKind::Password,
                     self.secret_hint(by_key),
                     cx,
-                ));
+                ))
+                .when(reach.server_set, |body| {
+                    body.child(self.field(
+                        t!("connection.field.login_database").into(),
+                        input(&self.login_database, "field-login-database"),
+                        Some(t!("connection.hint.login_database").into()),
+                        cx,
+                    ))
+                });
         }
         // A server that is not told of the flag leaves the login as the guard.
         let exact_floats = self.kind.can().is_some_and(|can| can.exact_floats_option);
-        let read_only_hint = match self.kind.can().is_none_or(|can| can.enforces_read_only) {
-            true => t!("connection.hint.read_only"),
-            false => t!(
-                "connection.hint.read_only_not_told",
-                database = self.kind.name()
-            ),
+        let database = self.kind.name();
+        let read_only_hint = match self.kind.can() {
+            Some(can) if can.enforces_read_only => t!("connection.hint.read_only"),
+            Some(_) => t!("connection.hint.read_only_not_told", database = database),
+            None => t!("connection.hint.read_only_role", database = database),
         };
+        let takes_writes = self.kind.db.takes_writes();
         body.child(self.field(
             t!("connection.field.folder").into(),
             self.folder_field(working, cx),
@@ -136,7 +137,7 @@ impl ConnectionDialog {
             Some(t!("connection.hint.environment").into()),
             cx,
         ))
-        .when(!self.kind.takes_sql(), |body| {
+        .when(!takes_writes, |body| {
             body.child(
                 self.field_with_hint(
                     t!("connection.field.read_only").into(),
@@ -154,7 +155,7 @@ impl ConnectionDialog {
                 ),
             )
         })
-        .when(self.kind.takes_sql(), |body| {
+        .when(takes_writes, |body| {
             body.child(
                 self.switch_field(
                     t!("connection.field.read_only").into(),

@@ -21,8 +21,13 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]
+bson.workspace = true
+data-encoding.workspace = true
 qd-driver = { workspace = true, features = ["testing", "tls"] }
+qd-driver-mongodb.workspace = true
 qd-store = { workspace = true, features = ["testing"] }
+ring.workspace = true
+rustls.workspace = true
 secrecy.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "test-util"] }
 tokio-rustls.workspace = true

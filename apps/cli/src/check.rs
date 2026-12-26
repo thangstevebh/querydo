@@ -36,7 +36,7 @@ struct Tally {
 async fn check(args: &CheckArgs) -> Result<Exit, Failure> {
     let ssh = ssh::route(&args.ssh)?;
     let target = Target::new(args.conn.as_deref(), args.url.as_deref(), ssh.as_ref())?;
-    let input = input::read_sql(
+    let input = input::read_text(
         args.execute.as_deref(),
         args.file.as_deref(),
         io::stdin().is_terminal(),

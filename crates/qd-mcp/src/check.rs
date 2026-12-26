@@ -10,7 +10,7 @@ use crate::tools::{Answer, Outcome};
 
 pub const MAX_STATEMENTS: usize = 50;
 
-const NOT_RIGHT: &str = "This does not mean the statement is right.";
+pub const NOT_RIGHT: &str = "This does not mean the statement is right.";
 
 /// Of a database that takes no SQL: nothing is opened or sent.
 pub fn no_sql(product: &str) -> Answer {
@@ -18,6 +18,17 @@ pub fn no_sql(product: &str) -> Answer {
         text: format!(
             "NOT CHECKED: {product} takes no SQL, and querydo cannot check a {product} request \
              without running it. This does not mean the request is right."
+        ),
+        outcome: Outcome::NotChecked,
+    }
+}
+
+/// `which` names the statement, when there are more.
+pub fn lost(which: &str) -> Answer {
+    Answer {
+        text: format!(
+            "{which}NOT CHECKED: the connection was lost. {NOT_RIGHT} Call again: querydo opens \
+             the connection again."
         ),
         outcome: Outcome::NotChecked,
     }
@@ -56,10 +67,7 @@ pub async fn check(metadata: &Metadata, kind: DbKind, origin: u64, text: &str) -
             }
             Checked::Unchecked(Unchecked::ConnectionLost | Unchecked::NotConnected) => {
                 unchecked += total - index;
-                lines.push(format!(
-                    "{which}NOT CHECKED: the connection was lost. {NOT_RIGHT} Call again: \
-                     querydo opens the connection again."
-                ));
+                lines.push(lost(&which).text);
                 if number < total {
                     lines.push(format!(
                         "NOT CHECKED either: the statements after statement {number}."

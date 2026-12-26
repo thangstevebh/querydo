@@ -16,6 +16,22 @@ x-postgres-matrix: &postgres-matrix
     timeout: 5s
     retries: 30
 
+# One server on its own, without TLS: what the main MongoDB is not.
+x-mongodb-matrix: &mongodb-matrix
+  profiles: [matrix]
+  mem_limit: 1g
+  environment: &mongodb-users
+    MONGO_INITDB_ROOT_USERNAME: root
+    MONGO_INITDB_ROOT_PASSWORD: qd_test
+  command: ["mongod", "--wiredTigerCacheSizeGB", "0.25"]
+  healthcheck: &mongodb-ready
+    test: ["CMD", "sh", "/qd/ready.sh"]
+    interval: 10s
+    timeout: 10s
+    retries: 12
+    start_period: 60s
+    start_interval: 2s
+
 x-sqlserver: &sqlserver
   environment:
     ACCEPT_EULA: "Y"
@@ -171,6 +187,23 @@ services:
       timeout: 5s
       retries: 30
 
+  mongodb:
+    image: mongo:9.0
+    mem_limit: 1500m
+    environment: *mongodb-users
+    entrypoint: ["sh", "/qd/start.sh"]
+    depends_on:
+      tls-certs:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:57017:27017"
+    volumes:
+      - mongodb-data:/data/db
+      - ./mongodb:/qd:ro
+      - ./mongodb/init.js:/docker-entrypoint-initdb.d/init.js:ro
+      - ./tls:/tls:ro
+    healthcheck: *mongodb-ready
+
   # SSH server for the tunnel tests: reaches the databases above by service name.
   # Keys are made on the first start into docker/sshd/keys (gitignored).
   sshd:
@@ -324,6 +357,36 @@ services:
       timeout: 5s
       retries: 30
 
+  mongodb-7.0:
+    <<: *mongodb-matrix
+    image: mongo:7.0
+    ports:
+      - "127.0.0.1:57070:27017"
+    volumes:
+      - mongodb-7.0-data:/data/db
+      - ./mongodb:/qd:ro
+      - ./mongodb/init.js:/docker-entrypoint-initdb.d/init.js:ro
+
+  mongodb-8.0:
+    <<: *mongodb-matrix
+    image: mongo:8.0
+    ports:
+      - "127.0.0.1:57080:27017"
+    volumes:
+      - mongodb-8.0-data:/data/db
+      - ./mongodb:/qd:ro
+      - ./mongodb/init.js:/docker-entrypoint-initdb.d/init.js:ro
+
+  mongodb-8.3:
+    <<: *mongodb-matrix
+    image: mongo:8.3
+    ports:
+      - "127.0.0.1:57083:27017"
+    volumes:
+      - mongodb-8.3-data:/data/db
+      - ./mongodb:/qd:ro
+      - ./mongodb/init.js:/docker-entrypoint-initdb.d/init.js:ro
+
 volumes:
   postgres-data:
   mysql-data:
@@ -338,5 +401,9 @@ volumes:
   sqlserver-data:
   qdrant-data:
   qdrant-1.10-data:
+  mongodb-data:
+  mongodb-7.0-data:
+  mongodb-8.0-data:
+  mongodb-8.3-data:
   sqlserver-2019-data:
   sqlserver-2025-data:

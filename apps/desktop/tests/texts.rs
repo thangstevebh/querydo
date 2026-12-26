@@ -28,15 +28,19 @@ fn types() -> Vec<&'static str> {
         .collect()
 }
 
-const GENERAL: [&str; 13] = [
+const GENERAL: [&str; 17] = [
     "field-name",
     "field-file",
     "field-host",
     "field-port",
+    "field-dns",
+    "field-this-server",
+    "field-host-hint",
     "field-database",
     "field-user",
     "field-password",
     "field-password-hint",
+    "field-login-database",
     "field-read-only",
     "field-read-only-hint",
     "field-read-only-always",
@@ -165,6 +169,11 @@ async fn a_saved_connection_of_each_type(cx: &mut TestAppContext) {
         ("4 ms", "sqlserver://qd@127.0.0.1:1/shop", None),
         ("5 lite", "sqlite:///tmp/shop.db", None),
         ("6 vectors", "qdrant://127.0.0.1:1", None),
+        (
+            "7 docs",
+            "mongodb://qd@127.0.0.1:1,127.0.0.1:2/shop?replicaSet=rs0&authSource=shop",
+            None,
+        ),
     ] {
         let (config, _) = ConnectionConfig::from_url(url).unwrap();
         let options = AddOptions {
@@ -178,11 +187,11 @@ async fn a_saved_connection_of_each_type(cx: &mut TestAppContext) {
     }
     let window = open(cx, &saved);
     settle(cx, window, "the rows", |window, _| {
-        window.try_find(row(5)).is_some()
+        window.try_find(row(6)).is_some()
     })
     .await;
     let mut said = String::new();
-    for ix in 0..6 {
+    for ix in 0..7 {
         act(cx, window, |window, cx| {
             let row = window.find(row(ix));
             let (name, kind) = (row.label().unwrap(), row.description().unwrap());

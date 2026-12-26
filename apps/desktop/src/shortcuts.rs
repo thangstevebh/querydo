@@ -9,14 +9,16 @@ use gpui_kit::component::input;
 use gpui_kit::{Action, KeyBinding, SharedString};
 use rust_i18n::t;
 
+use crate::grid::documents;
 use crate::{
-    AddRow, CancelRun, ClearSelection, CloseTab, CopyCells, DeleteRow, DuplicateRow, EditCell,
-    ExpandField, ExportResult, ExtendDown, ExtendLeft, ExtendRight, ExtendUp, Find, FindNext,
-    FindPrevious, FollowForeignKey, FormatSql, GoBack, HideResults, LastTab, MaximizeResults,
-    Minimize, NewConnection, NewTab, NextTab, OpenFile, PreviousTab, Quit, RefreshConnection,
-    ReplaceAll, RunScript, RunStatement, SaveFile, SaveFileAs, SelectAllRows, SetNull, ShowHistory,
-    ShowReplace, ShowSettings, ShowSuggestions, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8,
-    ToggleSidebar, UndoEdit, dialog, history_dialog, result_view, sidebar, table_tab, ui, visual,
+    AddRow, CancelRun, ChooseKind, ClearSelection, CloseTab, CopyCells, DeleteRow, DuplicateRow,
+    EditCell, ExpandField, ExportResult, ExtendDown, ExtendLeft, ExtendRight, ExtendUp, Find,
+    FindNext, FindPrevious, FollowForeignKey, FormatSql, GoBack, HideResults, LastTab,
+    MaximizeResults, Minimize, NewConnection, NewTab, NextTab, OpenFile, PreviousTab, Quit,
+    RefreshConnection, ReplaceAll, RunScript, RunStatement, SaveFile, SaveFileAs, SelectAllRows,
+    SetNull, ShowHistory, ShowReplace, ShowSettings, ShowSuggestions, Tab1, Tab2, Tab3, Tab4, Tab5,
+    Tab6, Tab7, Tab8, ToggleSidebar, UndoEdit, dialog, history_dialog, result_view, sidebar,
+    table_tab, ui, visual,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -285,6 +287,11 @@ pub static SHORTCUTS: &[Shortcut] = &[
         Results,
         "shortcuts.undo_edit",
         [("cmd-z", bind!(UndoEdit, GRID))]
+    ),
+    row!(
+        Results,
+        "shortcuts.choose_kind",
+        [("alt-down", bind!(ChooseKind, documents::KIND_CONTEXT))]
     ),
     // `Cmd+I` is Show Suggestions.
     row!(

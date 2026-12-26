@@ -3,7 +3,8 @@
 //! Metadata comes from an [`Introspector`] that reads the catalog through a session. An import
 //! writes rows with [`Session::insert_rows`]; a copy of tables makes each from a [`TableScript`]
 //! and writes rows with [`Session::write_rows`]. A database read through requests instead of
-//! statements has its own pair of traits, [`PointDriver`] and [`PointSession`].
+//! statements has its own pair of traits: [`PointDriver`] and [`PointSession`] for points,
+//! [`DocumentDriver`] and [`DocumentSession`] for documents.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -19,6 +20,7 @@ mod cells;
 #[cfg(feature = "conformance")]
 pub mod conformance;
 mod copy;
+mod documents;
 mod insert;
 mod points;
 #[cfg(feature = "testing")]
@@ -32,6 +34,9 @@ pub use cells::{Cells, unexpected};
 pub use copy::{
     AfterRows, AfterRowsKind, KeyScript, KeyTarget, Loses, SharedObject, TableFacts, TableScript,
     write_values,
+};
+pub use documents::{
+    Direct, DocumentDriver, DocumentSession, DocumentWriter, OpenPath, Path, Paths, Settled,
 };
 pub use insert::{InsertError, column_named, insert_values};
 pub use points::{PointDriver, PointSession};

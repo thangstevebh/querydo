@@ -555,6 +555,38 @@ async fn connections_opened_together_make_one_ssh_session() {
     assert_eq!(proxy.connections(), 1);
 }
 
+/// Dropped while the SSH server is silent, the first opening closes its connection, and the second,
+/// which waited for the same SSH session, logs in by itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_opening_given_up_leaves_the_way_to_the_next() {
+    let dir = TempDir::new("given-up");
+    let proxy = Proxy::start(testing::server()).await;
+    let (engine, config) = through_proxy(&proxy, &dir, TunnelOptions::default()).await;
+    let engine = std::sync::Arc::new(engine);
+    proxy.freeze();
+    let opening = || {
+        let (engine, config) = (engine.clone(), config.clone());
+        tokio::spawn(async move { open(&engine, &config).await })
+    };
+    let first = opening();
+    eventually("the first asks for an SSH session", || {
+        proxy.connections() == 1
+    })
+    .await;
+    let second = opening();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(proxy.connections(), 1, "the second waits for the first");
+
+    // What the first sent is lost, so it goes on waiting; the second has sent nothing yet.
+    proxy.thaw();
+    first.abort();
+    assert!(first.await.is_err_and(|error| error.is_cancelled()));
+    eventually("the second asks for its own", || proxy.connections() == 2).await;
+    let session = second.await.unwrap();
+    assert_eq!(int(&session, "select 1").await, 1);
+    eventually("the connection given up is closed", || proxy.open() == 1).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_database_behind_two_ssh_servers() {
     let dir = TempDir::new("two-servers");

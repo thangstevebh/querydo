@@ -251,7 +251,7 @@ fn maybe(value: Option<&str>) -> Value {
     }
 }
 
-fn yes(on: bool) -> Value {
+pub(crate) fn yes(on: bool) -> Value {
     if on { text(YES) } else { Value::Null }
 }
 

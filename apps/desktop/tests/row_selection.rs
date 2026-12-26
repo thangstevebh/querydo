@@ -10,7 +10,7 @@ use gpui_kit::component::table::{TableDelegate as _, TableState};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, ClipboardItem, ElementId, Entity, Modifiers,
-    TestAppContext, Window, px,
+    ScrollDelta, TestAppContext, Window, point, px,
 };
 use qd_desktop::filter::{Condition, Kind, Op};
 use qd_desktop::grid::ResultGrid;
@@ -312,6 +312,51 @@ async fn sqlite_the_bar_from_two_rows(cx: &mut TestAppContext) {
         assert_eq!(bar(window), None, "a new result has nothing picked");
         assert_eq!(picked(window, cx), 0);
     });
+}
+
+/// Copy in the menu of a cell: that cell, whatever is selected elsewhere, or all of what is picked
+/// when the cell is part of it. `⌘C` stays with the selection.
+#[gpui_kit::test]
+async fn sqlite_copy_in_the_menu_takes_the_cell_right_clicked(cx: &mut TestAppContext) {
+    let window = orders_window(cx, "menu-copy.sqlite").await;
+    let copy = |cx: &mut TestAppContext, at: (usize, usize), item: &'static str| {
+        cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+        act(cx, window, |window, cx| {
+            window.right_click(cell(at.0, at.1), cx);
+            window.render_frame(cx);
+        });
+        click(cx, window, item);
+        clipboard(cx)
+    };
+
+    assert_eq!(copy(cx, (2, 1), "menu-copy"), "3", "nothing selected");
+    assert_eq!(copy(cx, (2, 1), "menu-copy-headers"), "id\n3");
+    assert_eq!(
+        copy(cx, (4, 0), "menu-copy"),
+        "5\tpaid\tx\t150.25",
+        "the number of a row"
+    );
+
+    click(cx, window, cell(0, 1));
+    assert_eq!(copy(cx, (3, 1), "menu-copy"), "4", "another cell selected");
+    assert_eq!(copy(cx, (0, 1), "menu-copy"), "1");
+    copy(cx, (3, 1), "menu-copy");
+    press(cx, window, "cmd-c");
+    assert_eq!(clipboard(cx), "1", "the keys take the cell selected");
+
+    click_with(cx, window, cell(1, 1), Modifiers::shift());
+    assert_eq!(copy(cx, (1, 1), "menu-copy"), "1\n2", "in the block");
+    assert_eq!(copy(cx, (4, 1), "menu-copy"), "5", "outside it");
+    assert_eq!(copy(cx, (0, 2), "menu-copy"), "paid", "beside it");
+
+    click(cx, window, cell(0, 0));
+    click_with(cx, window, cell(4, 0), one_more());
+    let rows = "1\tpaid\ta\t64.5\n5\tpaid\tx\t150.25";
+    assert_eq!(copy(cx, (4, 2), "menu-copy"), rows, "in a row picked");
+    assert_eq!(copy(cx, (0, 0), "menu-copy"), rows);
+    assert_eq!(copy(cx, (2, 1), "menu-copy"), "3", "in a row not picked");
+    press(cx, window, "cmd-c");
+    assert_eq!(clipboard(cx), rows);
 }
 
 /// `⌘A` in the grid picks every row; `Esc` lets them go, after what is over them: the grid's
@@ -731,6 +776,51 @@ async fn sqlite_saved_and_unsaved_cells_of_the_picked_rows(cx: &mut TestAppConte
 }
 
 /// Double-clicks a cell, types `text` over what it held, then presses `key`.
+/// The rows on the screen stay until those of the next read come, which take their room too.
+#[gpui_kit::test]
+async fn sqlite_full_data_reads_again_as_far_as_before(cx: &mut TestAppContext) {
+    let url = format!("sqlite://{}", sqlite_file("full.sqlite").display());
+    build(
+        &url,
+        "create table numbers (n integer primary key);
+         insert into numbers
+             with recursive c(n) as (select 1 union all select n + 1 from c where n < 3000)
+             select n from c;",
+    );
+    let saved = store(&[("shop", &url)]);
+    let window = open_with_memory_cap(cx, &saved, 40_000);
+    open_data(cx, window, "shop", "main", "numbers").await;
+    let full = scrolled_to_the_cap(cx, window).await;
+    assert_eq!(full, "1,200 rows · memory limit reached");
+    press(cx, window, "cmd-enter");
+    label_starting(cx, window, "result-rows", "200 rows loaded").await;
+    assert_eq!(scrolled_to_the_cap(cx, window).await, full);
+}
+
+/// Scrolls until the tab is full; the line under the rows then.
+async fn scrolled_to_the_cap(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    for _ in 0..60 {
+        act(cx, window, |window, cx| {
+            let down = ScrollDelta::Pixels(point(px(0.), px(-4000.)));
+            window.scroll("result-grid", down, cx);
+            window.render_frame(cx);
+        });
+        let line = cx
+            .update_window(window, |_, window, _| {
+                window
+                    .try_find("result-rows")
+                    .and_then(|found| found.label().map(str::to_owned))
+            })
+            .unwrap()
+            .unwrap_or_default();
+        if line.ends_with("memory limit reached") {
+            return line;
+        }
+        pause(cx).await;
+    }
+    panic!("the tab is not full");
+}
+
 fn edit(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,

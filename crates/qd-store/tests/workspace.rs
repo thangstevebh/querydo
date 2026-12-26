@@ -9,11 +9,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{PoisonError, RwLock};
 use std::time::{Duration, UNIX_EPOCH};
 
-use qd_core::RelationKind;
+use qd_core::{CollectionName, RelationKind};
 use qd_store::{
-    ChartView, CollectionOrder, CollectionPage, CollectionTab, ConnectionId, CopyTarget, DotSize,
-    ExportChoices, ExportFormat, FileStamp, FolderId, GraphLabel, Layout, PropertiesPart,
-    ResultsState, StoreError, Tab, TabId, TabKind, TablePage, Workspace, WorkspaceIndex, data_dir,
+    ChartView, CollectionOrder, CollectionPage, CollectionTab, ConnectionId, CopyTarget,
+    DocumentSort, DocumentsPage, DocumentsTab, DotSize, ExportChoices, ExportFormat, FileStamp,
+    FolderId, GraphLabel, Layout, PropertiesPart, ResultsState, StoreError, Tab, TabId, TabKind,
+    TablePage, Workspace, WorkspaceIndex, data_dir,
 };
 use serde::{Deserialize, Serialize};
 
@@ -564,7 +565,7 @@ fn the_value_panel_is_kept_in_the_layout() {
             Some(200.),
         ),
         (
-            r#"{"value_panel": 1, "value_panel_width": null, "editor_height": "tall"}"#,
+            r#"{"value_panel": 1, "value_panel_width": null, "editor_height": "tall", "pipeline_height": []}"#,
             None,
             None,
             None,
@@ -936,6 +937,149 @@ fn the_tabs_of_collections_are_saved_and_read_back() {
 
     let (_, read) = open_workspace(&dir).unwrap();
     assert_eq!(read, index);
+}
+
+#[test]
+fn the_tabs_of_documents_have_a_key_of_their_own() {
+    let dir = temp_dir("documents");
+    let (workspace, _) = open_workspace(&dir).unwrap();
+    let mut index = sample();
+    let connection = "7c40e2d8-1a2b-4c3d-9e8f-0a1b2c3d4e5f".parse().unwrap();
+    let name = CollectionName::new("shop", "orders.2026");
+    let mut tab = DocumentsTab::new(PRODUCTS.parse().unwrap(), connection, name.clone());
+    tab.place = 2;
+    index.documents = vec![tab.clone()];
+    index.collections = vec![collection_tab(IMAGES, "images", 0)];
+    workspace.save_index(&index).unwrap();
+    let path = dir.join("workspace.json");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(
+        text.contains(
+            r#"  "documents": [
+    {
+      "id": "0f7c6a35-6d0a-4f5b-8e53-1c9d2b7a4e60",
+      "connection": "7c40e2d8-1a2b-4c3d-9e8f-0a1b2c3d4e5f",
+      "database": "shop",
+      "collection": "orders.2026",
+      "place": 2
+    }
+  ]"#
+        ),
+        "{text}"
+    );
+    drop(workspace);
+
+    // An entry that cannot be read goes alone, and what a later version adds to one stays.
+    let changed = text
+        .replace(r#""documents": ["#, r#""documents": [{"id": 7}, "#)
+        .replace(r#""place": 2"#, r#""place": 2, "later": "kept""#);
+    fs::write(&path, changed).unwrap();
+    let (workspace, read) = open_workspace(&dir).unwrap();
+    assert_eq!(read.documents.len(), 1);
+    assert_eq!(read.documents[0].name(), name);
+    assert_eq!(
+        (&read.collections, &read.tabs),
+        (&index.collections, &index.tabs)
+    );
+    workspace.save_index(&read).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(r#""later": "kept""#), "{text}");
+
+    // The filter as it was typed; one that is no text is none.
+    let mut index = read;
+    index.documents[0].filter = "{status: 'paid'} // the paid\n".into();
+    workspace.save_index(&index).unwrap();
+    drop(workspace);
+    let (workspace, read) = open_workspace(&dir).unwrap();
+    assert_eq!(read.documents, index.documents);
+    drop(workspace);
+    let text = fs::read_to_string(&path).unwrap();
+    let written = r#""filter": "{status: 'paid'} // the paid\n""#;
+    assert!(text.contains(written), "{text}");
+    fs::write(&path, text.replace(written, r#""filter": 7"#)).unwrap();
+    let (_, read) = open_workspace(&dir).unwrap();
+    assert_eq!(read.documents[0].filter, "");
+    assert_eq!(read.documents[0].name(), name);
+}
+
+#[test]
+fn a_tab_of_documents_keeps_its_sort_and_the_columns_added() {
+    let dir = temp_dir("documents-sort");
+    let (workspace, _) = open_workspace(&dir).unwrap();
+    let mut index = sample();
+    let connection = "7c40e2d8-1a2b-4c3d-9e8f-0a1b2c3d4e5f".parse().unwrap();
+    let name = CollectionName::new("shop", "orders");
+    let mut tab = DocumentsTab::new(PRODUCTS.parse().unwrap(), connection, name);
+    let key = |path: &[&str]| path.iter().map(|name| (*name).to_owned()).collect();
+    let by = |path: &[&str], descending| DocumentSort {
+        key: key(path),
+        descending,
+    };
+    tab.order = vec![by(&["placed_at"], true), by(&["address", "city"], false)];
+    tab.columns = vec![key(&["address", "city"]), key(&["a.b", "c"])];
+    index.documents = vec![tab];
+    workspace.save_index(&index).unwrap();
+    drop(workspace);
+    let path = dir.join("workspace.json");
+    let text = fs::read_to_string(&path).unwrap();
+    let on_one_line: String = text.split_whitespace().collect();
+    let order = r#""order":[{"key":["placed_at"],"descending":true},{"key":["address","city"]}]"#;
+    let columns = r#""columns":[["address","city"],["a.b","c"]]"#;
+    assert!(on_one_line.contains(order), "{text}");
+    assert!(on_one_line.contains(columns), "{text}");
+    let (workspace, read) = open_workspace(&dir).unwrap();
+    assert_eq!(read.documents, index.documents);
+    drop(workspace);
+
+    // What cannot be read goes alone.
+    let changed = on_one_line
+        .replace(r#"{"key":["placed_at"],"descending":true}"#, r#"{"key":7}"#)
+        .replace(r#"["a.b","c"]"#, r#""a.b""#);
+    fs::write(&path, changed).unwrap();
+    let (_, read) = open_workspace(&dir).unwrap();
+    assert_eq!(read.documents[0].order, [by(&["address", "city"], false)]);
+    assert_eq!(read.documents[0].columns, [key(&["address", "city"])]);
+}
+
+#[test]
+fn a_tab_of_documents_keeps_its_pipeline_and_the_part_in_front() {
+    let dir = temp_dir("documents-pipeline");
+    let (workspace, _) = open_workspace(&dir).unwrap();
+    let mut index = sample();
+    let connection = "7c40e2d8-1a2b-4c3d-9e8f-0a1b2c3d4e5f".parse().unwrap();
+    let name = CollectionName::new("shop", "orders");
+    let mut tab = DocumentsTab::new(PRODUCTS.parse().unwrap(), connection, name);
+    tab.page = DocumentsPage::Pipeline;
+    tab.pipeline = "[\n  {$match: {a: 'Köln'}}, // only these\n  {$gro\n]".into();
+    index.documents = vec![tab];
+    workspace.save_index(&index).unwrap();
+    drop(workspace);
+    let path = dir.join("workspace.json");
+    let text = fs::read_to_string(&path).unwrap();
+    let page = r#""page": "pipeline""#;
+    let written = r#""pipeline": "[\n  {$match: {a: 'Köln'}}, // only these\n  {$gro\n]""#;
+    assert!(text.contains(page) && text.contains(written), "{text}");
+    let (workspace, read) = open_workspace(&dir).unwrap();
+    assert_eq!(read.documents, index.documents);
+    drop(workspace);
+
+    let properties = text.replace(page, r#""page": "properties""#);
+    fs::write(&path, &properties).unwrap();
+    let (workspace, read) = open_workspace(&dir).unwrap();
+    assert_eq!(read.documents[0].page, DocumentsPage::Properties);
+    workspace.save_index(&read).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), properties);
+    drop(workspace);
+
+    // What cannot be read goes alone.
+    let changed = text
+        .replace(page, r#""page": "map""#)
+        .replace(written, r#""pipeline": [1]"#);
+    fs::write(&path, changed).unwrap();
+    let (_, read) = open_workspace(&dir).unwrap();
+    let read = &read.documents[0];
+    assert_eq!((read.page, &*read.pipeline), (DocumentsPage::Data, ""));
+    assert_eq!(read.id, index.documents[0].id);
 }
 
 #[test]

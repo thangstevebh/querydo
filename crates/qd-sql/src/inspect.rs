@@ -5,15 +5,20 @@ use crate::token::{TokenKind, tokenize};
 /// Whether the history must not keep the text: `password` or `passwd` anywhere, in any case, so in
 /// a word, a quoted name, a string or a comment; or the word `IDENTIFIED`.
 pub fn contains_password(text: &str, kind: DbKind) -> bool {
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("password") || lower.contains("passwd") {
+    if names_password(text) {
         return true;
     }
-    lower.contains("identified")
+    text.to_ascii_lowercase().contains("identified")
         && tokenize(text, kind).iter().any(|token| {
             token.kind == TokenKind::Word
                 && text[token.range.clone()].eq_ignore_ascii_case("identified")
         })
+}
+
+/// As [`contains_password`], of a text that is no SQL.
+pub fn names_password(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("password") || lower.contains("passwd")
 }
 
 /// Whether running `statement` may change the schema, so the metadata cache must go: its first word

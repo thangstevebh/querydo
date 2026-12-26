@@ -132,7 +132,7 @@ where
         step(Step::Last),
     );
     list.key_context(LIST)
-        .track_focus(focus)
+        .track_focus(&focus.clone().tab_stop(true))
         .on_action(move |_: &Up, window, cx| up(window, cx))
         .on_action(move |_: &Down, window, cx| down(window, cx))
         .on_action(move |_: &First, window, cx| first(window, cx))
