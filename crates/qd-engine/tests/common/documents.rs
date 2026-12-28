@@ -2,18 +2,22 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use qd_core::{
-    ChangedKey, CollectionName, CollectionSizes, ConditionProblem, ConnectionConfig, Database,
-    DbError, DocumentBatch, DocumentBytes, DocumentChange, DocumentCollection, DocumentColumn,
-    DocumentComparison, DocumentIndex, DocumentInsert, DocumentNodes, DocumentOrder, DocumentPlan,
+    BulkChange, BulkCommand, BulkSample, BulkWork, ChangeProblem, ChangedKey, CollectionFound,
+    CollectionId, CollectionKind, CollectionName, CollectionRefusal, CollectionSizes,
+    CollectionUse, ConditionProblem, ConnectionConfig, Database, DbError, DocumentBatch,
+    DocumentBytes, DocumentChange, DocumentCollection, DocumentColumn, DocumentComparison,
+    DocumentIds, DocumentIndex, DocumentInsert, DocumentNodes, DocumentOrder, DocumentPlan,
     DocumentQuery, DocumentRead, DocumentStep, DocumentUpdate, DocumentValue, EditedText, Error,
-    FileTools, FilterKind, IdFilter, JsonForm, LaidOut, MistakenKey, NamesAt, NewDocument,
+    FileTools, FilterKind, GroupRefusal, GroupWritten, IdBatch, IdFilter, IndexBuilding,
+    IndexClash, IndexCommand, IndexDrop, IndexMade, IndexPart, IndexProblem, IndexRefusal,
+    JsonForm, KeyOrder, LaidOut, MistakenKey, NamesAt, NewDocument, NewDocumentIndex,
     NoDocumentEdit, NoIds, PipelineText, RefusedWrites, Result, SeenKey, SeenKeys, ServerInfo,
-    TextEdit, TextProblem, TypedKind, Value, ValueProblem, WriteRefusal, Written,
+    TextEdit, TextProblem, TypedKind, Value, ValueProblem, ViewsOn, WriteRefusal, Written,
 };
 use qd_driver::{
     BoxFuture, Canceller, DocumentDriver, DocumentSession, DocumentWriter, Paths, Settled,
@@ -312,6 +316,15 @@ impl DocumentDriver for Fake {
         Some(names)
     }
 
+    fn names_in_change(
+        &self,
+        text: &str,
+        cursor: usize,
+        keys: &[DocumentColumn],
+    ) -> Option<NamesAt> {
+        self.names_in_filter(text, cursor, keys)
+    }
+
     fn start_pipeline(
         &self,
         text: &str,
@@ -504,6 +517,88 @@ impl DocumentDriver for Fake {
         format!("{collection} - {}", number(&id.0.0))
     }
 
+    /// A change is the new word.
+    fn read_change(&self, text: &str) -> Result<BulkChange, ChangeProblem> {
+        Ok(BulkChange {
+            update: DocumentBytes(text.into()),
+            stages: false,
+        })
+    }
+
+    fn bulk_text(
+        &self,
+        collection: &str,
+        filter: Option<&DocumentBytes>,
+        work: &BulkWork,
+    ) -> String {
+        let text = |of: &DocumentBytes| String::from_utf8(of.0.clone()).unwrap();
+        let filter = filter.map_or("all".into(), text);
+        match work {
+            BulkWork::Update(change) => {
+                format!("{collection}: {filter} = {}", text(&change.update))
+            }
+            BulkWork::Delete => format!("{collection}: - {filter}"),
+        }
+    }
+
+    fn index_orders(&self) -> Vec<KeyOrder> {
+        vec![KeyOrder::Ascending, KeyOrder::Descending]
+    }
+
+    /// The definition is the name.
+    fn index_command(
+        &self,
+        collection: &str,
+        index: &NewDocumentIndex,
+    ) -> Result<IndexCommand, IndexProblem> {
+        if index.name.is_empty() {
+            return Err(IndexProblem {
+                part: IndexPart::Name,
+                said: "Name this index.".into(),
+            });
+        }
+        Ok(IndexCommand {
+            name: index.name.clone(),
+            definition: DocumentBytes(index.name.clone().into()),
+            text: format!("{collection} + index {}", index.name),
+            expires: index.expires_after_seconds.is_some(),
+        })
+    }
+
+    fn collection_command(&self, name: &CollectionName) -> Result<String, String> {
+        match name.collection.as_str() {
+            "" => Err("Name this collection.".into()),
+            _ => Ok(format!("+ {name}")),
+        }
+    }
+
+    fn collection_drop(&self, name: &CollectionName) -> Result<String, String> {
+        match name.database.as_str() {
+            "admin" => Err("Nothing is dropped in admin.".into()),
+            _ => Ok(format!("- {name}")),
+        }
+    }
+
+    fn index_clash(&self, new: &IndexCommand, there: &[DocumentIndex]) -> Option<IndexClash> {
+        let same = there.iter().find(|it| it.name == new.name)?;
+        Some(IndexClash::SameKeys(same.name.clone()))
+    }
+
+    fn index_drop(&self, collection: &str, index: &DocumentIndex) -> Result<IndexDrop, String> {
+        if index.name == "_id_" {
+            return Err("The _id_ index can't be dropped.".into());
+        }
+        Ok(IndexDrop {
+            name: index.name.clone(),
+            text: format!("{collection} - index {}", index.name),
+            again: format!("{collection} + index {}", index.name),
+        })
+    }
+
+    fn kept_id(&self, ids: &DocumentIds, at: usize) -> Option<DocumentValue> {
+        Some(DocumentValue(DocumentBytes(ids.get(at)?.to_vec())))
+    }
+
     fn difference(&self, read: &[u8], now: &[u8]) -> Option<ChangedKey> {
         self.changed_since(
             read,
@@ -527,6 +622,7 @@ impl DocumentDriver for Fake {
         Ok(Box::new(Writer {
             server: Arc::clone(&self.0),
             together: None,
+            committed: false,
         }))
     }
 }
@@ -561,6 +657,17 @@ impl DocumentSession for Session {
         Box::pin(async {
             self.server.asked("indexes").await?;
             Ok(vec![index("later")])
+        })
+    }
+
+    fn building<'a>(
+        &'a mut self,
+        _: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Vec<IndexBuilding>>> {
+        Box::pin(async {
+            self.server.asked("building").await?;
+            let making = self.server.kept.indexes.making.lock().unwrap();
+            Ok(making.iter().cloned().collect())
         })
     }
 
@@ -623,9 +730,40 @@ impl DocumentSession for Session {
         })
     }
 
+    fn uses<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Option<CollectionUse>>> {
+        Box::pin(async {
+            self.server.asked("uses").await?;
+            let kept = &self.server.kept;
+            Ok(kept.found(name).map(|found| CollectionUse {
+                found,
+                views: kept.collections.views.lock().unwrap().clone(),
+                last: kept.collections.others.lock().unwrap().is_empty(),
+                on_nothing: false,
+            }))
+        })
+    }
+
     fn sizes<'a>(&'a mut self, _: &'a CollectionName) -> BoxFuture<'a, Result<CollectionSizes>> {
         Box::pin(async {
             self.server.asked("sizes").await?;
+            if self
+                .server
+                .kept
+                .collections
+                .hides_sizes
+                .load(Ordering::SeqCst)
+            {
+                return Err(Error::Database(DbError {
+                    code: None,
+                    message: "not authorized".into(),
+                    detail: None,
+                    hint: None,
+                    position: None,
+                }));
+            }
             Ok(CollectionSizes {
                 data: 4_096,
                 ..CollectionSizes::default()
@@ -691,11 +829,108 @@ pub struct Kept {
     pub trouble: Mutex<VecDeque<(&'static str, Trouble)>>,
     /// How many there were: one knows what the save before left on the server.
     pub writers: AtomicUsize,
-    /// The transaction whose commit got no answer had been through.
-    committed: AtomicBool,
+    /// Another one means another collection of the same name.
+    pub collection: AtomicU8,
+    /// A document that the server refuses to change, and why.
+    pub refuses: Mutex<Option<(i64, WriteRefusal)>>,
+    /// The first document is found twice.
+    pub twin: AtomicBool,
+    /// How long a group takes.
+    pub slow: Mutex<Duration>,
+    pub indexes: Indexes,
+    pub collections: Collections,
+}
+
+/// Those of the database, of which `orders` is one unless it is dropped.
+#[derive(Default)]
+pub struct Collections {
+    /// `orders` is this kind of thing; a collection when there is nothing here.
+    pub kind: Mutex<Option<CollectionKind>>,
+    pub others: Mutex<Vec<String>>,
+    pub views: Mutex<Option<ViewsOn>>,
+    pub refuses: Mutex<Option<CollectionRefusal>>,
+    /// What is refused was done all the same.
+    pub late: AtomicBool,
+    /// This user may not see how large `orders` is.
+    pub hides_sizes: AtomicBool,
+}
+
+#[derive(Default)]
+pub struct Indexes {
+    /// With the one being made.
+    pub all: Mutex<Vec<DocumentIndex>>,
+    pub making: Mutex<Option<IndexBuilding>>,
+    /// How long that takes; for ever when it is zero.
+    pub takes: Mutex<Duration>,
+    pub refuses: Mutex<Option<IndexRefusal>>,
+    /// How many documents a new one would delete.
+    pub expired: AtomicUsize,
+}
+
+impl Kept {
+    /// What has this name.
+    pub fn found(&self, name: &CollectionName) -> Option<CollectionFound> {
+        let number = self.collection.load(Ordering::SeqCst);
+        let kind = self.collections.kind.lock().unwrap().clone();
+        let orders = name.collection == "orders" && !self.dropped.load(Ordering::SeqCst);
+        let others = self.collections.others.lock().unwrap();
+        if !orders && !others.contains(&name.collection) {
+            return None;
+        }
+        let kind = kind
+            .filter(|_| orders)
+            .unwrap_or(CollectionKind::Collection);
+        let is_view = matches!(kind, CollectionKind::View { .. });
+        Some(CollectionFound {
+            collection: DocumentCollection {
+                name: name.collection.clone(),
+                kind,
+                capped: false,
+                raw: DocumentBytes(vec![number]),
+            },
+            id: CollectionId((!is_view).then_some([number; 16])),
+        })
+    }
+}
+
+impl Indexes {
+    pub fn of(names: &[&str]) -> Self {
+        let indexes = Self::default();
+        *indexes.all.lock().unwrap() = names.iter().map(|name| index(name)).collect();
+        indexes
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        let all = self.all.lock().unwrap();
+        all.iter().map(|it| it.name.clone()).collect()
+    }
+
+    /// The server is so far.
+    pub fn at(&self, percent: u8) {
+        if let Some(making) = &mut *self.making.lock().unwrap() {
+            making.percent = Some(percent);
+        }
+    }
+
+    /// The server is through with the one it makes.
+    pub fn ready(&self) {
+        *self.making.lock().unwrap() = None;
+    }
+
+    /// Whoever asks for it.
+    pub fn remove(&self, name: &str) -> bool {
+        let mut making = self.making.lock().unwrap();
+        *making = making.take().filter(|it| it.name != name);
+        let mut all = self.all.lock().unwrap();
+        let before = all.len();
+        all.retain(|it| it.name != name);
+        all.len() < before
+    }
 }
 
 pub enum Trouble {
+    /// Not this time.
+    None,
     Refused(WriteRefusal),
     /// The first so many of a group are deleted, then this. `whole`: the server does not say how
     /// many.
@@ -728,6 +963,15 @@ impl Kept {
         self.put((0..count).map(|id| Write::Put(format!("{id} paid"))));
     }
 
+    /// Another program writes this document.
+    pub fn write(&self, id: i64, word: &str) {
+        self.put([Write::Put(format!("{id} {word}"))]);
+    }
+
+    pub fn remove(&self, id: i64) {
+        self.put([Write::Delete(id)]);
+    }
+
     pub fn has(&self) -> Vec<String> {
         self.documents.lock().unwrap().values().cloned().collect()
     }
@@ -736,16 +980,12 @@ impl Kept {
         self.trouble.lock().unwrap().extend(trouble);
     }
 
-    /// A filter is the word a document has.
     fn with(&self, ids: &[DocumentValue], filter: Option<&DocumentBytes>) -> Vec<DocumentBatch> {
         let documents = self.documents.lock().unwrap();
         let (mut bytes, mut at) = (Vec::new(), Vec::new());
         for id in ids {
-            let fits = |it: &&String| {
-                filter
-                    .is_none_or(|filter| word(it.as_bytes()).map(str::as_bytes) == Some(&filter.0))
-            };
-            if let Some(document) = documents.get(&number(&id.0.0)).filter(fits) {
+            let found = documents.get(&number(&id.0.0));
+            if let Some(document) = found.filter(|it| fits(it, filter)) {
                 let start = bytes.len() as u32;
                 bytes.extend_from_slice(document.as_bytes());
                 at.push(start..bytes.len() as u32);
@@ -765,10 +1005,18 @@ impl Kept {
     }
 }
 
+/// A filter is the word a document has.
+fn fits(document: &str, filter: Option<&DocumentBytes>) -> bool {
+    let word = word(document.as_bytes()).map(str::as_bytes);
+    filter.is_none_or(|filter| word == Some(&filter.0))
+}
+
 struct Writer {
     server: Arc<Server>,
     /// What the open transaction would save.
     together: Option<Vec<Write>>,
+    /// The transaction whose commit got no answer had been through.
+    committed: bool,
 }
 
 enum Write {
@@ -796,7 +1044,7 @@ impl Writer {
             next.then(|| trouble.pop_front()).flatten()
         };
         match trouble.map(|(_, trouble)| trouble) {
-            None => (true, Ok(None)),
+            None | Some(Trouble::None) => (true, Ok(None)),
             Some(Trouble::Refused(refusal) | Trouble::RefusedAfter { refusal, .. }) => {
                 (false, Ok(Some(refusal)))
             }
@@ -935,17 +1183,299 @@ impl DocumentWriter for Writer {
         })
     }
 
+    fn collection<'a>(
+        &'a mut self,
+        _: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Option<CollectionId>>> {
+        Box::pin(async {
+            self.asked("collection", "w collection".into()).await.1?;
+            let kept = &self.server.kept;
+            let id = CollectionId(Some([kept.collection.load(Ordering::SeqCst); 16]));
+            Ok((!kept.dropped.load(Ordering::SeqCst)).then_some(id))
+        })
+    }
+
+    fn ids<'a>(
+        &'a mut self,
+        _: &'a CollectionName,
+        filter: Option<&'a DocumentBytes>,
+        most: usize,
+        found: &'a (dyn Fn(usize) + Send + Sync),
+    ) -> BoxFuture<'a, Result<DocumentIds>> {
+        Box::pin(async move {
+            self.asked("ids", "w ids".into()).await.1?;
+            let mut ids = IdBatch::default();
+            let kept = &self.server.kept;
+            let documents = kept.documents.lock().unwrap();
+            let fits = |it: &&String| fits(it, filter);
+            let first = documents.values().filter(fits);
+            let first = first.take(kept.twin.load(Ordering::SeqCst).into());
+            for document in first.chain(documents.values().filter(fits)).take(most) {
+                ids.push(&[number(document.as_bytes()).to_string().as_bytes()]);
+            }
+            let mut all = DocumentIds::default();
+            all.append(ids);
+            found(all.len());
+            Ok(all)
+        })
+    }
+
+    fn samples<'a>(
+        &'a mut self,
+        _: &'a CollectionName,
+        ids: &'a DocumentIds,
+        count: usize,
+        change: Option<&'a BulkChange>,
+    ) -> BoxFuture<'a, Result<Result<Vec<BulkSample>, WriteRefusal>>> {
+        Box::pin(async move {
+            let said = format!("w samples {count}");
+            if let Some(refusal) = self.asked("samples", said).await.1? {
+                return Ok(Err(refusal));
+            }
+            let refuses = self.server.kept.refuses.lock().unwrap().clone();
+            let sample = |id: &[u8]| {
+                let id = DocumentValue(DocumentBytes(id.to_vec()));
+                let found = self.server.kept.with(std::slice::from_ref(&id), None);
+                let refusal = refuses.as_ref().filter(|_| change.is_some());
+                let refusal = refusal.filter(|(it, _)| *it == number(&id.0.0));
+                Some(BulkSample {
+                    document: DocumentBytes(found[0].get(0)?.to_vec()),
+                    id,
+                    keys: Vec::new(),
+                    more: 0,
+                    refused: refusal.map(|(_, refusal)| refusal.said.clone()),
+                })
+            };
+            Ok(Ok(ids.iter(0..count).filter_map(sample).collect()))
+        })
+    }
+
+    fn write_group<'a>(
+        &'a mut self,
+        command: &'a BulkCommand,
+        ids: &'a DocumentIds,
+        range: Range<usize>,
+        each: bool,
+    ) -> BoxFuture<'a, Result<GroupWritten>> {
+        Box::pin(async move {
+            let kept = &self.server.kept;
+            let how = if each { " each" } else { "" };
+            let said = format!("w group {}..{}{how}", range.start, range.end);
+            let (done, answer) = self.asked("group", said).await;
+            let slow = *kept.slow.lock().unwrap();
+            if !range.is_empty() && !slow.is_zero() {
+                tokio::time::sleep(slow).await;
+            }
+            let mut group = GroupWritten {
+                sent: range.len(),
+                ..GroupWritten::default()
+            };
+            if command.id != CollectionId(Some([kept.collection.load(Ordering::SeqCst); 16])) {
+                group.refused = Some(GroupRefusal::Replaced);
+                return Ok(group);
+            }
+            let refuses = kept.refuses.lock().unwrap().clone();
+            let mut writes = Vec::new();
+            for (at, id) in ids.iter(range).enumerate() {
+                let id = number(id);
+                let now = kept.documents.lock().unwrap().get(&id).cloned();
+                let Some(now) = now.filter(|it| fits(it, command.filter.as_ref())) else {
+                    continue;
+                };
+                if let Some((_, refusal)) = refuses.as_ref().filter(|(it, _)| *it == id) {
+                    let refusal = refusal.clone();
+                    let at = each.then_some(at);
+                    group.refused = Some(GroupRefusal::Document { at, refusal });
+                    // What the answer of a whole group says is not true.
+                    if !each {
+                        (group.matched, group.changed) = (0, 0);
+                    }
+                    break;
+                }
+                group.matched += 1;
+                let write = match &command.work {
+                    BulkWork::Update(change) => {
+                        let word = std::str::from_utf8(&change.update.0).unwrap();
+                        Write::Put(format!("{id} {word}"))
+                    }
+                    BulkWork::Delete => Write::Delete(id),
+                };
+                let same = matches!(&write, Write::Put(new) if *new == now);
+                group.changed += u64::from(!same);
+                writes.push(write);
+            }
+            if done {
+                for write in writes {
+                    self.write(write);
+                }
+            }
+            if let Some(refusal) = answer? {
+                group.refused = Some(GroupRefusal::Command(refusal));
+                (group.matched, group.changed) = (0, 0);
+            }
+            Ok(group)
+        })
+    }
+
+    fn indexes<'a>(
+        &'a mut self,
+        _: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Vec<DocumentIndex>>> {
+        Box::pin(async {
+            self.asked("indexes", "w indexes".into()).await.1?;
+            Ok(self.server.kept.indexes.all.lock().unwrap().clone())
+        })
+    }
+
+    fn building<'a>(
+        &'a mut self,
+        _: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Vec<IndexBuilding>>> {
+        Box::pin(async {
+            self.asked("building", "w building".into()).await.1?;
+            let making = self.server.kept.indexes.making.lock().unwrap();
+            Ok(making.iter().cloned().collect())
+        })
+    }
+
+    fn expired<'a>(
+        &'a mut self,
+        _: &'a CollectionName,
+        _: &'a IndexCommand,
+    ) -> BoxFuture<'a, Result<u64>> {
+        Box::pin(async {
+            self.asked("expired", "w expired".into()).await.1?;
+            Ok(self.server.kept.indexes.expired.load(Ordering::SeqCst) as u64)
+        })
+    }
+
+    fn create_index<'a>(
+        &'a mut self,
+        _: &'a CollectionName,
+        id: CollectionId,
+        command: &'a IndexCommand,
+    ) -> BoxFuture<'a, Result<IndexMade>> {
+        Box::pin(async move {
+            let name = &command.name;
+            let kept = &self.server.kept;
+            let indexes = &kept.indexes;
+            let refusal = indexes.refuses.lock().unwrap().clone();
+            let said = format!("w create {name}");
+            let begins = refusal.is_none() && !indexes.names().contains(name);
+            if begins {
+                indexes.all.lock().unwrap().push(index(name));
+                *indexes.making.lock().unwrap() = Some(IndexBuilding {
+                    name: name.clone(),
+                    percent: None,
+                    running: Duration::ZERO,
+                });
+            }
+            let (done, answer) = self.asked("create", said).await;
+            if !done {
+                indexes.remove(name);
+            }
+            answer?;
+            if id != CollectionId(Some([kept.collection.load(Ordering::SeqCst); 16])) {
+                return Ok(IndexMade::Refused(IndexRefusal::Replaced));
+            }
+            if let Some(refusal) = refusal {
+                return Ok(IndexMade::Refused(refusal));
+            }
+            if !begins {
+                return Ok(IndexMade::Made);
+            }
+            let takes = *indexes.takes.lock().unwrap();
+            let since = tokio::time::Instant::now();
+            while indexes.making.lock().unwrap().is_some() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                if !takes.is_zero() && since.elapsed() >= takes {
+                    indexes.ready();
+                }
+            }
+            Ok(match indexes.names().contains(name) {
+                true => IndexMade::Made,
+                false => IndexMade::Refused(IndexRefusal::Stopped),
+            })
+        })
+    }
+
+    fn drop_index<'a>(
+        &'a mut self,
+        _: &'a CollectionName,
+        id: CollectionId,
+        index: &'a str,
+    ) -> BoxFuture<'a, Result<Result<(), IndexRefusal>>> {
+        Box::pin(async move {
+            let (done, answer) = self.asked("drop", format!("w drop {index}")).await;
+            let kept = &self.server.kept;
+            if id != CollectionId(Some([kept.collection.load(Ordering::SeqCst); 16])) {
+                return Ok(Err(IndexRefusal::Replaced));
+            }
+            if let Some(refusal) = kept.indexes.refuses.lock().unwrap().clone() {
+                return Ok(Err(refusal));
+            }
+            let was_there = done && kept.indexes.remove(index);
+            answer?;
+            Ok(was_there.then_some(()).ok_or(IndexRefusal::NotThere))
+        })
+    }
+
     fn commit(&mut self) -> BoxFuture<'_, Result<Written>> {
         Box::pin(async {
             let (done, answer) = self.asked("commit", "w commit".into()).await;
             if done && let Some(together) = self.together.take() {
                 self.server.kept.put(together);
             }
-            self.server.kept.committed.store(done, Ordering::SeqCst);
+            self.committed = done;
             Ok(match answer? {
                 Some(refusal) => Written::Refused(refusal),
                 None => Written::Saved,
             })
+        })
+    }
+
+    fn found<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Option<CollectionFound>>> {
+        Box::pin(async move {
+            self.asked("found", "w found".into()).await.1?;
+            Ok(self.server.kept.found(name))
+        })
+    }
+
+    fn create_collection<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Result<(), CollectionRefusal>>> {
+        Box::pin(async move {
+            let (done, answer) = self.asked("create", format!("w create {name}")).await;
+            let collections = &self.server.kept.collections;
+            let refusal = collections.refuses.lock().unwrap().clone();
+            if done && (refusal.is_none() || collections.late.load(Ordering::SeqCst)) {
+                let mut others = collections.others.lock().unwrap();
+                others.push(name.collection.clone());
+            }
+            answer?;
+            Ok(refusal.map_or(Ok(()), Err))
+        })
+    }
+
+    fn drop_collection<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+        id: CollectionId,
+    ) -> BoxFuture<'a, Result<Result<(), CollectionRefusal>>> {
+        Box::pin(async move {
+            let (done, answer) = self.asked("drop", format!("w drop {name}")).await;
+            let kept = &self.server.kept;
+            assert_eq!(kept.found(name).map(|found| found.id), Some(id));
+            let refusal = kept.collections.refuses.lock().unwrap().clone();
+            if done && (refusal.is_none() || kept.collections.late.load(Ordering::SeqCst)) {
+                kept.dropped.store(true, Ordering::SeqCst);
+            }
+            answer?;
+            Ok(refusal.map_or(Ok(()), Err))
         })
     }
 
@@ -954,7 +1484,7 @@ impl DocumentWriter for Writer {
             self.asked("settle", "w settle".into()).await.1?;
             Ok(if self.server.kept.alone.load(Ordering::SeqCst) {
                 Settled::Read
-            } else if self.server.kept.committed.load(Ordering::SeqCst) {
+            } else if self.committed {
                 Settled::Committed
             } else {
                 Settled::GivenUp

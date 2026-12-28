@@ -291,6 +291,7 @@ async fn sqlite_follows_keys_both_ways_and_back(cx: &mut TestAppContext) {
     });
 
     // A NULL value leads nowhere: no arrow goes, `⌘↓` stays, the menu says why.
+    links_ready(cx, window).await;
     click(cx, window, cell(1, 3));
     press(cx, window, "cmd-down");
     right_click(cx, window, cell(1, 3));

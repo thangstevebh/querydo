@@ -49,7 +49,7 @@ mod sort;
 mod tree_edit;
 
 use common::*;
-use fake::{Fake, Reply, Seen, Shop, fake as serve, list, only_reads, refused};
+use fake::{Fake, Reply, Seen, Shop, fake as serve, is_index_look, list, only_reads, refused};
 
 static SERVERS: LazyLock<Runtime> = LazyLock::new(|| Runtime::new().unwrap());
 
@@ -158,6 +158,9 @@ impl Server {
             .filter(|seen| seen.connection > 0)
             .filter(|seen| !matches!(seen.name(), "hello" | "explain"))
             .map(|seen| {
+                if is_index_look(&seen.command) {
+                    return "currentOp -".into();
+                }
                 let of = match seen.name() {
                     "getMore" => seen.command.get_str("collection"),
                     name => seen.command.get_str(name),

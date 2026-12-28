@@ -82,7 +82,8 @@ pub enum EntryKind {
     /// A read of documents with a condition, an order or a pipeline; its text is
     /// [`DocumentsRead::text`].
     Documents,
-    /// One command that changed documents; its text is [`DocumentsWrite::text`].
+    /// One command that changed documents, or a whole run of one that changes many of them; its text
+    /// is [`DocumentsWrite::text`].
     DocumentsWrite,
 }
 
@@ -293,15 +294,46 @@ impl DocumentsRead {
 pub struct DocumentsWrite {
     pub name: CollectionName,
     pub command: String,
+    /// A run over every document that a filter keeps.
+    pub bulk: Option<BulkWrite>,
+    /// It made or dropped an index, and changed no document itself.
+    pub index: Option<IndexWrite>,
+    /// It made or dropped the collection itself, or the view.
+    pub whole: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndexWrite {
+    /// The server was still building it when the app stopped hearing of it.
+    pub goes_on: bool,
+}
+
+/// What a run over many documents was to do; how far it came is the row count of its entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BulkWrite {
+    /// It deleted them; else it updated them.
+    pub deletes: bool,
+    /// The documents the user agreed to.
+    pub of: u64,
 }
 
 impl DocumentsWrite {
     /// The entry's text: one line of JSON with the database and the collection, then the command.
     pub fn text(&self) -> String {
-        let head = json!({
+        let mut head = json!({
             "database": self.name.database,
             "collection": self.name.collection,
         });
+        if let Some(bulk) = self.bulk {
+            let work = if bulk.deletes { "delete" } else { "update" };
+            head["bulk"] = json!({ "work": work, "of": bulk.of });
+        }
+        if let Some(index) = self.index {
+            head["index"] = json!({ "goes_on": index.goes_on });
+        }
+        if self.whole {
+            head["whole"] = json!(true);
+        }
         format!("{head}\n{}", self.command)
     }
 
@@ -311,9 +343,26 @@ impl DocumentsWrite {
         let (head, command) = text.split_once('\n')?;
         let head: Map<String, Value> = serde_json::from_str(head).ok()?;
         let name = |key: &str| head.get(key)?.as_str();
+        let bulk = head.get("bulk").and_then(|bulk| {
+            let deletes = match bulk.get("work")?.as_str()? {
+                "delete" => true,
+                "update" => false,
+                _ => return None,
+            };
+            let of = bulk.get("of")?.as_u64()?;
+            Some(BulkWrite { deletes, of })
+        });
+        let index = head.get("index").and_then(|index| {
+            let goes_on = index.get("goes_on")?.as_bool()?;
+            Some(IndexWrite { goes_on })
+        });
+        let whole = head.get("whole").and_then(Value::as_bool);
         Some(Self {
             name: CollectionName::new(name("database")?, name("collection")?),
             command: command.to_owned(),
+            bulk,
+            index,
+            whole: whole.unwrap_or_default(),
         })
     }
 }

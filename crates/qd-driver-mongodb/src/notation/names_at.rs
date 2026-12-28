@@ -1,15 +1,17 @@
-//! Which names go at the cursor of a filter or a pipeline being typed: the keys of the documents,
-//! and the stages. The text is read as far as it goes, as it is seldom whole while it is typed.
+//! Which names go at the cursor of a filter, a pipeline or a change being typed: the keys of the
+//! documents, the stages and the update operators. The text is read as far as it goes, as it is seldom whole while it is typed.
 
 use std::ops::Range;
 
 use qd_core::{DocumentColumn, Name, NameText, NamesAt};
 
 use super::places::places;
-use super::stage_text::STAGES;
+use super::stage_text::{OPERATORS, STAGES, Stage};
 use super::typed::{push_key, push_text};
 use super::{Reader, is_line_end, is_name_part, is_space, quoted_len, regex_end};
+use crate::change;
 use crate::condition::{GROUPS, Kind, key};
+use crate::edit::ID;
 use crate::stages::{READ_STAGES, leaves_keys};
 
 pub(crate) fn in_filter(text: &str, cursor: usize, columns: &[DocumentColumn]) -> Option<NamesAt> {
@@ -38,6 +40,30 @@ pub(crate) fn in_pipeline(
     let scan = Scan::new(&text[start..end], cursor - start, Scope::Stage, known);
     let mut names = scan.caret()?.names(columns);
     names.replace = names.replace.start + start..names.replace.end + start;
+    Some(names)
+}
+
+/// In a change of many documents: an object of operators, or a list of stages.
+pub(crate) fn in_change(text: &str, cursor: usize, columns: &[DocumentColumn]) -> Option<NamesAt> {
+    let cursor = text.floor_char_boundary(cursor);
+    let mut reader = Reader::new(text);
+    let is_list = reader.blank().is_ok() && reader.peek() == Some('[');
+    let mut names = match is_list {
+        true => in_pipeline(text, cursor, columns)?,
+        false => Scan::new(text, cursor, Scope::Operators, true)
+            .caret()?
+            .names(columns),
+    };
+    // No change of the id is sent, but a stage may leave it out or read it.
+    let of_id = |at: usize| {
+        let path = columns[at].path.as_deref().unwrap_or_default();
+        path.first().is_some_and(|key| key == ID)
+    };
+    let gives_id = |text: &str| !is_list || text.ends_with(": ") || !text.contains([':', '$']);
+    names.names.retain(|it| match it.name {
+        Name::Stage { name, .. } => !is_list || change::STAGES.contains(&name),
+        Name::Key(at) => !(of_id(at) && gives_id(&it.text)),
+    });
     Some(names)
 }
 
@@ -81,9 +107,11 @@ struct Caret {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
     Stage,
+    /// Of an update; an object has several.
+    Operator,
     /// A key compared with a value.
     Condition,
-    /// A key and what stands for it: `total: 1`.
+    /// A key and what stands for it: `total: 1`. The cursor goes to a `|` in that, or after it.
     Key(&'static str),
     /// `'total'`
     KeyText,
@@ -96,7 +124,8 @@ impl Caret {
         let names = match self.place {
             // A stage has one name.
             Place::Stage if !self.taken.is_empty() => Vec::new(),
-            Place::Stage => self.stages(),
+            Place::Stage => self.stages(&STAGES),
+            Place::Operator => self.stages(&OPERATORS),
             _ => {
                 let keys = columns.iter().enumerate();
                 keys.filter_map(|(at, column)| self.key(at, column))
@@ -110,8 +139,9 @@ impl Caret {
         }
     }
 
-    fn stages(&self) -> Vec<NameText> {
-        let stage = STAGES.iter().map(|stage| {
+    fn stages(&self, all: &[Stage]) -> Vec<NameText> {
+        let there = |stage: &&Stage| !self.taken.iter().any(|name| name == stage.name);
+        let stage = all.iter().filter(there).map(|stage| {
             let (text, select) = match self.has_value {
                 true => (stage.name.to_owned(), stage.name.len()..stage.name.len()),
                 false => stage.text(),
@@ -139,9 +169,12 @@ impl Caret {
             Place::Key(value) => {
                 push_key(&mut text, &name);
                 text.push_str(": ");
-                text.push_str(value);
+                let (before, after) = value.split_once('|').unwrap_or((value, ""));
+                text.push_str(before);
+                cursor = Some(text.len());
+                text.push_str(after);
             }
-            Place::Condition | Place::Stage => {
+            Place::Condition | Place::Stage | Place::Operator => {
                 let (before, after) = frame(Kind::of(column));
                 push_key(&mut text, &name);
                 text.push_str(": ");
@@ -170,6 +203,12 @@ enum Scope {
     Stage,
     /// The items are stages.
     Stages,
+    /// The names are update operators.
+    Operators,
+    /// Keys that an operator gives a value of their own kind.
+    Set,
+    /// Keys of an operator, each with what it takes, which names no other key.
+    Values(&'static str),
     /// Under each name, stages.
     Pipelines,
     /// What the stage of that name is given.
@@ -214,6 +253,16 @@ impl Scope {
                 _ => Self::Expression,
             },
             Self::Pipelines => Self::Stages,
+            Self::Operators => match name {
+                "$set" => Self::Set,
+                "$unset" => Self::Values("''"),
+                "$rename" => Self::Values("'|'"),
+                "$pullAll" => Self::Values("[|]"),
+                "$currentDate" => Self::Values("true"),
+                "$pop" => Self::Values("1"),
+                "$bit" => Self::Values("{|}"),
+                _ => Self::Values(""),
+            },
             Self::Keys(_) | Self::Expression => Self::Expression,
             _ => Self::Other,
         }
@@ -232,9 +281,10 @@ impl Scope {
     /// What the names of an object are.
     fn names(self) -> Option<Place> {
         match self {
-            Self::Filter => Some(Place::Condition),
+            Self::Filter | Self::Set => Some(Place::Condition),
             Self::Stage => Some(Place::Stage),
-            Self::Keys(value) => Some(Place::Key(value)),
+            Self::Operators => Some(Place::Operator),
+            Self::Keys(value) | Self::Values(value) => Some(Place::Key(value)),
             _ => None,
         }
     }
@@ -290,7 +340,7 @@ impl Frame {
     /// What the names of this object are, when they are known.
     fn offers(&self) -> Option<Place> {
         let place = self.scope.names()?;
-        (self.known || place == Place::Stage).then_some(place)
+        (self.known || matches!(place, Place::Stage | Place::Operator)).then_some(place)
     }
 }
 
@@ -559,6 +609,11 @@ mod tests {
     fn piped(text: &str) -> Option<NamesAt> {
         let cursor = text.find('|').expect("a cursor");
         in_pipeline(&text.replacen('|', "", 1), cursor, &columns())
+    }
+
+    fn changed(text: &str) -> Option<NamesAt> {
+        let cursor = text.find('|').expect("a cursor");
+        in_change(&text.replacen('|', "", 1), cursor, &columns())
     }
 
     fn called(it: &NameText, columns: &[DocumentColumn]) -> String {
@@ -951,6 +1006,89 @@ mod tests {
                     assert!(text[..end].get(found.replace).is_some());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn an_operator_goes_where_a_change_names_one() {
+        let names = |text: &str| {
+            let found = changed(text)?;
+            let names = found.names.iter().map(|it| called(it, &columns()));
+            Some(names.collect::<Vec<_>>())
+        };
+        let first = names("{|}").unwrap();
+        assert_eq!(first[..5], ["$set", "$unset", "$inc", "$rename", "$push"]);
+        assert_eq!(names("{$|}").unwrap(), first);
+        assert_eq!(names("{$s|").unwrap(), first);
+        let second = names("{$set: {status: 'paid'}, |}").unwrap();
+        assert!(!second.contains(&"$set".to_owned()));
+        assert_eq!(second.len(), first.len() - 1);
+        assert_eq!(put(changed, "{|}", "$set"), "{$set: {|}}");
+        assert_eq!(
+            put(changed, "{$i|: {total: 1}}", "$inc"),
+            "{$inc|: {total: 1}}"
+        );
+        // The stages of an update, not those of every pipeline.
+        let stages = names("[{|}]").unwrap();
+        assert_eq!(stages.len(), change::STAGES.len());
+        assert!(!stages.contains(&"$match".to_owned()));
+        assert_eq!(names("|"), None);
+        assert_eq!(names("{$set: {status: |}}"), None);
+        assert_eq!(names("{$set: {address: {|}}}"), None);
+    }
+
+    #[test]
+    fn a_key_goes_in_a_change_as_its_operator_takes_it() {
+        for (text, name, chosen) in [
+            ("{$set: {|}}", "status", "{$set: {status: '|'}}"),
+            (
+                "{$set: {|}}",
+                "total",
+                "{$set: {total: NumberDecimal('|')}}",
+            ),
+            (
+                "{$set: {|}}",
+                "address.city",
+                "{$set: {'address.city': '|'}}",
+            ),
+            ("{$set: {|}}", "number", "{$set: {number: |}}"),
+            ("{$inc: {to|}}", "total", "{$inc: {total: |}}"),
+            ("{$unset: {|}}", "status", "{$unset: {status: ''|}}"),
+            ("{$rename: {|}}", "status", "{$rename: {status: '|'}}"),
+            ("{$pullAll: {|}}", "address", "{$pullAll: {address: [|]}}"),
+            (
+                "{$currentDate: {|}}",
+                "placed_at",
+                "{$currentDate: {placed_at: true|}}",
+            ),
+            ("[{$set: {|}}]", "status", "[{$set: {status: |}}]"),
+            (
+                "[{$set: {total: '$|'}}]",
+                "total",
+                "[{$set: {total: '$total'|}}]",
+            ),
+            ("[{$unset: '|'}]", "status", "[{$unset: 'status'|}]"),
+        ] {
+            assert_eq!(put(changed, text, name), chosen, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_id_is_not_offered_where_it_would_be_changed() {
+        let has_id = |text: &str| {
+            let names = changed(text).unwrap().names;
+            names.iter().any(|it| called(it, &columns()) == "_id")
+        };
+        for text in [
+            "{$set: {|}}",
+            "{$inc: {|}}",
+            "[{$set: {|}}]",
+            "[{$unset: '|'}]",
+        ] {
+            assert!(!has_id(text), "{text}");
+        }
+        for text in ["[{$set: {total: '$|'}}]", "[{$project: {|}}]"] {
+            assert!(has_id(text), "{text}");
         }
     }
 }

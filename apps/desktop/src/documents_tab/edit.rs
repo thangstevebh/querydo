@@ -103,7 +103,7 @@ impl DocumentsView {
 
     /// Nothing under way would take the edit away, or is saving those there are.
     pub fn takes_edits(&self) -> bool {
-        self.saving.is_none() && self.front().work.is_none()
+        self.saving.is_none() && self.front().work.is_none() && !self.bulk_holds()
     }
 
     pub(super) fn is_saving(&self) -> bool {
@@ -219,10 +219,11 @@ impl DocumentsView {
         }
     }
 
-    /// Edits not saved: the yellow dot of the tab.
+    /// Edits not saved: the yellow dot of the tab. None of a collection that is gone, as nothing
+    /// can save them.
     pub fn has_edits(&self, cx: &App) -> bool {
         let grid = self.data_table().map(|table| table.read(cx).delegate());
-        grid.is_some_and(|grid| grid.holds_edits())
+        !self.outlives() && grid.is_some_and(|grid| grid.holds_edits())
     }
 
     /// Whether the documents of Data can be edited, once they are there; never those of Pipeline.
@@ -237,6 +238,9 @@ impl DocumentsView {
 
     /// Before the documents go: how many have edits, the one of the cell being edited included.
     pub fn edits_at_stake(&mut self, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        if self.outlives() {
+            return 0;
+        }
         if let Some(table) = self.data_table().cloned() {
             table.update(cx, |table, cx| {
                 let _ = ResultGrid::keep_edit(table, false, window, cx);
@@ -264,6 +268,9 @@ impl DocumentsView {
         };
         if self.page() != DocumentsPage::Data {
             return Review::NoEdits;
+        }
+        if self.outlives() {
+            return Review::Refused;
         }
         let kept = table.update(cx, |table, cx| {
             ResultGrid::keep_edit(table, true, window, cx)

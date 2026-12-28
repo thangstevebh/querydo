@@ -4,7 +4,7 @@
 use bson::raw::RawElement;
 use bson::spec::ElementType;
 use bson::{RawBsonRef, RawDocument};
-use qd_core::{DocumentBytes, DocumentValue};
+use qd_core::{DocumentBytes, DocumentIds, DocumentValue, IdBatch};
 
 /// The key of the one value in a [`DocumentValue`].
 const ONLY: &str = "v";
@@ -38,6 +38,22 @@ impl<'a> Slice<'a> {
         let mut document = Raw::default();
         document.put(ONLY, self);
         DocumentValue(DocumentBytes(document.finish()))
+    }
+
+    /// Among the ids of many documents: its kind, then its bytes.
+    pub fn keep_in(self, ids: &mut IdBatch) {
+        ids.push(&[&[self.kind as u8], self.bytes]);
+    }
+
+    /// One of the ids that [`keep_in`](Self::keep_in) kept.
+    pub fn kept(ids: &'a DocumentIds, at: usize) -> Option<Self> {
+        let (kind, bytes) = ids.get(at)?.split_first()?;
+        let kind = ElementType::from(*kind)?;
+        Some(Self { kind, bytes })
+    }
+
+    pub fn kind(self) -> ElementType {
+        self.kind
     }
 }
 
@@ -106,8 +122,19 @@ impl Raw {
         );
     }
 
+    /// The keys of a finished document, after those there are.
+    pub fn put_all(&mut self, document: &[u8]) {
+        let end = document.len().saturating_sub(1);
+        self.0
+            .extend_from_slice(document.get(4..end).unwrap_or_default());
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
     }
 
     pub fn finish(self) -> Vec<u8> {
@@ -120,7 +147,11 @@ impl Raw {
 
 /// `{_id: {$in: […]}}`, and `filter` too when there is one.
 pub(crate) fn with_ids(ids: &[DocumentValue], filter: Option<&DocumentBytes>) -> Vec<u8> {
-    let ids = one_of(ids);
+    both(one_of(ids.iter().filter_map(Slice::only)), filter)
+}
+
+/// `ids` and `filter` when there is one.
+pub(crate) fn both(ids: Vec<u8>, filter: Option<&DocumentBytes>) -> Vec<u8> {
     let Some(DocumentBytes(filter)) = filter else {
         return ids;
     };
@@ -132,9 +163,9 @@ pub(crate) fn with_ids(ids: &[DocumentValue], filter: Option<&DocumentBytes>) ->
     all.finish()
 }
 
-fn one_of(ids: &[DocumentValue]) -> Vec<u8> {
+pub(crate) fn one_of<'a>(ids: impl Iterator<Item = Slice<'a>>) -> Vec<u8> {
     let mut list = Raw::default();
-    for (at, id) in ids.iter().filter_map(Slice::only).enumerate() {
+    for (at, id) in ids.enumerate() {
         list.put(&at.to_string(), id);
     }
     let mut one_of = Raw::default();

@@ -3,14 +3,13 @@ use std::sync::Arc;
 
 use bson::{RawBsonRef, RawDocument, rawdoc};
 use qd_core::{
-    CollectionKind, CollectionName, CollectionSizes, DocumentBatch, DocumentCollection,
-    DocumentIndex, DocumentPlan, DocumentQuery, DocumentRead, DocumentValue, Error, Result,
-    ServerInfo,
+    CollectionKind, CollectionName, CollectionSizes, CollectionUse, DocumentBatch,
+    DocumentCollection, DocumentIndex, DocumentPlan, DocumentQuery, DocumentRead, DocumentValue,
+    Error, IndexBuilding, Result, ServerInfo,
 };
 use qd_driver::{BoxFuture, Canceller, DocumentSession};
 use tokio::sync::watch;
 
-use crate::catalog;
 use crate::check::{NOWHERE, elsewhere};
 use crate::command::{Aggregate, Command, Explained, Find};
 use crate::link::{Link, V6_0};
@@ -18,6 +17,7 @@ use crate::raw::with_ids;
 use crate::read::{Left, Open};
 use crate::stages::{Pipeline, document};
 use crate::wire::{Refusal, number, unreadable};
+use crate::{catalog, index};
 
 /// Names of collections and indexes come this many at a time.
 const NAMES: i64 = 1_000;
@@ -84,6 +84,25 @@ impl MongoDbSession {
     }
 
     /// All documents of a list, which the server gives in batches as it does a result.
+    /// The collections of `database`, and whether they are only the names this user may see.
+    async fn listed(&mut self, database: &str) -> Result<(Vec<DocumentBatch>, bool)> {
+        let mut names_only = false;
+        loop {
+            let command = Command::ListCollections {
+                database,
+                names_only,
+            };
+            match self.list(&command).await? {
+                Ok(answers) => return Ok((answers, names_only)),
+                // A user with rights to some collections may still ask for those.
+                Err(refusal) if refusal.code == Refusal::UNAUTHORIZED && !names_only => {
+                    names_only = true;
+                }
+                Err(refusal) => return Err(refusal.into_error()),
+            }
+        }
+    }
+
     async fn list(
         &mut self,
         command: &Command<'_>,
@@ -226,21 +245,7 @@ impl DocumentSession for MongoDbSession {
     ) -> BoxFuture<'a, Result<Vec<DocumentCollection>>> {
         Box::pin(async move {
             self.begin().await?;
-            let mut names_only = false;
-            let answers = loop {
-                let command = Command::ListCollections {
-                    database,
-                    names_only,
-                };
-                match self.list(&command).await? {
-                    Ok(answers) => break answers,
-                    // A user with rights to some collections may still ask for those.
-                    Err(refusal) if refusal.code == Refusal::UNAUTHORIZED && !names_only => {
-                        names_only = true;
-                    }
-                    Err(refusal) => return Err(refusal.into_error()),
-                }
-            };
+            let (answers, _) = self.listed(database).await?;
             let mut all = Vec::new();
             for answer in &answers {
                 all.extend(catalog::collections(answer)?);
@@ -253,6 +258,17 @@ impl DocumentSession for MongoDbSession {
             self.views
                 .extend(views.map(|view| CollectionName::new(database, &*view.name)));
             Ok(all)
+        })
+    }
+
+    fn uses<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Option<CollectionUse>>> {
+        Box::pin(async move {
+            self.begin().await?;
+            let (answers, names_only) = self.listed(&name.database).await?;
+            catalog::used(&answers, names_only, &name.collection)
         })
     }
 
@@ -278,6 +294,18 @@ impl DocumentSession for MongoDbSession {
                 all.extend(catalog::indexes(answer)?);
             }
             Ok(all)
+        })
+    }
+
+    fn building<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Vec<IndexBuilding>>> {
+        Box::pin(async move {
+            self.begin().await?;
+            let reply = self.link.ask(&Command::Building(name)).await?;
+            let (running, _) = reply.into_batch("firstBatch")?;
+            index::building(&running)
         })
     }
 

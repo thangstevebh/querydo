@@ -670,12 +670,17 @@ async fn closing_a_tab_takes_it_out_of_the_mark(cx: &mut TestAppContext) {
     mark_says(cx, window, 0, "Not connected").await;
 }
 
-/// Connections of querydo to the database, other than the one counting.
+/// Of this file alone: other test programs connect to `qd_test` at the same time.
+const OWN: &str = "qd_app_disconnect";
+
+/// Connections of querydo to `OWN`, counted from another database.
 fn app_backends(url: &str) -> usize {
     rows(
         url,
-        "select pid from pg_stat_activity
-          where application_name = 'querydo' and pid <> pg_backend_pid()",
+        &format!(
+            "select pid from pg_stat_activity
+              where application_name = 'querydo' and datname = '{OWN}'"
+        ),
     )
 }
 
@@ -699,18 +704,22 @@ async fn backends_become(cx: &mut TestAppContext, url: &str, count: usize) {
 #[gpui_kit::test]
 async fn postgres_disconnect_closes_the_server_connections(cx: &mut TestAppContext) {
     let url = postgres_url();
-    let before = app_backends(&url);
-    let window = window_of(cx, &[("pg", &url)], None).await;
+    let drop_own = format!("drop database if exists {OWN} with (force)");
+    rows(&url, &drop_own);
+    rows(&url, &format!("create database {OWN}"));
+    let (server, _) = url.rsplit_once('/').unwrap();
+    let window = window_of(cx, &[("pg", &format!("{server}/{OWN}"))], None).await;
     act(cx, window, |window, cx| {
         run(window, "select 1;", "cmd-enter", cx)
     });
     run_ended(cx, window).await;
     let title = act_read(cx, window, active_title);
     mark_says(cx, window, 0, &format!("Connected · {title}, schema tree")).await;
-    backends_become(cx, &url, before + 2).await;
+    backends_become(cx, &url, 2).await;
     act(cx, window, |window, cx| window.click(mark(0), cx));
     mark_says(cx, window, 0, "Not connected").await;
-    backends_become(cx, &url, before).await;
+    backends_become(cx, &url, 0).await;
+    rows(&url, &drop_own);
 }
 
 /// The mark's tooltip says who uses the connection. A click that opens the question before

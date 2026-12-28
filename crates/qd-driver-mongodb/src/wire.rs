@@ -5,7 +5,7 @@
 use std::io;
 use std::ops::Range;
 
-use bson::{RawBsonRef, RawDocument};
+use bson::{RawBsonRef, RawDocument, RawDocumentBuf};
 use qd_core::{DbError, DocumentBatch, Error, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -149,6 +149,8 @@ pub(crate) struct Refusal {
     name: Option<String>,
     message: String,
     labels: Vec<String>,
+    /// The values that two documents have, and no two may.
+    pub duplicate: Option<RawDocumentBuf>,
 }
 
 impl Refusal {
@@ -166,6 +168,7 @@ impl Refusal {
             labels: labels
                 .filter_map(|label| label.as_str().map(str::to_owned))
                 .collect(),
+            duplicate: answer.get_document("keyValue").ok().map(ToOwned::to_owned),
         })
     }
 
@@ -182,12 +185,21 @@ impl Refusal {
     pub const CURSOR_NOT_FOUND: i64 = 43;
     pub const COMMAND_NOT_FOUND: i64 = 59;
     pub const NAMESPACE_NOT_FOUND: i64 = 26;
+    pub const INDEX_NOT_FOUND: i64 = 27;
     pub const WRITE_CONFLICT: i64 = 112;
+    pub const LOCK_TIMEOUT: i64 = 24;
+    pub const NAMESPACE_EXISTS: i64 = 48;
+    /// Of a command that says how long it may take.
+    pub const TIME_IS_UP: i64 = 50;
     pub const NOT_ON_A_VIEW: i64 = 166;
     pub const QUERY_PLAN_KILLED: i64 = 175;
     pub const NO_SUCH_TRANSACTION: i64 = 251;
     pub const TRANSACTION_COMMITTED: i64 = 256;
+    /// Of an index that was dropped, or whose collection was, before it was ready.
+    pub const INDEX_BUILD_ABORTED: i64 = 276;
     pub const MECHANISM_UNAVAILABLE: i64 = 334;
+    /// The collection is not the one whose id the command has.
+    pub const OTHER_COLLECTION: i64 = 361;
 
     /// The user, or what proves who it is, is not one the server knows.
     pub fn unknown_user(&self) -> bool {

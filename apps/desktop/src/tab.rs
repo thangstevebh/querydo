@@ -113,6 +113,8 @@ pub enum RunEnd {
         outcome: String,
     },
     Failed(String),
+    /// A sentence of its own.
+    Told(Tone, String),
 }
 
 /// Results with cells not saved that something is about to remove. Which results a step removes.

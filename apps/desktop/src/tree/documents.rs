@@ -32,6 +32,17 @@ impl Databases {
         self.indexes.retain(|key, _| key.database != name);
     }
 
+    /// `name` is not there any more. The others stay as they were read.
+    pub fn lose(&mut self, name: &CollectionName) {
+        self.indexes.remove(name);
+        if let Some(known) = self.collections.get_mut(&name.database)
+            && let Some(before) = known.loaded()
+        {
+            let left = before.iter().filter(|it| it.name != name.collection);
+            *known = Load::Loaded(Arc::new(left.cloned().collect()));
+        }
+    }
+
     /// In the order the tree shows them: those of the server last. The one the connection opens is
     /// there also when the server has none of that name.
     fn shown<'a>(&'a self, source: &Source<'a>) -> Option<Vec<&'a str>> {
@@ -585,6 +596,32 @@ mod tests {
                 Vec::new()
             )
         );
+    }
+
+    /// Its row goes before the server is asked again, and nothing else does.
+    #[test]
+    fn a_collection_that_is_gone_leaves_the_others() {
+        let mut tree = Tree::shop();
+        let read = tree.read.as_mut().unwrap();
+        read.lose(&CollectionName::new("shop", "orders"));
+        read.lose(&CollectionName::new("shop", "none"));
+        read.lose(&CollectionName::new("zoo", "door_visits"));
+        let (rows, wants) = tree.draw();
+        assert_eq!(
+            rows[1..],
+            [
+                "  - shop",
+                "    - door_visits : time series",
+                "      - Indexes (0)",
+                "        No indexes.",
+                "    hidden_view : view",
+                "    paid_orders : view on orders",
+                "  + zoo",
+                "  + admin : system dim",
+                "  + local : system dim",
+            ]
+        );
+        assert_eq!(wants, [], "nothing is read for a row that went");
     }
 
     #[test]

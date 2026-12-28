@@ -705,7 +705,7 @@ fn expand_button(which: BarField, open: bool, cx: &mut Context<MainWindow>) -> A
     .into_any_element()
 }
 
-fn field_editor(editor: &Entity<EditorState>, line: f32, cx: &App) -> Editor {
+pub(crate) fn field_editor(editor: &Entity<EditorState>, line: f32, cx: &App) -> Editor {
     Editor::new(editor)
         .appearance(false)
         .gutter_style(GutterStyle::default().with_gap(px(0.)))

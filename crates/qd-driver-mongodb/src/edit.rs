@@ -546,7 +546,7 @@ fn condition(filter: &mut Raw, path: &str, was: &RawElement<'_>, document: &[u8]
     }
 }
 
-fn push_document(out: &mut String, document: &[u8]) {
+pub(crate) fn push_document(out: &mut String, document: &[u8]) {
     if let Ok(document) = RawDocument::from_bytes(document) {
         push_entries(out, document.iter_elements().map(Result::ok), 0);
     }
@@ -651,7 +651,7 @@ const TAKEN: [&str; 79] = [
 ];
 
 /// `db.orders`, and `db.getCollection('daily-orders')` where that is no name in JavaScript.
-fn named(collection: &str) -> String {
+pub(crate) fn named(collection: &str) -> String {
     let plain = collection.starts_with(|c: char| c.is_ascii_alphabetic())
         && collection
             .chars()

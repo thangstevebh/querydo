@@ -1074,3 +1074,25 @@ pub async fn a_server_out_of_reach_leaves_the_save_open_until_it_answers(
     println!("{round} saves for {unknown} without an answer to the commit");
     shop.end().await;
 }
+
+/// The stages that write 20,000 documents to `into`, whose index on `at` takes the server some
+/// seconds, and hardly any memory.
+pub fn places(into: &str) -> Vec<Document> {
+    let around = |of_angle: &str, middle: i32| {
+        let angle = doc! { "$multiply": ["$$i", std::f64::consts::TAU / 48.0] };
+        let place = doc! { "$subtract": [{ "$mod": ["$n", 2 * middle] }, middle] };
+        doc! { "$add": [place, { "$multiply": [3, { of_angle: angle }] }] }
+    };
+    let point = vec![around("$cos", 170), around("$sin", 70)];
+    let ring = doc! { "$map": { "input": { "$range": [0, 48] }, "as": "i", "in": point } };
+    let closed = doc! { "$concatArrays": ["$r", [{ "$first": "$r" }]] };
+    vec![
+        doc! { "$documents": [{ "n": { "$range": [0, 20_000] } }] },
+        doc! { "$unwind": "$n" },
+        doc! { "$set": { "r": ring } },
+        doc! { "$project": {
+            "_id": "$n", "n": 1, "at": { "type": "Polygon", "coordinates": [closed] },
+        } },
+        doc! { "$merge": into },
+    ]
+}

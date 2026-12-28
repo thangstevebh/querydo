@@ -42,28 +42,39 @@ use crate::theme::{color, tokens};
 use crate::ui::{self, Tone, message};
 use crate::window::MainWindow;
 
+mod bulk;
 mod columns;
 mod edit;
 pub(crate) mod export;
 mod filter;
+mod gone;
 mod history;
+mod indexes;
 mod links;
 mod pipeline;
 mod properties;
 mod sort;
 
+pub use bulk::{
+    BulkEnded, Changing, Looked, Looking, RanFilter, SampledCell, documents as documents_said,
+};
 pub use edit::{Connected, Review, SaveEnded};
 use edit::{Saving, Unsettled};
 pub(crate) use filter::sentences;
 
 use filter::FilterState;
 pub use filter::bar;
+use gone::Gone;
+pub(crate) use indexes::made as index_made;
+pub use indexes::{
+    IndexEnded, IndexFacts, IndexesRead, ReviewedDrop, ReviewedIndex, index_age, index_off,
+};
 use links::Links;
 pub use links::{Back, Lead, Link, Listed, Names, name_from, no_ids};
 use pipeline::{Pipeline, Ran};
 pub use pipeline::{Upto, pane};
 use properties::Details;
-pub use properties::Part as PropertiesPart;
+pub use properties::{Part as PropertiesPart, keys_text, page as properties_page};
 use sort::Unindexed;
 
 const PARTS: [DocumentsPage; 3] = [
@@ -112,6 +123,8 @@ pub struct DocumentsView {
     woken: bool,
     /// The connection was deleted: the tab keeps what it read, and the workspace forgets it.
     deleted: bool,
+    /// The collection is gone, and the tab has documents of it.
+    gone: Option<Gone>,
     /// What both parts may hold together.
     memory: TabMemory,
     data: Part,
@@ -128,6 +141,9 @@ pub struct DocumentsView {
     /// Of the edits of Data.
     saving: Option<Saving>,
     unsettled: Option<Unsettled>,
+    /// The changes of many documents at once.
+    bulk: bulk::Bulks,
+    indexes: indexes::Indexes,
 }
 
 /// A part of the tab that reads: its connection, the read under way and what the last one gave.
@@ -136,6 +152,8 @@ struct Part {
     documents: Option<DocumentsHandle>,
     area: Area,
     work: Option<Work>,
+    /// The connection's name, as of the read shown.
+    server: String,
     /// More documents the grid asked for as it scrolled.
     more: Option<Work>,
     shown: Option<Shown>,
@@ -188,6 +206,14 @@ impl DocumentsView {
         // A file written by hand may name no key.
         record.order.retain(|sort| !sort.key.is_empty());
         record.columns.retain(|key| !key.is_empty());
+        let part = || Part {
+            area: match record.gone {
+                true => Area::Gone,
+                false => Area::NotLoaded,
+            },
+            ..Part::default()
+        };
+        let (data, pipeline, properties) = (part(), part(), part());
         Self {
             filter: FilterState::new(&record.filter, window, cx),
             stages: Pipeline::new(&record.pipeline, window, cx),
@@ -195,10 +221,11 @@ impl DocumentsView {
             collection: None,
             woken: false,
             deleted: false,
+            gone: None,
             memory: cx.global::<EngineBridge>().engine().tab_memory(),
-            data: Part::default(),
-            pipeline: Part::default(),
-            properties: Part::default(),
+            data,
+            pipeline,
+            properties,
             about: None,
             _asking: None,
             links: Links::default(),
@@ -206,6 +233,8 @@ impl DocumentsView {
             exporting: None,
             saving: None,
             unsettled: None,
+            bulk: bulk::Bulks::default(),
+            indexes: indexes::Indexes::default(),
         }
     }
 
@@ -292,9 +321,16 @@ impl DocumentsView {
             .is_some_and(|work| work.cancelling)
     }
 
+    /// What Cancel stops at a part: a read or a save, else a change of many documents, which has a
+    /// connection of its own.
+    fn under_way(&self, page: DocumentsPage) -> Option<&Work> {
+        let bulk = self.bulk_work().filter(|_| page == DocumentsPage::Data);
+        self.asked_now(page).or(bulk)
+    }
+
     /// What the server is at for a part: a save, the first documents, else the older of more of them
     /// and their count, as it answers one request after another.
-    fn under_way(&self, page: DocumentsPage) -> Option<&Work> {
+    fn asked_now(&self, page: DocumentsPage) -> Option<&Work> {
         if let Some(saving) = self.saving.as_ref().filter(|_| page == DocumentsPage::Data) {
             return Some(&saving.work);
         }
@@ -439,7 +475,7 @@ impl DocumentsView {
     /// Load, Run and `⌘↵` at Data: the documents from the first one again. The connection stays open
     /// between reads, and one that dropped is opened again.
     pub fn run(&mut self, saved: &SavedConnection, window: &mut Window, cx: &mut Context<Self>) {
-        if self.data.work.is_some() || self.saving.is_some() || self.deleted {
+        if self.data.work.is_some() || self.saving.is_some() || self.is_over() {
             return;
         }
         self.woken = true;
@@ -447,6 +483,7 @@ impl DocumentsView {
         let Some(sent) = self.read_filter(cx) else {
             return;
         };
+        self.bulk_was_read();
         // The next read would wait for its answer.
         if self.is_counting() {
             self.give_way(cx);
@@ -496,8 +533,11 @@ impl DocumentsView {
             return self.cancel_export(cx);
         }
         let page = self.record.page;
-        if page == DocumentsPage::Data && self.cancel_save(cx) {
-            return;
+        if page == DocumentsPage::Data {
+            self.cancel_bulk(cx);
+            if self.cancel_save(cx) || self.asked_now(page).is_none() {
+                return;
+            }
         }
         let Some(documents) = self.front().documents.clone() else {
             return self.stopped(page, Stop::Read(Error::Cancelled), cx);
@@ -526,7 +566,7 @@ impl DocumentsView {
 
     /// What the server is at ends, as the filter it is about is no longer the one asked for.
     fn give_way(&mut self, cx: &mut Context<Self>) {
-        let slow = self.under_way(DocumentsPage::Data).is_some();
+        let slow = self.asked_now(DocumentsPage::Data).is_some();
         let busy = self.data.work.take().is_some() || self.is_counting() || slow;
         self.filter.counting = None;
         let data = &mut self.data;
@@ -562,6 +602,9 @@ impl DocumentsView {
         let part = self.part_mut(page);
         let work = part.work.take();
         let since = work.as_ref().map(|work| work.since.elapsed());
+        if let Some(work) = &work {
+            part.server.clone_from(&work.name);
+        }
         if let Some(asked) = work.and_then(|work| work.asked) {
             let came = match &status.state {
                 RunState::Failed(error) => Err(error),
@@ -573,7 +616,7 @@ impl DocumentsView {
         part.more = None;
         part.indexes = indexes;
         let sent = part.sent.take().unwrap_or_default();
-        self.is_there();
+        self.is_there(cx);
         let buffer = run.buffer();
         if page == DocumentsPage::Data {
             self.about = None;
@@ -628,16 +671,6 @@ impl DocumentsView {
             self.dim(cx);
         }
         cx.notify();
-    }
-
-    /// The server has the collection: no part goes on saying that it is gone.
-    fn is_there(&mut self) {
-        for page in PARTS {
-            let area = &mut self.part_mut(page).area;
-            if *area == Area::Gone {
-                *area = Area::NotLoaded;
-            }
-        }
     }
 
     /// The arrows, the funnels and the clicks of the heads of a read.
@@ -719,13 +752,22 @@ impl DocumentsView {
         let Some(page) = page else {
             return;
         };
+        let outlives = self.outlives();
         let part = self.part_mut(page);
         if let Some(shown) = &mut part.shown {
             shown.came(status.clone(), cx);
         }
         let more = part.more.take();
         match &status.state {
-            RunState::Failed(error) => self.failed(page, error, cx),
+            // It ended with the collection, which the line over the documents says.
+            _ if outlives => {}
+            RunState::Failed(error) => {
+                let is_gone = matches!(error, Error::NoSuchCollection(_));
+                let server = part.server.clone();
+                if !is_gone || !self.outlive(self.not_found(&server), cx) {
+                    self.failed(page, error, cx);
+                }
+            }
             // Given up for the read under way.
             RunState::Cancelled if part.work.is_some() => {}
             RunState::Cancelled => {
@@ -759,7 +801,13 @@ impl DocumentsView {
             Stop::Read(Error::Cancelled) => part.area = Area::Cancelled(after),
             Stop::Read(Error::NoSuchCollection(_)) => {
                 part.area = Area::Gone;
-                if known || part.shown.is_some() {
+                let had = part.shown.is_some();
+                self.record.gone = true;
+                cx.emit(Changed);
+                let said = self.not_found(&work.name);
+                if self.outlive(said.clone(), cx) {
+                    refused = Some(said);
+                } else if known || had {
                     let gone = gone_text(&self.record.collection, &work.name);
                     let text = format!("{gone} {}", t!("collection.gone_note"));
                     self.part_mut(page).problem = Some(Problem::Failed(text.into()));
@@ -807,6 +855,9 @@ impl DocumentsView {
         part.problem = Some(problem);
         if connect::is_lost(error) {
             connect::close_readers(part.documents.take(), cx);
+            if page == DocumentsPage::Properties {
+                self.indexes.lose_sight();
+            }
         }
     }
 
@@ -823,6 +874,7 @@ impl DocumentsView {
         }
         self.filter.counting = None;
         self._asking = None;
+        self.indexes.lose_sight();
         cx.notify();
     }
 
@@ -1102,7 +1154,7 @@ pub fn strip(
     let read = view.read(cx);
     let page = read.record.page;
     let progress = read
-        .under_way(page)
+        .asked_now(page)
         .filter(|work| match page {
             DocumentsPage::Properties => {
                 read.details.is_read() && work.since.elapsed() >= SPIN_AFTER
@@ -1154,8 +1206,8 @@ fn page_tab(
         })
 }
 
-/// What the part in front shows. `name`: the connection of the tab, unless that was deleted.
-/// `narrow`: there is no room for long lines.
+/// What Data and Pipeline show; [`properties_page`] is the third part. `name`: the connection of
+/// the tab, unless that was deleted. `narrow`: there is no room for long lines.
 pub fn page(
     view: &Entity<DocumentsView>,
     name: Option<&str>,
@@ -1165,12 +1217,14 @@ pub fn page(
     narrow: bool,
     cx: &mut Context<MainWindow>,
 ) -> AnyElement {
-    if view.read(cx).record.page == DocumentsPage::Properties {
-        return properties::page(view, name, focus, cx);
-    }
     let read = view.read(cx);
     let (part, of_data) = (read.front(), read.record.page == DocumentsPage::Data);
     let mut messages = Vec::new();
+    if of_data {
+        messages.extend(bulk::lines(read, cx));
+    }
+    let shown = part.shown.as_ref();
+    messages.extend(shown.and_then(|shown| gone::line(read, Some(shown), cx)));
     if let Some(shown) = part.shown.as_ref().filter(|_| of_data) {
         messages.extend(result_view::edit_lines(shown.table.read(cx).delegate(), cx));
     }
@@ -1311,7 +1365,11 @@ fn footer(view: &DocumentsView, shown: &Shown, cx: &Context<MainWindow>) -> Foot
     // Those a save added count, and those it deleted do not.
     let (added, gone) = grid.edit.saved_rows();
     let there = (shown.status.loaded + added).saturating_sub(gone);
-    let (documents, elapsed) = footer_text(&shown.status, there, total);
+    let (documents, elapsed) = match grid.is_cut() {
+        _ if view.outlives() => (gone::documents(shown, cx), None),
+        true => (bulk::cut_text(view, grid), Some(time(shown.status.elapsed))),
+        false => footer_text(&shown.status, there, total),
+    };
     let mut parts = vec![result_view::said("result-rows", documents.into())];
     if of_data && view.can_count() {
         let button = small_button(
@@ -1335,7 +1393,10 @@ fn footer(view: &DocumentsView, shown: &Shown, cx: &Context<MainWindow>) -> Foot
         exporting,
         cx,
     ));
-    parts.extend(result_view::edit_footer(grid, cx));
+    match bulk::lock(view).filter(|_| of_data) {
+        Some(lock) => parts.push(lock),
+        None => parts.extend(result_view::edit_footer(grid, cx)),
+    }
     Footer::line(parts)
 }
 

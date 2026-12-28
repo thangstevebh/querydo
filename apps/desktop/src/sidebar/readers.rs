@@ -1,18 +1,22 @@
 //! The connection the tree reads a database without SQL over: one for the tree, apart from those of
 //! the tabs. It opens the first time a node needs it; each part is read when its node opens.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::*;
-use qd_core::{CollectionInfo, CollectionName, DocumentCollection, DocumentIndex, Error};
-use qd_engine::{DocumentsHandle, Load, PointsHandle};
+use qd_core::{
+    CollectionInfo, CollectionKind, CollectionName, DocumentCollection, DocumentIndex, Error,
+};
+use qd_engine::{DocumentTexts, DocumentsHandle, Load, PointsHandle};
 use qd_store::{CollectionPage, ConnectionId, DocumentsPage, SavedConnection};
 use rust_i18n::t;
 
 use super::{Sidebar, SidebarEvent};
 use crate::bridge::EngineBridge;
 use crate::connect::{self, Reader};
+use crate::documents_tab::index_off;
 use crate::tree::{Collections, Databases, NodeKey, Phase, Want};
 
 pub(super) struct ReadTree {
@@ -103,6 +107,7 @@ impl Sidebar {
         let Some(tree) = self.readers.get_mut(&id) else {
             return;
         };
+        let of_databases = matches!(part, Part::Databases(Ok(_)));
         if part.lost() {
             // The next read opens a new one: the driver opens its own again, but not SSH.
             tree.phase = Phase::Closed;
@@ -132,6 +137,10 @@ impl Sidebar {
             }
         }
         self.rebuild(cx);
+        self.show_new();
+        if of_databases {
+            self.pick_what_is_left();
+        }
     }
 
     fn open_named_database(&mut self, id: ConnectionId) {
@@ -219,6 +228,139 @@ impl Sidebar {
         }
     }
 
+    /// The connection the tree reads a database of documents over, while it has one.
+    pub fn documents_handle(&self, id: ConnectionId) -> Option<DocumentsHandle> {
+        match &self.readers.get(&id)?.reader {
+            Some(Reader::Documents(documents)) => Some(documents.clone()),
+            _ => None,
+        }
+    }
+
+    /// The app made a collection. `shows`: its row, to come into view once it is read.
+    pub fn collection_made(
+        &mut self,
+        id: ConnectionId,
+        name: &CollectionName,
+        shows: Option<NodeKey>,
+        cx: &mut Context<Self>,
+    ) {
+        if shows.is_some() {
+            self.open
+                .insert(NodeKey::Database(id, name.database.as_str().into()));
+        }
+        self.shows = shows;
+        self.read_over(id, &name.database, cx);
+    }
+
+    /// The server has no such collection any more: its row goes now, and what else changed with it
+    /// is read.
+    pub fn collection_dropped(
+        &mut self,
+        id: ConnectionId,
+        name: &CollectionName,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tree) = self.readers.get_mut(&id) {
+            tree.databases.lose(name);
+        }
+        let (database, collection): (Arc<str>, Arc<str>) = (
+            name.database.as_str().into(),
+            name.collection.as_str().into(),
+        );
+        let indexes = NodeKey::DocumentIndexes(id, database.clone(), collection.clone());
+        self.open.remove(&indexes);
+        self.open
+            .remove(&NodeKey::Documents(id, database, collection));
+        self.read_over(id, &name.database, cx);
+    }
+
+    /// The databases of the server and the collections of this one are read again. Those known
+    /// show until then.
+    pub fn read_over(&mut self, id: ConnectionId, database: &str, cx: &mut Context<Self>) {
+        let Some(tree) = self.readers.get_mut(&id) else {
+            return;
+        };
+        match tree.reader.clone() {
+            Some(reader) => {
+                let collections = Want::DocumentCollections(database.into());
+                for want in [Want::Databases, collections] {
+                    let reading = read(id, want.clone(), reader.clone(), cx);
+                    // One on its way may have asked before the change.
+                    tree.reading.insert(want, reading);
+                }
+            }
+            None => {
+                tree.databases.names = Load::default();
+                tree.databases.forget(database);
+            }
+        }
+        self.rebuild(cx);
+    }
+
+    /// The row of a new collection comes into view with the read that has it, below the one before
+    /// it.
+    fn show_new(&mut self) {
+        let row = self.shows.as_ref().and_then(|key| self.position(key));
+        let Some(ix) = row else {
+            return;
+        };
+        self.shows = None;
+        // The list has not laid the new row out: where it comes is known from the one before it.
+        let before = ix.saturating_sub(1);
+        let seen = self.list.viewport_bounds();
+        let in_view = self.list.bounds_for_item(before).is_some_and(|before| {
+            before.top() >= seen.top() && before.bottom() + before.size.height <= seen.bottom()
+        });
+        if !in_view {
+            self.list.scroll_to(ListOffset {
+                item_ix: before,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
+    /// The database picked went with its last collection.
+    pub(super) fn pick_what_is_left(&mut self) {
+        let Some(key @ NodeKey::Database(id, _)) = self.picked.only() else {
+            return;
+        };
+        let id = *id;
+        let read = self.readers.get(&id);
+        let is_read = read.is_some_and(|tree| tree.databases.names.loaded().is_some());
+        let connection = NodeKey::Connection(id);
+        if is_read && self.position(key).is_none() && self.open.contains(&connection) {
+            self.picked.set(Some(connection));
+        }
+    }
+
+    /// The collections that the app is writing to.
+    pub fn set_writing(
+        &mut self,
+        writing: HashSet<(ConnectionId, CollectionName)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.writing != writing {
+            self.writing = writing;
+            cx.notify();
+        }
+    }
+
+    /// The same for the indexes of a collection.
+    pub fn indexes_read(
+        &mut self,
+        id: ConnectionId,
+        name: &CollectionName,
+        indexes: Vec<DocumentIndex>,
+        cx: &mut Context<Self>,
+    ) {
+        let tree = self.readers.get_mut(&id);
+        let known = tree.and_then(|tree| tree.databases.indexes.get_mut(name));
+        if let Some(known) = known.filter(|known| known.loaded().is_some()) {
+            *known = Load::Loaded(Arc::new(indexes));
+            self.rebuild(cx);
+        }
+    }
+
     /// The tree read the collections of the database, and this one is not there.
     pub fn lacks_collection(&self, id: ConnectionId, name: &CollectionName) -> bool {
         let tree = self.readers.get(&id);
@@ -247,6 +389,112 @@ impl Sidebar {
         if let Some((saved, name)) = self.documents_of(key) {
             cx.emit(SidebarEvent::ExportCollection(saved, name));
         }
+    }
+
+    /// Create Index… of the indexes that `key` is, or Drop Index… of the one that it is.
+    pub(super) fn change_indexes(&mut self, key: &NodeKey, cx: &mut Context<Self>) {
+        let Some((connection, name, collection)) = self.collection_of(key) else {
+            return;
+        };
+        let collection = collection.clone();
+        let drops = match key {
+            NodeKey::DocumentIndex(_, _, _, index) => {
+                let tree = self.readers.get(&connection);
+                let known = tree.and_then(|tree| tree.databases.indexes.get(&name)?.loaded());
+                let mut known = known.into_iter().flat_map(|known| known.iter());
+                let Some(index) = known.find(|known| known.name == **index) else {
+                    return;
+                };
+                Some(index.clone())
+            }
+            _ => None,
+        };
+        cx.emit(SidebarEvent::ChangeIndexes {
+            connection,
+            name,
+            collection,
+            drops,
+        });
+    }
+
+    /// New Collection… of the database `key` is.
+    pub(super) fn new_collection(&mut self, key: &NodeKey, cx: &mut Context<Self>) {
+        if let (Some(saved), Some(database)) = (self.saved_of(key), key.database()) {
+            let (saved, database) = (saved.clone(), database.to_string());
+            cx.emit(SidebarEvent::NewCollection(saved, database));
+        }
+    }
+
+    /// Drop Collection… or Drop View… of the row `key`.
+    pub(super) fn drop_collection(&mut self, key: &NodeKey, cx: &mut Context<Self>) {
+        let Some((_, name, collection)) = self.collection_of(key) else {
+            return;
+        };
+        let collection = collection.clone();
+        if let Some(saved) = self.saved_of(key).cloned() {
+            cx.emit(SidebarEvent::DropCollection(saved, name, collection));
+        }
+    }
+
+    pub(super) fn is_document_view(&self, key: &NodeKey) -> bool {
+        let of_it = self.collection_of(key);
+        of_it.is_some_and(|(_, _, it)| matches!(it.kind, CollectionKind::View { .. }))
+    }
+
+    /// Why no collection can be made in the database that `key` is, whatever the connection.
+    pub(super) fn new_collection_off(&self, key: &NodeKey, cx: &App) -> Option<Cow<'static, str>> {
+        // The driver tells the databases there can be none in, whatever the name.
+        let name = CollectionName::new(&**key.database()?, "a");
+        self.texts_of(key, cx)?
+            .collection_command(&name)
+            .err()
+            .map(Cow::from)
+    }
+
+    /// The same for dropping the collection that `key` is.
+    pub(super) fn drop_collection_off(&self, key: &NodeKey, cx: &App) -> Option<Cow<'static, str>> {
+        let Some((id, name, collection)) = self.collection_of(key) else {
+            return Some(t!("documents.not_listed"));
+        };
+        if let Err(why) = self.texts_of(key, cx)?.collection_drop(&name) {
+            return Some(why.into());
+        }
+        if collection.kind == CollectionKind::TimeSeries {
+            return Some(t!("collections.time_series", name = name.collection));
+        }
+        let writing = self.writing.contains(&(id, name.clone()));
+        writing.then(|| t!("collections.writing", name = name.collection))
+    }
+
+    fn texts_of(&self, key: &NodeKey, cx: &App) -> Option<DocumentTexts> {
+        let kind = self.saved_of(key)?.config.kind;
+        cx.global::<EngineBridge>().engine().document_texts(kind)
+    }
+
+    /// Why nothing can be done to the indexes that `key` is, whatever the connection.
+    pub(super) fn indexes_off(&self, key: &NodeKey) -> Option<Cow<'static, str>> {
+        let (_, name, collection) = self.collection_of(key)?;
+        if collection.kind == CollectionKind::TimeSeries {
+            return Some(t!("indexes.time_series", name = name.collection));
+        }
+        match key {
+            NodeKey::DocumentIndex(_, _, _, index) => {
+                index_off(index).map(|why| why.to_string().into())
+            }
+            _ => None,
+        }
+    }
+
+    /// The collection that the row `key` is under, as the tree read it.
+    fn collection_of(
+        &self,
+        key: &NodeKey,
+    ) -> Option<(ConnectionId, CollectionName, &DocumentCollection)> {
+        let (id, (database, name)) = (key.connection()?, key.documents()?);
+        let collections = &self.readers.get(&id)?.databases.collections;
+        let mut collections = collections.get(&**database)?.loaded()?.iter();
+        let collection = collections.find(|collection| collection.name == **name)?;
+        Some((id, CollectionName::new(&**database, &**name), collection))
     }
 
     fn documents_of(&self, key: &NodeKey) -> Option<(SavedConnection, CollectionName)> {

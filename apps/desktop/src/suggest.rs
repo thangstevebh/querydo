@@ -442,6 +442,8 @@ pub fn find_in_filter(
 pub enum DocumentPart {
     Filter,
     Pipeline,
+    /// Of many documents at once.
+    Change,
 }
 
 /// What such a text is suggested.
@@ -460,6 +462,7 @@ impl DocumentKeys {
         let at = match self.part {
             DocumentPart::Filter => self.texts.names_in_filter(text, cursor, &columns),
             DocumentPart::Pipeline => self.texts.names_in_pipeline(text, cursor, &columns),
+            DocumentPart::Change => self.texts.names_in_change(text, cursor, &columns),
         }?;
         let items = at.names.iter().map(|it| {
             let (label, kind, note) = match it.name {
@@ -506,6 +509,33 @@ pub fn find_in_documents(text: &str, cursor: usize, known: DocumentKeys) -> Opti
         status,
         wants: Vec::new(),
     })
+}
+
+/// What to offer in a field that holds one name: `text` is all of it.
+fn find_name(text: &str, names: Vec<(String, String)>) -> Found {
+    let items = names.into_iter().map(|(name, note)| Item {
+        insert: name.clone(),
+        label: name,
+        kind: ItemKind::Column,
+        note,
+        detail: String::new(),
+    });
+    let items: Vec<Item> = match text.is_empty() {
+        true => items.collect(),
+        false => ranked(text, items.collect()),
+    };
+    // `Enter` on a name typed whole is for the form that the field is in.
+    let complete = items.first().is_some_and(|item| item.label == text);
+    Found {
+        replace: 0..text.len(),
+        typed: text.to_owned(),
+        auto: !text.is_empty() && !items.is_empty(),
+        complete,
+        keyword_place: false,
+        items,
+        status: Status::Ready,
+        wants: Vec::new(),
+    }
 }
 
 /// The name of `item` as it goes in where the cursor is now.
@@ -1014,6 +1044,9 @@ pub type FilterKeys = Rc<dyn Fn(&App) -> (Vec<FilterKey>, bool)>;
 /// None until the database of the tab's connection is known.
 pub type DocumentKeysNow = Rc<dyn Fn(&App) -> Option<DocumentKeys>>;
 
+/// Names, each with its note, for a field that holds one of them and nothing else.
+pub type NamesNow = Rc<dyn Fn(&App) -> Vec<(String, String)>>;
+
 /// What stands before the text of a field of a canvas. The table is never read: it only makes
 /// what follows a condition.
 const CANVAS_PREFIX: &str = "select * from t where ";
@@ -1032,6 +1065,7 @@ enum Source {
     },
     Filter(FilterKeys),
     Documents(DocumentKeysNow),
+    Names(NamesNow),
 }
 
 /// What a chosen item does to the editor's text.
@@ -1130,6 +1164,11 @@ impl Suggest {
         cx: &mut Context<Self>,
     ) -> Self {
         Self::with(editor, Source::Documents(keys), cx)
+    }
+
+    /// The suggestions of a field that holds one name.
+    pub fn of_names(editor: Entity<EditorState>, names: NamesNow, cx: &mut Context<Self>) -> Self {
+        Self::with(editor, Source::Names(names), cx)
     }
 
     fn with(editor: Entity<EditorState>, source: Source, cx: &mut Context<Self>) -> Self {
@@ -1233,7 +1272,7 @@ impl Suggest {
     fn prefix(&self) -> &str {
         match &self.source {
             Source::Sql { prefix, .. } => prefix,
-            Source::Filter(_) | Source::Documents(_) => "",
+            Source::Filter(_) | Source::Documents(_) | Source::Names(_) => "",
         }
     }
 
@@ -1379,6 +1418,12 @@ impl Suggest {
                 };
                 insert
             }
+            Source::Names(_) => Insert {
+                replace: 0..text.len(),
+                select: item.insert.len()..item.insert.len(),
+                text: item.insert,
+                more: false,
+            },
         };
         let start = insert.replace.start;
         let select = start + insert.select.start..start + insert.select.end;
@@ -1401,7 +1446,7 @@ impl Suggest {
     fn metadata(&self, cx: &App) -> Option<Metadata> {
         match &self.source {
             Source::Sql { connection, .. } => connection.and_then(|id| Catalogs::get(id, cx)),
-            Source::Filter(_) | Source::Documents(_) => None,
+            Source::Filter(_) | Source::Documents(_) | Source::Names(_) => None,
         }
     }
 
@@ -1431,6 +1476,8 @@ impl Suggest {
                     Source::Sql { .. } => false,
                     Source::Filter(_) => c == '"',
                     Source::Documents(_) => matches!(c, '"' | '\''),
+                    // A name may hold any character.
+                    Source::Names(_) => true,
                 }
         });
         if self.menu.is_some() || self.explicit {
@@ -1480,6 +1527,12 @@ impl Suggest {
                 let (text, cursor) = (editor.value(), editor.cursor());
                 let found = keys(cx).and_then(|known| find_in_documents(&text, cursor, known));
                 self.show(found, started.elapsed(), None, None, cx);
+                return;
+            }
+            Source::Names(names) => {
+                let started = Instant::now();
+                let found = find_name(&editor.value(), names(cx));
+                self.show(Some(found), started.elapsed(), None, None, cx);
                 return;
             }
         };
@@ -1893,7 +1946,7 @@ mod tests {
 
     use super::{
         BoxColumn, CANVAS_PREFIX, CanvasBox, Failure, Found, Item, ItemKind, Query, Status,
-        complete, find, quote_reason, status_text, target,
+        complete, find, find_name, quote_reason, status_text, target,
     };
 
     fn query(text: &str, kind: DbKind) -> Query {
@@ -1928,6 +1981,31 @@ mod tests {
 
     fn offers(query: &Query, label: &str) -> bool {
         labels(query).iter().any(|offered| offered == label)
+    }
+
+    #[test]
+    fn a_field_of_one_name_offers_those_that_match_all_of_it() {
+        let names = || {
+            let names = ["status", "customer.name", "stated at", "total"];
+            names
+                .map(|name| (name.to_owned(), "string".to_owned()))
+                .to_vec()
+        };
+        let labels = |text: &str| -> Vec<String> {
+            let found = find_name(text, names());
+            assert_eq!(found.replace, 0..text.len());
+            found.items.into_iter().map(|item| item.label).collect()
+        };
+        assert_eq!(labels("").len(), 4, "`Ctrl+Space` in an empty field");
+        assert!(!find_name("", names()).auto, "it does not open by itself");
+        assert_eq!(labels("stat"), ["status", "stated at"]);
+        // A space is part of a name, not the end of a word.
+        assert_eq!(labels("stated a"), ["stated at"]);
+        assert_eq!(labels("customer.n"), ["customer.name"]);
+        assert!(labels("nothing").is_empty());
+        assert!(!find_name("nothing", names()).auto);
+        assert!(!find_name("statu", names()).complete);
+        assert!(find_name("status", names()).complete);
     }
 
     #[test]

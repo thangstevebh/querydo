@@ -13,7 +13,7 @@ use gpui_kit::component::input::{self, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qd_core::{CollectionName, Error, RelationKind, SshRoute};
+use qd_core::{CollectionName, DocumentCollection, DocumentIndex, Error, RelationKind, SshRoute};
 use qd_engine::{Catalog, Load, Metadata, Node};
 use qd_store::{
     CollectionPage, ConnectionFolder, ConnectionId, ConnectionStore, DocumentsPage, Environment,
@@ -118,6 +118,17 @@ pub enum SidebarEvent {
     OpenDocuments(SavedConnection, CollectionName, DocumentsPage),
     /// Export Collection… of a collection of documents, or of a view.
     ExportCollection(SavedConnection, CollectionName),
+    /// Create Index… of the indexes of a collection of documents, and Drop Index… of one of them.
+    ChangeIndexes {
+        connection: ConnectionId,
+        name: CollectionName,
+        collection: DocumentCollection,
+        drops: Option<DocumentIndex>,
+    },
+    /// New Collection… of this database.
+    NewCollection(SavedConnection, String),
+    /// Drop Collection… of a collection of documents, or Drop View….
+    DropCollection(SavedConnection, CollectionName, DocumentCollection),
     /// Import CSV… of a table. `metadata` reads its columns.
     ImportCsv {
         saved: SavedConnection,
@@ -181,6 +192,10 @@ pub struct Sidebar {
     trees: HashMap<ConnectionId, ConnectionTree>,
     /// The same of the databases without SQL.
     readers: HashMap<ConnectionId, ReadTree>,
+    /// The collections of documents the app is writing to: they can't be dropped meanwhile.
+    writing: HashSet<(ConnectionId, CollectionName)>,
+    /// The row of a collection just made, until it was read and is in view.
+    shows: Option<NodeKey>,
     /// Titles of the tabs holding a session of each connection, in tab order.
     users: HashMap<ConnectionId, Vec<SharedString>>,
     /// The marks follow every metadata connection, opened by the tree or by a tab's run.
@@ -308,6 +323,8 @@ impl Sidebar {
             visited: HashSet::new(),
             trees: HashMap::new(),
             readers: HashMap::new(),
+            writing: HashSet::new(),
+            shows: None,
             users: HashMap::new(),
             watching: HashMap::new(),
             quiet_mark: None,
@@ -474,6 +491,7 @@ impl Sidebar {
         self.environments = listing.environments;
         self.read_queries(cx);
         self.rebuild(cx);
+        self.pick_what_is_left();
         if self.open_folder_keys() != open_folders {
             cx.emit(SidebarEvent::OpenFolders);
         }
@@ -2474,6 +2492,9 @@ impl Sidebar {
             Item::ImportCsv => self.import_csv(&key, cx),
             Item::ExportTable | Item::ExportTables => self.export_tables(&key, cx),
             Item::ExportCollection => self.export_collection(&key, cx),
+            Item::CreateIndex | Item::DropIndex => self.change_indexes(&key, cx),
+            Item::NewCollection => self.new_collection(&key, cx),
+            Item::DropCollection => self.drop_collection(&key, cx),
             Item::CopyTable | Item::CopyTables => self.copy_tables(&key, cx),
         }
     }
@@ -2515,6 +2536,8 @@ impl Sidebar {
             .map(|row| t!("menu.no_sql", database = row.kind));
         let items = self.menu_items(menu.key.as_ref());
         let other_label = menu.key.as_ref().and_then(|key| self.open_other_label(key));
+        let of_view = menu.key.as_ref();
+        let of_view = of_view.is_some_and(|key| self.is_document_view(key));
         let grouped = !menu.group.is_empty();
         // Their number heads the menu, as in the menu bar.
         let heading = grouped.then(|| {
@@ -2525,6 +2548,7 @@ impl Sidebar {
             let (id, icon, label, keys) = item.look();
             let label = match (item, &other_label) {
                 (Item::OpenOther, Some(other)) => other.clone(),
+                (Item::DropCollection, _) if of_view => t!("collections.drop_view").into(),
                 _ => label,
             };
             let before = ix.checked_sub(1).map(|before| items[before]);
@@ -2532,7 +2556,12 @@ impl Sidebar {
             // connection's and a folder's in three groups.
             let rule = matches!(
                 item,
-                Item::Delete | Item::DeleteQuery | Item::DeleteFolder | Item::RenameFolder
+                Item::Delete
+                    | Item::DeleteQuery
+                    | Item::DeleteFolder
+                    | Item::RenameFolder
+                    | Item::DropIndex
+                    | Item::DropCollection
             ) || (item == Item::Edit && connection)
                 || (ix == 0 && grouped)
                 // What takes the rows in or out stands apart. An import is not there for a view.
@@ -2564,7 +2593,15 @@ impl Sidebar {
                     ))
                 || (item == Item::Refresh && before == Some(Item::NewTab) && no_sql.is_some());
             // Off, not hidden, so every connection's and table's menu keeps its order.
-            let import_off = item == Item::ImportCsv && read_only;
+            let writes = matches!(
+                item,
+                Item::ImportCsv
+                    | Item::CreateIndex
+                    | Item::DropIndex
+                    | Item::NewCollection
+                    | Item::DropCollection
+            );
+            let import_off = writes && read_only;
             // One of Export Tables and Copy Tables runs at a time; the other says why it is off.
             let busy = match (item, self.busy) {
                 (Item::ExportTable | Item::ExportTables, Some(Busy::Copying)) => {
@@ -2574,6 +2611,17 @@ impl Sidebar {
                     Some(t!("export_tables.busy"))
                 }
                 (Item::NewTab, _) => no_sql.clone(),
+                (Item::CreateIndex | Item::DropIndex, _) if !read_only => {
+                    menu.key.as_ref().and_then(|key| self.indexes_off(key))
+                }
+                (Item::NewCollection, _) if !read_only => {
+                    let key = menu.key.as_ref();
+                    key.and_then(|key| self.new_collection_off(key, cx))
+                }
+                (Item::DropCollection, _) if !read_only => {
+                    let key = menu.key.as_ref();
+                    key.and_then(|key| self.drop_collection_off(key, cx))
+                }
                 _ => None,
             };
             let off = (item == Item::Disconnect && !connected)
@@ -2594,7 +2642,11 @@ impl Sidebar {
                 .icon(icon)
                 .danger(matches!(
                     item,
-                    Item::Delete | Item::DeleteQuery | Item::DeleteFolder
+                    Item::Delete
+                        | Item::DeleteQuery
+                        | Item::DeleteFolder
+                        | Item::DropIndex
+                        | Item::DropCollection
                 ))
                 .disabled(off)
                 .rule_before(rule)
@@ -3284,6 +3336,13 @@ enum Item {
     ExportTables,
     /// Every document of a collection.
     ExportCollection,
+    /// Of the indexes of a collection of documents, and of one of them.
+    CreateIndex,
+    DropIndex,
+    /// Of a database of documents.
+    NewCollection,
+    /// Of a collection of documents, or of a view.
+    DropCollection,
     CopyTable,
     CopyTables,
     /// The table at the other end of a foreign key or a reference: its tab, at Data.
@@ -3378,6 +3437,30 @@ impl Item {
                 "menu-export-collection",
                 IconName::Download,
                 t!("menu.export_collection").into(),
+                None,
+            ),
+            Self::CreateIndex => (
+                "menu-create-index",
+                IconName::Plus,
+                t!("indexes.create").into(),
+                None,
+            ),
+            Self::DropIndex => (
+                "menu-drop-index",
+                IconName::Trash,
+                t!("indexes.drop").into(),
+                None,
+            ),
+            Self::NewCollection => (
+                "menu-new-collection",
+                IconName::Plus,
+                t!("collections.create").into(),
+                None,
+            ),
+            Self::DropCollection => (
+                "menu-drop-collection",
+                IconName::Trash,
+                t!("collections.drop").into(),
                 None,
             ),
             Self::ExportTables => (
@@ -3569,8 +3652,9 @@ fn menu_items(key: &NodeKey) -> Vec<Item> {
             Item::CopyName,
             Item::Refresh,
         ],
-        NodeKey::CollectionPart(..) | NodeKey::DocumentIndexes(..) => vec![Item::Refresh],
-        NodeKey::Database(..) => vec![Item::Refresh, Item::CopyName],
+        NodeKey::CollectionPart(..) => vec![Item::Refresh],
+        NodeKey::DocumentIndexes(..) => vec![Item::CreateIndex, Item::Refresh],
+        NodeKey::Database(..) => vec![Item::NewCollection, Item::Refresh, Item::CopyName],
         NodeKey::Documents(..) => vec![
             Item::OpenCollection,
             Item::OpenPipeline,
@@ -3578,8 +3662,9 @@ fn menu_items(key: &NodeKey) -> Vec<Item> {
             Item::ExportCollection,
             Item::CopyName,
             Item::Refresh,
+            Item::DropCollection,
         ],
-        NodeKey::DocumentIndex(..) => vec![Item::CopyName],
+        NodeKey::DocumentIndex(..) => vec![Item::CopyName, Item::DropIndex],
         NodeKey::Vector(_, _, Some(_)) | NodeKey::PayloadIndex(..) => vec![Item::CopyName],
         NodeKey::Queries(_)
         | NodeKey::NoConnection

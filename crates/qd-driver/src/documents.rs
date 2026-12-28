@@ -6,13 +6,17 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use qd_core::{
-    ChangedKey, CollectionName, CollectionSizes, ConditionProblem, ConnectionConfig, Database,
-    DbError, DocumentBatch, DocumentBytes, DocumentChange, DocumentCollection, DocumentColumn,
-    DocumentComparison, DocumentIndex, DocumentInsert, DocumentNodes, DocumentOrder, DocumentPlan,
-    DocumentQuery, DocumentRead, DocumentStep, DocumentUpdate, DocumentValue, EditedText, Error,
-    FileTools, FilterKind, IdFilter, JsonForm, LaidOut, MistakenKey, NamesAt, NewDocument,
-    NoDocumentEdit, NoIds, PipelineText, RefusedWrites, Result, SeenKeys, ServerInfo, TextEdit,
-    TextProblem, TypedKind, Value, ValueProblem, Written,
+    BulkChange, BulkCommand, BulkSample, BulkWork, ChangeProblem, ChangedKey, CollectionFound,
+    CollectionId, CollectionName, CollectionRefusal, CollectionSizes, CollectionUse,
+    ConditionProblem, ConnectionConfig, Database, DbError, DocumentBatch, DocumentBytes,
+    DocumentChange, DocumentCollection, DocumentColumn, DocumentComparison, DocumentIds,
+    DocumentIndex, DocumentInsert, DocumentNodes, DocumentOrder, DocumentPlan, DocumentQuery,
+    DocumentRead, DocumentStep, DocumentUpdate, DocumentValue, EditedText, Error, FileTools,
+    FilterKind, GroupWritten, IdFilter, IndexBuilding, IndexClash, IndexCommand, IndexDrop,
+    IndexMade, IndexProblem, IndexRefusal, JsonForm, KeyOrder, LaidOut, MistakenKey, NamesAt,
+    NewDocument, NewDocumentIndex, NoDocumentEdit, NoIds, PipelineText, RefusedWrites, Result,
+    SeenKeys, ServerInfo, TextEdit, TextProblem, TypedKind, Value, ValueProblem, WriteRefusal,
+    Written,
 };
 use secrecy::SecretString;
 
@@ -162,6 +166,15 @@ pub trait DocumentDriver: Send + Sync {
         keys: &[DocumentColumn],
     ) -> Option<NamesAt>;
 
+    /// The operators and stages that can go at the byte `cursor` of a change of many documents
+    /// being typed, or which of `keys` can.
+    fn names_in_change(
+        &self,
+        text: &str,
+        cursor: usize,
+        keys: &[DocumentColumn],
+    ) -> Option<NamesAt>;
+
     /// Puts stages that filter and sort before those of the pipeline `text`. `None` when `filter`
     /// cannot be read or keeps every document.
     fn start_pipeline(&self, text: &str, filter: &str, order: &[DocumentOrder])
@@ -293,6 +306,46 @@ pub trait DocumentDriver: Send + Sync {
     /// `None` when only the order of the keys is another.
     fn difference(&self, read: &[u8], now: &[u8]) -> Option<ChangedKey>;
 
+    /// The change that `text` says for many documents. What the server would refuse is refused here
+    /// where the text alone tells.
+    fn read_change(&self, text: &str) -> Result<BulkChange, ChangeProblem>;
+
+    /// The command that does `work` to every document that `filter` keeps, as the user reads it.
+    fn bulk_text(
+        &self,
+        collection: &str,
+        filter: Option<&DocumentBytes>,
+        work: &BulkWork,
+    ) -> String;
+
+    /// How a key of an index can go, in the order of a list.
+    fn index_orders(&self) -> Vec<KeyOrder>;
+
+    /// The command that makes `index` of `collection`. What the server would refuse whatever the
+    /// documents are is refused here, and so is what it takes and never does.
+    fn index_command(
+        &self,
+        collection: &str,
+        index: &NewDocumentIndex,
+    ) -> Result<IndexCommand, IndexProblem>;
+
+    /// What of `there`, the indexes of the collection, leaves no room for `new`.
+    fn index_clash(&self, new: &IndexCommand, there: &[DocumentIndex]) -> Option<IndexClash>;
+
+    /// The command that drops `index`, and the one that makes it again. The error is a sentence.
+    fn index_drop(&self, collection: &str, index: &DocumentIndex) -> Result<IndexDrop, String>;
+
+    /// The id at `at` of those that [`DocumentWriter::ids`] found.
+    fn kept_id(&self, ids: &DocumentIds, at: usize) -> Option<DocumentValue>;
+
+    /// The command that makes a collection, as the database's shell writes it, or a sentence on why
+    /// there can be none of this name.
+    fn collection_command(&self, name: &CollectionName) -> Result<String, String>;
+
+    /// The command that drops a collection or a view, or a sentence on why this one is never
+    /// dropped.
+    fn collection_drop(&self, name: &CollectionName) -> Result<String, String>;
+
     /// What can write to the database of `config`, not connected. Refused for a connection with the
     /// read-only flag. It keeps `secret` and `paths` as a session does.
     fn writer(
@@ -356,6 +409,108 @@ pub trait DocumentWriter: Send {
         ids: &'a [DocumentValue],
     ) -> BoxFuture<'a, Result<Option<RefusedWrites>>>;
 
+    /// Which collection has this name now; `None` for none. Before [`begin`](Self::begin).
+    fn collection<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Option<CollectionId>>>;
+
+    /// The ids of the documents that `filter` keeps, each once and at most `most` of them. `found`
+    /// hears how many there are so far. Nothing is written.
+    fn ids<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+        filter: Option<&'a DocumentBytes>,
+        most: usize,
+        found: &'a (dyn Fn(usize) + Send + Sync),
+    ) -> BoxFuture<'a, Result<DocumentIds>>;
+
+    /// The first `count` documents of `ids`, less those that are gone, with what `change` would
+    /// make of them; `None` for a delete. Nothing is written. A refusal is of the change itself,
+    /// whatever the document.
+    fn samples<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+        ids: &'a DocumentIds,
+        count: usize,
+        change: Option<&'a BulkChange>,
+    ) -> BoxFuture<'a, Result<Result<Vec<BulkSample>, WriteRefusal>>>;
+
+    /// Does `command` to those of the documents at `range` of `ids` that its filter still keeps, in
+    /// one command, which takes fewer when they would not fit. `each` sends one write a document,
+    /// so that the answer says exactly how far it came; without it only a transaction leaves
+    /// nothing half done. An empty range has the server look at the command and change nothing.
+    /// Never sent twice.
+    fn write_group<'a>(
+        &'a mut self,
+        command: &'a BulkCommand,
+        ids: &'a DocumentIds,
+        range: Range<usize>,
+        each: bool,
+    ) -> BoxFuture<'a, Result<GroupWritten>>;
+
+    /// As [`DocumentSession::indexes`].
+    fn indexes<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Vec<DocumentIndex>>>;
+
+    /// As [`DocumentSession::building`].
+    fn building<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Vec<IndexBuilding>>>;
+
+    /// How many documents the server would delete by `index` as soon as it is ready. Nothing is
+    /// written.
+    fn expired<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+        index: &'a IndexCommand,
+    ) -> BoxFuture<'a, Result<u64>>;
+
+    /// Resolves when the index is ready, which may take hours. The server goes on when the
+    /// connection ends, and stops when the index is dropped. Never sent twice, and refused when
+    /// another collection has the name now: the server would make one for a name that is free.
+    fn create_index<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+        id: CollectionId,
+        index: &'a IndexCommand,
+    ) -> BoxFuture<'a, Result<IndexMade>>;
+
+    /// Drops the index of this name, ready or not. That of the ids is never dropped, and neither
+    /// are all of them at once. Newer servers do not say when there is no such index.
+    fn drop_index<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+        id: CollectionId,
+        index: &'a str,
+    ) -> BoxFuture<'a, Result<Result<(), IndexRefusal>>>;
+
+    /// What has this name now; `None` for nothing. Before [`begin`](Self::begin).
+    fn found<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Option<CollectionFound>>>;
+
+    /// Makes an empty collection without options. The server says nothing when there is one
+    /// already. It waits a few seconds at most for another program. Never sent twice.
+    fn create_collection<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Result<(), CollectionRefusal>>>;
+
+    /// Drops a collection with its documents and indexes, or a view. With an `id` it is refused
+    /// when another one has the name now; for a view only [`found`](Self::found) tells. It waits a
+    /// few seconds at most for another program, which others that want to read then wait for too.
+    /// Never sent twice.
+    fn drop_collection<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+        id: CollectionId,
+    ) -> BoxFuture<'a, Result<Result<(), CollectionRefusal>>>;
+
     fn commit(&mut self) -> BoxFuture<'_, Result<Written>>;
 
     /// Connects again when the connection is gone, and sees to it that nothing sent before is
@@ -397,11 +552,25 @@ pub trait DocumentSession: Send {
         database: &'a str,
     ) -> BoxFuture<'a, Result<Vec<DocumentCollection>>>;
 
-    /// In the server's order, `_id_` first. None for a view.
+    /// In the server's order, `_id_` first. None for a view. One that is still being made is among
+    /// them, and looks like the others.
     fn indexes<'a>(
         &'a mut self,
         name: &'a CollectionName,
     ) -> BoxFuture<'a, Result<Vec<DocumentIndex>>>;
+
+    /// What there is under this name now, the views that read it, and whether anything is beside it.
+    /// `None` when there is nothing.
+    fn uses<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Option<CollectionUse>>>;
+
+    /// Those that the server is making now for this user, on whatever connection.
+    fn building<'a>(
+        &'a mut self,
+        name: &'a CollectionName,
+    ) -> BoxFuture<'a, Result<Vec<IndexBuilding>>>;
 
     /// Opens a result, in the place of the one open before. Resolves once its first batch has come,
     /// of at most `first` documents.

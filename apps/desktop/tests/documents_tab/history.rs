@@ -178,6 +178,9 @@ async fn a_command_that_changed_a_document_is_listed(cx: &mut TestAppContext) {
     let write = DocumentsWrite {
         name: CollectionName::new("shop", "sales"),
         command: command.into(),
+        bulk: None,
+        index: None,
+        whole: false,
     };
     let entry = NewEntry {
         connection_id: saved.list()[0].id,

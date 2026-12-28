@@ -151,6 +151,27 @@ pub(crate) fn value(text: &str) -> Read<Node> {
     Ok(node)
 }
 
+/// The text of a change of many documents; `None` for one of blanks and comments.
+pub(crate) fn change(text: &str) -> Read<Option<Node>> {
+    let mut reader = Reader::new(text);
+    reader.blank()?;
+    match reader.peek() {
+        None => return Ok(None),
+        Some('{' | '[') => {}
+        Some(_) => {
+            let message = if reader.is_shell_call() {
+                "write the change alone, from `{` to `}`"
+            } else {
+                "a change is written in braces, such as {$set: {status: 'paid'}}"
+            };
+            return Err(problem(reader.token(), message));
+        }
+    }
+    let node = reader.value()?;
+    reader.end("the change")?;
+    Ok(Some(node))
+}
+
 fn stage(node: &Node) -> Read<StageText> {
     let not_one_key = || TextProblem {
         kind: TextProblemKind::Stage(StageProblemKind::NotOneKey),

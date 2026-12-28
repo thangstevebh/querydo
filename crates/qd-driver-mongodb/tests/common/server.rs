@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bson::spec::BinarySubtype;
-use bson::{Binary, Bson, Document, RawDocument, RawDocumentBuf, doc};
+use bson::{Binary, Bson, Document, RawDocument, RawDocumentBuf, Utf8Lossy, doc};
 use data_encoding::BASE64;
 use qd_core::{ConnectionConfig, TlsConfig, TlsMode};
 use qd_driver::{Direct, DocumentDriver, DocumentSession};
@@ -31,8 +31,9 @@ pub enum Server {
 }
 
 pub fn cert(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docker/tls/certs")
+    std::env::var_os("QD_TEST_TLS_CERTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docker/tls/certs"))
         .join(name)
 }
 
@@ -41,7 +42,9 @@ impl Server {
         let url = match self {
             Self::Main => std::env::var("QD_TEST_MONGODB_URL")
                 .unwrap_or_else(|_| "mongodb://localhost:57017".into()),
-            Self::At(port) => format!("mongodb://localhost:{port}"),
+            // Not `localhost`: it is tried at `::1` first, where nobody listens. The system can give
+            // the client this very port there, and the connection reaches itself.
+            Self::At(port) => format!("mongodb://127.0.0.1:{port}"),
         };
         let mut config = ConnectionConfig::from_url(&url).unwrap().0;
         config.user = Some(user.to_owned());
@@ -169,7 +172,9 @@ impl Admin {
         let length = i32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
         let mut body = vec![0; length - 21];
         self.0.read_exact(&mut body).await.unwrap();
-        Document::try_from(RawDocument::from_bytes(&body).unwrap()).unwrap()
+        // A list of the commands under way has what other tests send too, broken text among it.
+        let body = RawDocument::from_bytes(&body).unwrap();
+        Utf8Lossy::<Document>::try_from(body).unwrap().0
     }
 
     pub async fn run(&mut self, database: &str, command: Document) -> Document {

@@ -46,6 +46,13 @@ The databases start with a user `qd` and the password `qd_test`, on ports of the
 
 Starting them accepts the license of the SQL Server Developer edition. `docker compose -f docker/compose.yml stop` stops them and keeps their data.
 
+A few MongoDB tests read a sample shop of a million orders. Make it once, in about 15 seconds:
+
+```sh
+docker compose -f docker/compose.yml exec mongodb mongosh --quiet --host localhost --tls \
+  --tlsCAFile /run/qd-mongodb/ca.pem -u qd -p qd_test --authenticationDatabase admin /qd/sample.js
+```
+
 ## Check your change
 
 ```sh

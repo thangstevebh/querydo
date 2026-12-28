@@ -14,7 +14,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,7 +26,9 @@ use gpui_kit::component::input::{
     TextareaState,
 };
 use gpui_kit::component::table::{Column, TableDelegate, TableState};
-use gpui_kit::component::{ActiveTheme as _, Icon, VirtualListScrollHandle, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, VirtualListScrollHandle, h_flex, v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qd_core::{DocumentStep, PointId, Row, Value};
@@ -78,7 +80,9 @@ const KEY_CELL: &str = "key-cell";
 /// A sort or a filter that runs longer says so on the strip above the grid.
 const SORTING_AFTER: Duration = Duration::from_millis(300);
 
+mod away;
 mod block;
+pub use away::{Now, Side};
 pub use block::{Block, Edge};
 
 pub mod documents;
@@ -193,6 +197,8 @@ pub struct ResultGrid {
     pub served: Option<Served>,
     /// Kept apart from `run`, which reads on by itself: a tab that shows how long it takes.
     pub on_more: Option<OnMore>,
+    /// Of the rows loaded, those the grid still has.
+    away: away::Away,
     /// The keys of the relation the rows come from.
     pub links: Links,
     /// The cell the table has selected, row as shown and column as the table counts them: its
@@ -281,6 +287,29 @@ pub struct Listing {
     pub links: Vec<usize>,
     /// The cell picked, row then column as the grid counts them, for its arrow.
     pub picked: Option<(usize, usize)>,
+    /// Rows that something is being done to: it shows in the place of their last cells.
+    pub work: BTreeMap<usize, RowWork>,
+}
+
+/// What is being done to a row of a listing.
+#[derive(Clone)]
+pub struct RowWork {
+    /// The first of the cells that it takes the place of.
+    pub from: usize,
+    pub text: SharedString,
+    /// From 0 to 1, where it is known.
+    pub done: Option<f32>,
+    pub time: SharedString,
+    pub stop: Option<Stop>,
+}
+
+type OnStop = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub struct Stop {
+    /// It was asked to stop.
+    pub stopping: bool,
+    pub on_stop: OnStop,
 }
 
 /// Filter… open on a column, under its header or under its chip: the grid's own, or one of a tab
@@ -348,6 +377,8 @@ struct Layout {
 struct Places<'a> {
     view: Option<&'a View>,
     layout: Option<&'a Layout>,
+    /// The rows loaded from here on do not show.
+    end: usize,
     pins: &'a Pins,
 }
 
@@ -358,7 +389,7 @@ impl Places<'_> {
         match self.view.and_then(|view| view.place.get(row)) {
             Some(&HIDDEN) => None,
             Some(&at) => Some(at as usize),
-            None => Some(row),
+            None => (row < self.end).then_some(row),
         }
     }
 
@@ -601,6 +632,7 @@ impl ResultGrid {
             listing: None,
             served: None,
             on_more: None,
+            away: away::Away::default(),
             links: Links::Unknown,
             picked: None,
             picked_bounds: Rc::default(),
@@ -789,7 +821,7 @@ impl ResultGrid {
     fn base_count(&self) -> usize {
         match &self.view {
             Some(view) => view.order.len(),
-            None => self.loaded(),
+            None => self.loaded().min(self.end()),
         }
     }
 
@@ -805,7 +837,7 @@ impl ResultGrid {
     pub fn taken(&self) -> usize {
         match &self.view {
             Some(view) => view.place.len(),
-            None => self.loaded(),
+            None => self.loaded().min(self.end()),
         }
     }
 
@@ -852,6 +884,7 @@ impl ResultGrid {
         Places {
             view: self.view.as_ref(),
             layout: self.layout.as_ref(),
+            end: self.end(),
             pins: &self.pins,
         }
     }
@@ -929,6 +962,9 @@ impl ResultGrid {
     /// The rows the grid shows that the database has: those loaded, less the rows a save deleted,
     /// with the rows saves added.
     pub fn database_rows(&self) -> usize {
+        if self.is_cut() {
+            return self.row_count() - self.new_rows().len();
+        }
         let (added, gone) = self.edit.saved_rows();
         (self.loaded() + added).saturating_sub(gone)
     }
@@ -937,13 +973,15 @@ impl ResultGrid {
     fn relayout(&mut self) {
         let chains = self.edit.chains();
         let gone = self.edit.gone_rows();
-        if chains.is_empty() && gone.is_empty() {
+        let first = self.first();
+        if chains.is_empty() && gone.is_empty() && first == 0 {
             self.layout = None;
             return;
         }
         let places = Places {
             view: self.view.as_ref(),
             layout: None,
+            end: self.end(),
             pins: &self.pins,
         };
         let count = self.base_count();
@@ -964,7 +1002,8 @@ impl ResultGrid {
             .filter_map(|&row| in_base(row))
             .chain(under.keys().copied())
             .max()
-            .map_or(0, |at| at + 1);
+            .map_or(0, |at| at + 1)
+            .max(first.min(count));
         let added: usize = chains.values().map(Vec::len).sum();
         let mut layout = Layout {
             rows: Vec::with_capacity(covered + added),
@@ -993,7 +1032,7 @@ impl ResultGrid {
         }
         for at in 0..covered {
             let row = self.base_row(at);
-            if gone.contains(&row) {
+            if at < first || gone.contains(&row) {
                 layout.base_at.push(HIDDEN);
             } else {
                 layout.base_at.push(layout.rows.len() as u32);
@@ -1020,6 +1059,7 @@ impl ResultGrid {
         let places = Places {
             view: self.view.as_ref(),
             layout: self.layout.as_ref(),
+            end: self.end(),
             pins: &self.pins,
         };
         self.found
@@ -1033,6 +1073,7 @@ impl ResultGrid {
         let places = Places {
             view: self.view.as_ref(),
             layout: self.layout.as_ref(),
+            end: self.end(),
             pins: &self.pins,
         };
         let place = |cell| places.of(cell);
@@ -1101,7 +1142,7 @@ impl ResultGrid {
     }
 
     pub fn whole(&self) -> bool {
-        self.whole
+        self.whole && !self.is_cut()
     }
 
     pub fn loaded(&self) -> usize {
@@ -1725,7 +1766,10 @@ impl TableDelegate for ResultGrid {
     }
 
     fn has_more(&self, _: &App) -> bool {
-        self.more && (!self.arranged() || self.armed)
+        match self.lacks(Side::After) {
+            true => self.comes_back(),
+            false => self.more && (!self.arranged() || self.armed),
+        }
     }
 
     /// At most a quarter of the rows: with `AHEAD` alone, the first batch of 200 would ask for
@@ -1744,6 +1788,9 @@ impl TableDelegate for ResultGrid {
             self.anchored = None;
             return;
         }
+        if self.lacks(Side::Before) && rows.start < AHEAD {
+            self.ask_back(Side::Before, cx);
+        }
         if self.arranged() && !self.armed {
             self.armed = true;
             cx.notify();
@@ -1751,6 +1798,9 @@ impl TableDelegate for ResultGrid {
     }
 
     fn load_more(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) {
+        if self.lacks(Side::After) {
+            return self.ask_back(Side::After, cx);
+        }
         if self.arranged() {
             self.armed = false;
         }
@@ -1898,6 +1948,49 @@ impl ResultGrid {
         })
     }
 
+    /// What is being done to the rows of a listing, over their last cells. Where those have not
+    /// the room, it starts further left, so that Stop is in sight without scrolling.
+    pub fn work_rows(
+        table: &TableState<Self>,
+        header: Pixels,
+        row: Pixels,
+        cx: &App,
+    ) -> Option<Div> {
+        let grid = table.delegate();
+        let listing = grid.listing.as_ref()?;
+        let widths =
+            |cols: Range<usize>| -> Pixels { cols.filter_map(|col| table.col_width(col)).sum() };
+        let list = &table.vertical_scroll_handle.0.borrow().base_handle;
+        let across = table.horizontal_scroll_handle.offset().x;
+        let end = across + widths(0..grid.columns.len() + 1);
+        let end = grid.drawn.get().map_or(end, |drawn| end.min(drawn));
+        let rows = listing.work.iter().map(|(&ix, work)| {
+            let start = (across + widths(0..grid.table_col(work.from))).max(px(0.));
+            h_flex()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(list.offset().y + row * ix as f32)
+                .child(div().w(start).min_w_0())
+                .child(
+                    work_row(work, ix, row - px(1.), cx)
+                        .flex_none()
+                        .min_w((end - start).max(px(0.))),
+                )
+        });
+        let rows: Vec<Div> = rows.collect();
+        (!rows.is_empty()).then(|| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(header)
+                .bottom_0()
+                .overflow_hidden()
+                .children(rows)
+        })
+    }
+
     /// The width of `col` once pinned, `now` wide before: its name keeps room for the pin,
     /// unless the column was dragged too narrow for the name already.
     fn pinned_width(&self, col: usize, now: Pixels, cx: &App) -> Pixels {
@@ -1946,6 +2039,7 @@ impl ResultGrid {
         grid.found.reorder(Places {
             view: grid.view.as_ref(),
             layout: grid.layout.as_ref(),
+            end: grid.end(),
             pins: &grid.pins,
         });
         Self::columns_moved(table, selected, cx);
@@ -2075,6 +2169,9 @@ fn listing_cell(
     cx: &mut Context<TableState<ResultGrid>>,
 ) -> AnyElement {
     let tokens = tokens(cx);
+    if listing.work.get(&row).is_some_and(|work| col >= work.from) {
+        return cell.bg(color(tokens.run)).into_any_element();
+    }
     let mut scratch = String::new();
     let text = match value {
         Value::Null => String::new(),
@@ -2119,6 +2216,42 @@ fn listing_cell(
             )
         })
         .into_any_element()
+}
+
+/// How far the work on a row is, and Stop.
+fn work_row(work: &RowWork, row: usize, height: Pixels, cx: &App) -> Div {
+    let tokens = tokens(cx);
+    let said: SharedString = match work.time.is_empty() {
+        true => work.text.clone(),
+        false => format!("{} · {}", work.text, work.time).into(),
+    };
+    let bar = work.done.map(|done| crate::ui::progress::bar(done, cx));
+    let far = h_flex()
+        .id(("row-work", row))
+        .test_support()
+        .aria_label(said)
+        .flex_1()
+        .gap(px(8.))
+        .child(crate::ui::spinner::waiting(work.text.clone(), cx))
+        .children(bar.map(|bar| bar.w(px(60.))))
+        .child(div().flex_none().child(work.time.clone()));
+    let stop = work.stop.as_ref().map(|stop| {
+        let on_stop = Rc::clone(&stop.on_stop);
+        let button = crate::ui::button::small(("row-stop", row), t!("indexes.stop"))
+            .outline()
+            .h(height - px(2.))
+            .disabled(stop.stopping);
+        button.on_click(move |_, window, cx| on_stop(window, cx))
+    });
+    h_flex()
+        .h(height)
+        .px(px(8.))
+        .gap(px(12.))
+        .bg(color(tokens.run))
+        .text_size(px(TEXT_SM))
+        .whitespace_nowrap()
+        .child(far)
+        .children(stop.map(|stop| div().flex_none().occlude().child(stop)))
 }
 
 /// Foreign keys: a cell of a key leads to the row it points at, and a row to the rows of other
@@ -3464,6 +3597,7 @@ impl ResultGrid {
         let places = Places {
             view: self.view.as_ref(),
             layout: self.layout.as_ref(),
+            end: self.end(),
             pins: &self.pins,
         };
         self.found.reorder(places);
@@ -3897,7 +4031,7 @@ fn shown<'a>(value: &'a Value, scratch: &'a mut String) -> std::borrow::Cow<'a, 
     }
 }
 
-fn numeric(value: &Value) -> bool {
+pub(crate) fn numeric(value: &Value) -> bool {
     matches!(
         value,
         Value::Int(_) | Value::UInt(_) | Value::Float32(_) | Value::Float64(_) | Value::Decimal(_)

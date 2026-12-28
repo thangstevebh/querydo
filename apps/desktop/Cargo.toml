@@ -74,10 +74,14 @@ data-encoding.workspace = true
 flate2.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 insta.workspace = true
+qd-driver = { workspace = true, features = ["tls"] }
 qd-driver-mongodb.workspace = true
 qd-store = { workspace = true, features = ["testing"] }
+qd-tunnel = { workspace = true, features = ["testing"] }
 ring.workspace = true
+rustls.workspace = true
 tokio = { workspace = true, features = ["io-util", "net"] }
+tokio-rustls.workspace = true
 ttf-parser.workspace = true
 
 [package.metadata.generate-rpm]

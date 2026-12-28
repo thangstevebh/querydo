@@ -1,6 +1,7 @@
 //! MongoDB over its own protocol, on TCP or TLS. A session reads: fourteen commands that log in,
-//! read or stop a read, and pipelines of the stages that read. A writer saves documents with six
-//! more, which nothing else can send. The binary form of documents (BSON) stays in this crate.
+//! read or stop a read, and pipelines of the stages that read. A writer saves documents and makes
+//! and drops indexes and collections with ten more, which nothing else can send. The binary form of documents
+//! (BSON) stays in this crate.
 
 use std::net::SocketAddr;
 use std::ops::Range;
@@ -10,13 +11,14 @@ use std::time::Duration;
 use bson::RawBsonRef;
 use bson::oid::ObjectId;
 use qd_core::{
-    ChangedKey, ConditionProblem, ConnectionConfig, Database, DbError, DocumentBatch,
-    DocumentBytes, DocumentChange, DocumentCollection, DocumentColumn, DocumentComparison,
-    DocumentIndex, DocumentInsert, DocumentNodes, DocumentOrder, DocumentQuery, DocumentRead,
-    DocumentStep, DocumentUpdate, DocumentValue, EditedText, Error, FileTools, FilterKind,
-    IdFilter, JsonForm, LaidOut, MistakenKey, NamesAt, NewDocument, NoDocumentEdit, NoIds,
-    PipelineText, Result, SeenKeys, ServerInfo, TextEdit, TextProblem, TlsMode, TypedKind, Value,
-    ValueProblem,
+    BulkChange, BulkWork, ChangeProblem, ChangedKey, CollectionName, ConditionProblem,
+    ConnectionConfig, Database, DbError, DocumentBatch, DocumentBytes, DocumentChange,
+    DocumentCollection, DocumentColumn, DocumentComparison, DocumentIds, DocumentIndex,
+    DocumentInsert, DocumentNodes, DocumentOrder, DocumentQuery, DocumentRead, DocumentStep,
+    DocumentUpdate, DocumentValue, EditedText, Error, FileTools, FilterKind, IdFilter, IndexClash,
+    IndexCommand, IndexDrop, IndexProblem, JsonForm, KeyOrder, LaidOut, MistakenKey, NamesAt,
+    NewDocument, NewDocumentIndex, NoDocumentEdit, NoIds, PipelineText, Result, SeenKeys,
+    ServerInfo, TextEdit, TextProblem, TlsMode, TypedKind, Value, ValueProblem,
 };
 use qd_driver::{BoxFuture, DocumentDriver, DocumentSession, DocumentWriter, Paths};
 use rustls::pki_types::ServerName;
@@ -24,7 +26,9 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::watch;
 
 mod catalog;
+mod change;
 mod check;
+mod collection;
 mod columns;
 mod command;
 mod condition;
@@ -33,6 +37,7 @@ mod dns;
 mod edit;
 mod extended;
 mod ids;
+mod index;
 mod kinds;
 mod link;
 mod login;
@@ -41,11 +46,13 @@ mod notation;
 mod raw;
 mod read;
 mod refusal;
+mod sample;
 mod seen;
 mod session;
 mod stages;
 mod tree;
 mod value;
+mod views;
 mod wire;
 mod write;
 
@@ -192,6 +199,15 @@ impl DocumentDriver for MongoDbDriver {
         keys: &[DocumentColumn],
     ) -> Option<NamesAt> {
         notation::names_at::in_pipeline(text, cursor, keys)
+    }
+
+    fn names_in_change(
+        &self,
+        text: &str,
+        cursor: usize,
+        keys: &[DocumentColumn],
+    ) -> Option<NamesAt> {
+        notation::names_at::in_change(text, cursor, keys)
     }
 
     fn start_pipeline(
@@ -342,6 +358,51 @@ impl DocumentDriver for MongoDbDriver {
 
     fn difference(&self, read: &[u8], now: &[u8]) -> Option<ChangedKey> {
         edit::difference(read, now)
+    }
+
+    fn read_change(&self, text: &str) -> Result<BulkChange, ChangeProblem> {
+        change::read(text)
+    }
+
+    fn bulk_text(
+        &self,
+        collection: &str,
+        filter: Option<&DocumentBytes>,
+        work: &BulkWork,
+    ) -> String {
+        change::text(collection, filter, work)
+    }
+
+    fn collection_command(&self, name: &CollectionName) -> Result<String, String> {
+        collection::create(name)
+    }
+
+    fn collection_drop(&self, name: &CollectionName) -> Result<String, String> {
+        collection::drop(name)
+    }
+
+    fn index_orders(&self) -> Vec<KeyOrder> {
+        index::orders()
+    }
+
+    fn index_command(
+        &self,
+        collection: &str,
+        index: &NewDocumentIndex,
+    ) -> Result<IndexCommand, IndexProblem> {
+        index::command(collection, index)
+    }
+
+    fn index_clash(&self, new: &IndexCommand, there: &[DocumentIndex]) -> Option<IndexClash> {
+        index::clash(new, there)
+    }
+
+    fn index_drop(&self, collection: &str, index: &DocumentIndex) -> Result<IndexDrop, String> {
+        index::drop(collection, index)
+    }
+
+    fn kept_id(&self, ids: &DocumentIds, at: usize) -> Option<DocumentValue> {
+        raw::Slice::kept(ids, at).map(raw::Slice::into_value)
     }
 
     fn writer(

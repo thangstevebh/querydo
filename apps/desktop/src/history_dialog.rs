@@ -970,9 +970,15 @@ impl HistoryDialog {
                         this.child(ui::label::tag(t!("history.script"), cx))
                     })
                     .when(!is_sql(entry), |this| {
-                        let tag = match line.is_some_and(|line| line.pipeline) {
-                            true => t!("pipeline.pipeline"),
-                            false => t!("history.collection"),
+                        let bulk = documents::bulk_of(entry);
+                        let tag = match bulk.map(|bulk| bulk.deletes) {
+                            Some(true) => t!("history.bulk_delete"),
+                            Some(false) => t!("history.bulk_update"),
+                            None if line.is_some_and(|line| line.pipeline) => {
+                                t!("pipeline.pipeline")
+                            }
+                            None if documents::index_of(entry).is_some() => t!("history.index"),
+                            None => t!("history.collection"),
                         };
                         this.child(ui::label::tag(tag, cx))
                     })
@@ -1519,10 +1525,29 @@ fn day_label(time: SystemTime) -> String {
     }
 }
 
-/// `4 rows · 6 ms`, `ERROR 42703 · 4 ms`, `cancelled · 12.1 s`.
+/// `4 rows · 6 ms`, `ERROR 42703 · 4 ms`, `cancelled · 12.1 s`, `stopped · 214,000 of 428,572`.
 fn outcome(entry: &Entry) -> (SharedString, Tone) {
     let time = result::time(entry.duration);
+    if documents::index_of(entry).is_some_and(|index| index.goes_on) {
+        return (t!("history.goes_on", time = time).into(), Tone::Warn);
+    }
+    let far = documents::bulk_of(entry).zip(entry.row_count);
+    let far = far.map(|(bulk, done)| {
+        (
+            result::count(done as usize),
+            result::count(bulk.of as usize),
+        )
+    });
     match entry.status {
+        Status::Error if let Some((done, of)) = far => (
+            t!("history.stopped_at", done = done, of = of).into(),
+            Tone::Err,
+        ),
+        Status::Cancelled if let Some((done, of)) = far => (
+            t!("history.cancelled_at", done = done, of = of).into(),
+            Tone::Warn,
+        ),
+        Status::Ok if documents::counts_nothing(entry) => (time.into(), Tone::Ok),
         Status::Ok => {
             let rows = entry.row_count.map(|rows| rows as usize);
             let text = match (entry.kind, rows) {

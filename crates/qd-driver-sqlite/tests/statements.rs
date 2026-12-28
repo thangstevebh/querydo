@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::future::poll_fn;
+use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, database_code, int, run};
@@ -169,6 +171,30 @@ async fn cancel_stops_a_write_running_inside_execute() {
     assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
     assert!(returned - cancelled < Duration::from_millis(100));
     // The statement was rolled back.
+    assert_eq!(int(session.as_mut(), "select count(*) from t").await, 0);
+}
+
+/// SQLite forgets an interrupt that comes before the first step of a statement, and the thread of
+/// the session needs a moment to get there.
+#[tokio::test]
+async fn a_cancel_right_after_the_statement_was_sent_is_not_lost() {
+    let dir = TempDir::new("cancelearly");
+    let mut session = common::create(&dir).await;
+    run(session.as_mut(), "create table t(x)").await.unwrap();
+    let canceller = session.canceller();
+    let write = format!("insert into t {}", common::SLOW_QUERY);
+    for sql in [common::SLOW_QUERY, &write] {
+        for attempt in 0..100 {
+            let mut executing = session.execute(sql);
+            // The first poll sends the statement to the thread.
+            let sent = poll_fn(|cx| Poll::Ready(executing.as_mut().poll(cx).is_pending())).await;
+            assert!(sent, "{sql}");
+            canceller.cancel().await.unwrap();
+            let result = tokio::time::timeout(Duration::from_secs(5), executing).await;
+            let result = result.unwrap_or_else(|_| panic!("attempt {attempt} runs on: {sql}"));
+            assert!(matches!(result.map(drop), Err(Error::Cancelled)), "{sql}");
+        }
+    }
     assert_eq!(int(session.as_mut(), "select count(*) from t").await, 0);
 }
 

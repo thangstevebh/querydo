@@ -35,9 +35,9 @@ pub use folder::{
     check_folder_path,
 };
 pub use history::{
-    Cursor, DocumentsAsked, DocumentsRead, DocumentsWrite, Entry, EntryId, EntryKind, HISTORY_KEEP,
-    HISTORY_PAGE, HISTORY_VERSION, HistoryConnection, HistoryQuery, HistoryStore,
-    MAX_SAVED_SQL_BYTES, NewEntry, Omitted, PointsRead, Status,
+    BulkWrite, Cursor, DocumentsAsked, DocumentsRead, DocumentsWrite, Entry, EntryId, EntryKind,
+    HISTORY_KEEP, HISTORY_PAGE, HISTORY_VERSION, HistoryConnection, HistoryQuery, HistoryStore,
+    IndexWrite, MAX_SAVED_SQL_BYTES, NewEntry, Omitted, PointsRead, Status,
 };
 pub use keychain::{KEYCHAIN_NAME, KEYCHAIN_WORD, Keychain, SERVICE};
 pub use links::{Link, LinkedKey};

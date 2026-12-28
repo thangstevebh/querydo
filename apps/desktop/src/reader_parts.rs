@@ -1,6 +1,8 @@
 //! What the Properties of the tabs that read a collection without SQL share: a part that is a list,
 //! in a grid, and a part that is a text, in an editor that is only read.
 
+use std::collections::BTreeMap;
+
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::table::TableEvent;
 use gpui_kit::component::v_flex;
@@ -8,7 +10,7 @@ use gpui_kit::*;
 use qd_core::Value;
 
 use crate::find_bar::FindBar;
-use crate::grid::Listing;
+use crate::grid::{Listing, RowWork};
 use crate::highlight;
 use crate::properties::{follow_listing, listing_table, part_grid};
 use crate::result_find::ResultFind;
@@ -33,8 +35,21 @@ impl PartGrid {
         window: &mut Window,
         cx: &mut Context<V>,
     ) -> bool {
-        let same = |grid: &Self| grid.rows == rows && grid.columns == columns;
-        if part.as_ref().is_some_and(same) {
+        Self::refresh_with(part, columns, rows, BTreeMap::new(), window, cx)
+    }
+
+    /// As [`Self::refresh`], with what is being done to some of the rows.
+    pub fn refresh_with<V: 'static>(
+        part: &mut Option<Self>,
+        columns: Vec<String>,
+        rows: Vec<Vec<Value>>,
+        work: BTreeMap<usize, RowWork>,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> bool {
+        let same = |grid: &&Self| grid.rows == rows && grid.columns == columns;
+        if let Some(grid) = part.as_ref().filter(same) {
+            grid.set_work(work, cx);
             return false;
         }
         let focused = part.take().is_some_and(|grid| {
@@ -46,8 +61,8 @@ impl PartGrid {
         }
         let look = Listing {
             dim: vec![false; rows.len()],
-            links: Vec::new(),
-            picked: None,
+            work,
+            ..Listing::default()
         };
         let table = listing_table(&columns, rows.clone(), look, window, cx);
         let events = cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
@@ -65,6 +80,20 @@ impl PartGrid {
             _events: events,
         });
         false
+    }
+
+    pub fn rows(&self) -> &[Vec<Value>] {
+        &self.rows
+    }
+
+    /// How far it is now, with the grid as it stands.
+    pub fn set_work(&self, work: BTreeMap<usize, RowWork>, cx: &mut App) {
+        self.table.update(cx, |table, cx| {
+            if let Some(listing) = &mut table.delegate_mut().listing {
+                listing.work = work;
+                cx.notify();
+            }
+        });
     }
 
     /// Find in its rows, made when first asked for.

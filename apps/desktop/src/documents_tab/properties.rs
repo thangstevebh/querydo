@@ -9,16 +9,16 @@ use gpui_kit::component::input::EditorState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use qd_core::{
-    CollectionKind, CollectionName, CollectionSizes, DocumentCollection, DocumentIndex, KeyOrder,
-    Value,
+    CollectionKind, CollectionName, CollectionSizes, DocumentCollection, DocumentIndex,
+    IndexBuilding, IndexKey, KeyOrder, Value,
 };
 use qd_engine::DocumentsHandle;
 use qd_store::{DocumentsPage, SavedConnection};
 use rust_i18n::t;
 
 use super::{
-    DocumentsView, OF_THE_SERVER, PageShown, Problem, Stop, asked, is_answer, listed, opened,
-    optional,
+    DocumentsView, OF_THE_SERVER, PageShown, Problem, Stop, asked, indexes, is_answer, listed,
+    opened, optional,
 };
 use crate::connect::{self, Opening};
 use crate::find_bar::FindBar;
@@ -56,6 +56,8 @@ struct Info {
     sizes: Option<CollectionSizes>,
     /// About how many documents there are.
     documents: Option<u64>,
+    /// The indexes that the server is making.
+    building: Vec<IndexBuilding>,
 }
 
 #[derive(Default)]
@@ -106,23 +108,36 @@ impl Info {
         facts.join(" · ")
     }
 
+    /// Of an index, where the server said.
+    fn size_of(&self, index: &str) -> Option<u64> {
+        let mut of = self.sizes.as_ref()?.of_each_index.iter();
+        of.find(|(name, _)| name == index).map(|(_, bytes)| *bytes)
+    }
+
+    fn index_columns(&self) -> Vec<String> {
+        let names = ["name", "keys", "unique", "options"].into_iter();
+        let names = names.chain(self.sizes.is_some().then_some("size"));
+        names
+            .map(|key| t!(format!("documents.column.{key}")).into_owned())
+            .collect()
+    }
+
     fn index_rows(&self, options: impl Fn(&DocumentIndex) -> String) -> Vec<Vec<Value>> {
         let indexes = self.indexes.as_deref().unwrap_or_default();
         let row = |index: &DocumentIndex| {
             let options = options(index);
             let mut row = vec![
                 text(&index.name),
-                text(&keys_text(index)),
+                text(&keys_text(&index.keys)),
                 yes(index.unique),
                 match options.is_empty() {
                     true => Value::Null,
                     false => text(&options),
                 },
             ];
-            if let Some(sizes) = &self.sizes {
-                let mut of = sizes.of_each_index.iter();
-                let of = of.find(|(name, _)| *name == index.name);
-                row.push(of.map_or(Value::Null, |(_, bytes)| text(&size(*bytes))));
+            if self.sizes.is_some() {
+                let bytes = self.size_of(&index.name);
+                row.push(bytes.map_or(Value::Null, |bytes| text(&size(bytes))));
             }
             row
         };
@@ -131,8 +146,8 @@ impl Info {
 }
 
 /// `customer_id ↑, placed_at ↓`, `body text`: the kinds of index in the words of the server.
-fn keys_text(index: &DocumentIndex) -> String {
-    let keys = index.keys.iter().map(|key| match &key.order {
+pub fn keys_text(keys: &[IndexKey]) -> String {
+    let keys = keys.iter().map(|key| match &key.order {
         KeyOrder::Ascending => format!("{} ↑", key.path),
         KeyOrder::Descending => format!("{} ↓", key.path),
         KeyOrder::Special(kind) => format!("{} {kind}", key.path),
@@ -140,13 +155,40 @@ fn keys_text(index: &DocumentIndex) -> String {
     keys.collect::<Vec<_>>().join(", ")
 }
 
-fn text(text: &str) -> Value {
+pub(super) fn text(text: &str) -> Value {
     Value::Text(text.into())
 }
 
 impl Details {
     pub fn is_read(&self) -> bool {
         self.info.is_some()
+    }
+
+    /// Those that the server answered with; none before it did.
+    pub fn indexes(&self) -> &[DocumentIndex] {
+        self.indexes_read().unwrap_or_default()
+    }
+
+    pub fn indexes_read(&self) -> Option<&[DocumentIndex]> {
+        self.info.as_ref()?.indexes.as_deref().ok()
+    }
+
+    pub fn set_indexes(&mut self, indexes: Vec<DocumentIndex>) {
+        if let Some(info) = &mut self.info {
+            info.indexes = Ok(indexes);
+        }
+    }
+
+    pub fn size_of_index(&self, index: &str) -> Option<u64> {
+        self.info.as_ref()?.size_of(index)
+    }
+
+    pub fn documents(&self) -> Option<u64> {
+        self.info.as_ref()?.documents
+    }
+
+    pub fn index_grid(&self) -> Option<&PartGrid> {
+        self.indexes.as_ref()
     }
 
     fn part(&self) -> Option<Part> {
@@ -219,17 +261,25 @@ impl DocumentsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.properties.work.is_some() || self.deleted {
+        if self.properties.work.is_some() || self.is_over() {
             return;
         }
         self.woken = true;
-        let (name, memory) = (self.name(), self.memory.clone());
-        let part = &mut self.properties;
-        part.problem = None;
-        let opening = part
-            .documents
-            .clone()
-            .ok_or_else(|| connect::open_documents(saved, memory, cx));
+        self.indexes.read_over(saved);
+        let opening = self.properties.documents.clone();
+        let opening =
+            opening.ok_or_else(|| connect::open_documents(saved, self.memory.clone(), cx));
+        self.begin_properties(opening, window, cx);
+    }
+
+    pub(super) fn begin_properties(
+        &mut self,
+        opening: Result<DocumentsHandle, Opening<DocumentsHandle>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.properties.problem = None;
+        let (name, server) = (self.name(), self.indexes.server());
         let task = cx.spawn_in(window, async move |this, cx| {
             let read = read_info(&this, opening, name, cx).await;
             let _ = this.update_in(cx, |this, window, cx| match read {
@@ -237,14 +287,14 @@ impl DocumentsView {
                 Err(stop) => this.stopped(DocumentsPage::Properties, stop, cx),
             });
         });
-        self.properties.work = Some(Work::new(saved.name.clone(), task, cx));
+        self.properties.work = Some(Work::new(server, task, cx));
         cx.notify();
     }
 
-    fn properties_came(&mut self, info: Info, window: &mut Window, cx: &mut Context<Self>) {
+    fn properties_came(&mut self, mut info: Info, window: &mut Window, cx: &mut Context<Self>) {
         self.properties.work = None;
         self.properties.area = Area::NotLoaded;
-        self.is_there();
+        self.is_there(cx);
         let texts = self
             .properties
             .documents
@@ -252,16 +302,6 @@ impl DocumentsView {
             .map(DocumentsHandle::texts);
         let details = &mut self.details;
         details.read_at = Some(Local::now().format("%H:%M").to_string());
-
-        let mut names = vec!["name", "keys", "unique", "options"];
-        names.extend(info.sizes.is_some().then_some("size"));
-        let names = names.iter();
-        let names = names.map(|key| t!(format!("documents.column.{key}")).into_owned());
-        let rows = info.index_rows(|index| {
-            let texts = texts.as_ref();
-            texts.map_or(String::new(), |texts| texts.index_options(index))
-        });
-        let left = PartGrid::refresh(&mut details.indexes, names.collect(), rows, window, cx);
 
         let (mut definition, mut json) = (None, None);
         if let (Ok(collection), Some(texts)) = (&info.collection, &texts) {
@@ -277,11 +317,37 @@ impl DocumentsView {
                 None => *part = None,
             }
         }
+        let building = std::mem::take(&mut info.building);
         details.info = Some(info);
-        if left {
+        self.found_building(building);
+        self.fill_indexes(window, cx);
+        self.indexes_read(window, cx);
+        cx.notify();
+    }
+
+    /// The indexes as they were read, and those that the server is making.
+    pub(super) fn fill_indexes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(info) = &self.details.info else {
+            return;
+        };
+        let columns = info.index_columns();
+        let texts = self.filter.texts();
+        let mut rows = info
+            .index_rows(|index| texts.map_or(String::new(), |texts| texts.index_options(index)));
+        rows.extend(self.indexes_to_come(columns.len()));
+        let rows: Vec<Vec<Value>> = rows.into_iter().map(|row| self.index_row(row)).collect();
+        let work = self.index_work(&rows, cx);
+        let grid = &mut self.details.indexes;
+        if PartGrid::refresh_with(grid, columns, rows, work, window, cx) {
             cx.emit(PageShown);
         }
-        cx.notify();
+    }
+
+    /// With those that are only being made.
+    fn index_count(&self, info: &Info) -> Option<usize> {
+        let read = info.indexes.as_ref().ok()?;
+        let rows = self.details.indexes.as_ref();
+        Some(rows.map_or(read.len(), |grid| grid.rows().len()))
     }
 
     pub(super) fn not_read(&self, reason: &str) -> SharedString {
@@ -326,11 +392,21 @@ async fn read_info(
             indexes: Ok(Vec::new()),
             sizes: None,
             documents: None,
+            building: Vec::new(),
         });
     }
     let (from, of) = (documents.clone(), name.clone());
     let indexes = asked(this, page, cx, async move { from.indexes(&of).await }).await;
     let indexes = answer(indexes)?;
+    // Asked after the list, which has them too: one that is ready by now is in both.
+    let building = match (&kind, &indexes) {
+        (CollectionKind::Collection, Ok(_)) => {
+            let (from, of) = (documents.clone(), name.clone());
+            let building = asked(this, page, cx, async move { from.building(&of).await }).await;
+            optional(building)?.unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
     let (from, of) = (documents.clone(), name.clone());
     let sizes = asked(this, page, cx, async move { from.sizes(&of).await }).await;
     let sizes = optional(sizes)?;
@@ -349,6 +425,7 @@ async fn read_info(
         indexes,
         sizes,
         documents: about,
+        building,
     })
 }
 
@@ -374,7 +451,7 @@ pub(super) fn tools(read: &DocumentsView, cx: &Context<MainWindow>) -> Option<An
     if read.is_blank() {
         return None;
     }
-    let off = read.deleted || read.properties.work.is_some();
+    let off = read.is_over() || read.properties.work.is_some();
     let again = ui::listen(cx, |this: &mut MainWindow, window, cx| {
         this.run_page(window, cx)
     });
@@ -382,10 +459,13 @@ pub(super) fn tools(read: &DocumentsView, cx: &Context<MainWindow>) -> Option<An
     Some(crate::table_tab::read_again(at, off, again, cx))
 }
 
-pub(super) fn page(
+/// `name`: the connection of the tab, unless that was deleted. `create` is the button that asks for
+/// an index, for the head of the indexes.
+pub fn page(
     view: &Entity<DocumentsView>,
     name: Option<&str>,
     focus: &FocusHandle,
+    create: Option<AnyElement>,
     cx: &Context<MainWindow>,
 ) -> AnyElement {
     let read = view.read(cx);
@@ -399,12 +479,17 @@ pub(super) fn page(
     let line = failed.map(|text| {
         let retry = ui::button::small("properties-retry", t!("properties.retry"))
             .outline()
-            .disabled(read.deleted || part.work.is_some())
+            .disabled(read.is_over() || part.work.is_some())
             .on_click(cx.listener(|this, _, window, cx| this.run_page(window, cx)))
             .into_any_element();
         let id = "properties-problem";
         message::with_fix(id, Tone::Err, None, text, None, Some(retry), cx)
     });
+    let failed = line.is_some();
+    let gone = read.details.info.as_ref();
+    let gone = gone.and_then(|_| super::gone::line(read, None, cx));
+    let lines = gone.into_iter().chain(indexes::lines(read, cx));
+    let line = reading::lines(lines.chain(line).collect(), cx);
     let collection = &read.record.collection;
     let Some(info) = &read.details.info else {
         let body = match &part.work {
@@ -414,7 +499,7 @@ pub(super) fn page(
                 waiting(work, text, None, cx)
             }
             Some(_) => div().into_any_element(),
-            None if line.is_some() => div().into_any_element(),
+            None if failed => div().into_any_element(),
             None => {
                 let cancelled = t!("documents.cancelled_note").into();
                 reading::area(part.area, collection, name, cancelled, cx)
@@ -435,7 +520,7 @@ pub(super) fn page(
             Part::Indexes => (
                 "part-indexes",
                 IconName::ListOrdered,
-                info.indexes.as_ref().ok().map(Vec::len),
+                read.index_count(info),
             ),
             Part::Definition => ("part-definition", IconName::FileCode, None),
             Part::Json => ("part-json", IconName::Braces, None),
@@ -454,7 +539,7 @@ pub(super) fn page(
                 }),
         );
     }
-    let pane = front.map(|part| pane(read, info, part, cx));
+    let pane = front.map(|part| pane(read, info, part, create, cx));
     page.child(head(icon, collection.clone(), kind.into(), facts, cx))
         .children(line)
         .child(split(
@@ -464,13 +549,20 @@ pub(super) fn page(
         .into_any_element()
 }
 
-fn pane(read: &DocumentsView, info: &Info, part: Part, cx: &Context<MainWindow>) -> AnyElement {
+fn pane(
+    read: &DocumentsView,
+    info: &Info,
+    part: Part,
+    create: Option<AnyElement>,
+    cx: &Context<MainWindow>,
+) -> AnyElement {
     let details = &read.details;
     let count = match part {
-        Part::Indexes => info.indexes.as_ref().ok().map(Vec::len),
+        Part::Indexes => read.index_count(info),
         Part::Definition | Part::Json => None,
     };
-    let mut head = part_head(part_name(part), count.map(tree::count_text), cx);
+    let create = create.filter(|_| part == Part::Indexes);
+    let mut head = part_head(part_name(part), count.map(tree::count_text), cx).children(create);
     let empty = |title: SharedString, note| {
         ui::empty::empty("part-empty", title, note, cx).into_any_element()
     };
@@ -491,6 +583,16 @@ fn pane(read: &DocumentsView, info: &Info, part: Part, cx: &Context<MainWindow>)
             );
             text_body("collection-text", &shown.editor, &shown.find, cx)
         }
+        (Part::Indexes, Some(grid), _) => div()
+            .id("index-grid")
+            .size_full()
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                if event.button == MouseButton::Right {
+                    this.open_index_menu(event.position, window, cx);
+                }
+            }))
+            .child(grid.body(cx))
+            .into_any_element(),
         (_, Some(grid), _) => grid.body(cx),
         (Part::Indexes, ..) => match &info.indexes {
             Ok(_) => empty(t!("tree.no_indexes").into(), None),
@@ -525,6 +627,7 @@ mod tests {
             indexes: Ok(Vec::new()),
             documents: sizes.as_ref().and_then(|sizes| sizes.documents),
             sizes,
+            building: Vec::new(),
         }
     }
 
@@ -588,7 +691,7 @@ mod tests {
                 ("body", text),
             ],
         );
-        assert_eq!(keys_text(&mixed), "at.city ↑, n ↓, body text");
+        assert_eq!(keys_text(&mixed.keys), "at.city ↑, n ↓, body text");
         let mut info = info(CollectionKind::Collection, sizes(Some(2)));
         info.indexes = Ok(vec![index("a_1", &[("a", KeyOrder::Ascending)]), mixed]);
         let last = |info: &Info| {

@@ -4,6 +4,7 @@
 
 use gpui_kit::*;
 use qd_core::{CollectionName, DocumentCollection, DocumentColumn, IdFilter, MOST_IDS, NoIds};
+use qd_engine::DocumentsHandle;
 use qd_store::{DocumentsPage, LinkedKey, SavedConnection};
 use rust_i18n::t;
 
@@ -233,6 +234,33 @@ impl DocumentsView {
         Some((followed.key.clone(), followed.ids.clone()))
     }
 
+    /// The connection of a part of the tab, for a dialog over it. The part in front has the one
+    /// opened now when none has any.
+    pub(super) fn connection_now(
+        &mut self,
+        saved: &SavedConnection,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<DocumentsHandle, SharedString>> {
+        let mut parts = PARTS.iter();
+        if let Some(open) = parts.find_map(|page| self.part(*page).documents.clone()) {
+            return Task::ready(Ok(open));
+        }
+        let page = self.record.page;
+        let opening = connect::open_documents(saved, self.memory.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await.map_err(|failure| {
+                SharedString::from(t!("connection.not_connected", reason = failure.reason))
+            });
+            let (documents, _) = opened?;
+            let kept = this.update(cx, |this, cx| {
+                cx.notify();
+                let part = this.part_mut(page);
+                part.documents.get_or_insert(documents).clone()
+            });
+            kept.map_err(|_| t!("connection.engine_stopped").into())
+        })
+    }
+
     /// The databases or the collections of the server, for the question where a key points. It
     /// connects when no part of the tab does.
     pub fn list_names(
@@ -241,28 +269,10 @@ impl DocumentsView {
         saved: &SavedConnection,
         cx: &mut Context<Self>,
     ) -> Task<Result<Listed, SharedString>> {
-        let open = PARTS
-            .iter()
-            .find_map(|page| self.part(*page).documents.clone());
-        let page = self.record.page;
-        let opening = open.ok_or_else(|| connect::open_documents(saved, self.memory.clone(), cx));
+        let connecting = self.connection_now(saved, cx);
         cx.spawn(async move |this, cx| {
             let stopped = || SharedString::from(t!("connection.engine_stopped"));
-            let documents = match opening {
-                Ok(documents) => documents,
-                Err(opening) => {
-                    let opened = opening.await.map_err(|failure| {
-                        SharedString::from(t!("connection.not_connected", reason = failure.reason))
-                    });
-                    let (documents, _) = opened?;
-                    let kept = this.update(cx, |this, cx| {
-                        cx.notify();
-                        let part = this.part_mut(page);
-                        part.documents.get_or_insert(documents).clone()
-                    });
-                    kept.map_err(|_| stopped())?
-                }
-            };
+            let documents = connecting.await?;
             let asking = this.update(cx, |_, cx| {
                 cx.global::<EngineBridge>().spawn(async move {
                     match names {

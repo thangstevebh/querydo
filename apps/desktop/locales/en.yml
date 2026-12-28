@@ -901,6 +901,232 @@ documents:
     options: Options
     size: Size
 
+bulk:
+  change_all: Change All
+  update_matching: Update All Matching…
+  delete_matching: Delete All Matching…
+  update_all: Update All Documents…
+  delete_all: Delete All Documents…
+  read_only: Read-only connection. Turn off Read-only in Edit Connection to change documents.
+  view_on: "%{name} is a view. Open %{on} to change its documents."
+  view: "%{name} is a view, so its documents can't be changed here."
+  time_series: "%{name} is a time series. The server does not let its documents be changed this way."
+  reading: The documents are being read. Wait, or cancel it.
+  not_read: Run first, to see the documents that the filter finds.
+  updating_now: Documents are being updated. Wait, or cancel it.
+  deleting_now: Documents are being deleted. Wait, or cancel it.
+  saving_now: Your edits are being saved. Wait, or cancel it.
+  reading_again: The documents are being read again after the change. Wait a moment.
+  unsaved_one: 1 document is not saved. Save or discard it first.
+  unsaved: "%{documents} documents are not saved. Save or discard them first."
+  update_in: "Update documents in %{name}"
+  delete_from: "Delete documents from %{name}"
+  place: "on **%{place}**"
+  filter: Filter
+  filter_hint: The filter that ran in this tab.
+  other_typed: The FILTER box has other text that has not run. It is not used here.
+  change: Change
+  change_hint: "As in mongosh: $set, $unset, $inc, $push and others, or a pipeline."
+  review: Review…
+  finding: Finding the documents that match
+  finding_so_far: "Finding the documents that match · %{documents} so far"
+  update_these: "Update %{documents} in %{name}?"
+  delete_these: "Delete %{documents} from %{name}?"
+  update_every: "Update all %{documents} of %{name}?"
+  delete_every: "Delete all %{documents} of %{name}?"
+  update_every_one: "Update the only document of %{name}?"
+  delete_every_one: "Delete the only document of %{name}?"
+  updates_together: "%{on}, in one transaction: all of them are changed, or none."
+  deletes_together: "%{on}, in one transaction: all of them are deleted, or none."
+  updates_groups: "%{on}, in groups. If the server refuses a document, querydo stops, says how many were changed, and can go on with the rest."
+  deletes_groups: "%{on}, in groups. If it stops, querydo says how many were deleted."
+  in_turn: "%{on}, one after another."
+  first: "First %{documents}"
+  all_of: "All %{documents}"
+  the_one: The document
+  key: Key
+  now: Now
+  after: After
+  no_key: no key
+  array: "array · %{count}"
+  object: "object · %{count}"
+  refused: "refused: %{why}"
+  not_shown: not shown before the update
+  more_keys_one: and 1 more key
+  more_keys: "and %{count} more keys"
+  refused_whole: refused
+  unchanged: stays as it is
+  production: "This writes to %{environment} at once and can't be undone."
+  every_updated: No filter ran in this tab, so every document is updated.
+  every_deleted: No filter ran in this tab, so every document is deleted and can't be brought back. The collection and its indexes stay.
+  no_transactions_update: This server has no transactions. If it stops, the documents changed before that stay changed.
+  no_transactions_delete: This server has no transactions. If it stops, the documents deleted before that stay deleted.
+  capped_update: This collection is capped, and transactions can't write to it. If it stops, the documents changed before that stay changed.
+  capped_delete: This collection is capped, and transactions can't write to it. If it stops, the documents deleted before that stay deleted.
+  type_name: "Type **%{name}** to confirm"
+  back: Back
+  close: Close
+  update_one_button: Update 1 Document
+  update_button: "Update %{count} Documents"
+  delete_one_button: Delete 1 Document
+  delete_button: "Delete %{count} Documents"
+  update_in_production: "Update in %{environment}"
+  delete_in_production: "Delete in %{environment}"
+  asking: "Asking the server what was changed · %{time}"
+  stopping: "Stopping · %{time}"
+  stopping_after: "Stopping after this group · %{done} of %{all}"
+  updating_all: "Updating %{all} in %{name} · %{time}"
+  deleting_all: "Deleting %{all} from %{name} · %{time}"
+  updating: "Updating %{name} · %{done} of %{all}"
+  deleting: "Deleting from %{name} · %{done} of %{all}"
+  show_it: Show It
+  continue: Continue
+  stale_update: The documents below were read before the update. Run Again reads them.
+  stale_delete: The documents below were read before the delete. Run Again reads them.
+  locked_update: Read-only until the update ends
+  locked_delete: Read-only until the delete ends
+  locked_reading: Read-only until the documents are read again
+  quit_update: Quit while documents are being updated?
+  quit_delete: Quit while documents are being deleted?
+  quit_several: "Quit while %{count} changes of documents are running?"
+  close_update: Close %{tab} while documents are being updated?
+  close_delete: Close %{tab} while documents are being deleted?
+  stops_update: The update stops after the group being written. Documents already changed stay changed.
+  stops_delete: The delete stops after the group being written. Documents already deleted stay deleted.
+  stops_update_together: The update stops, and either all of its documents are changed or none.
+  stops_delete_together: The delete stops, and either all of its documents are deleted or none.
+  stops_several: Each stops after the group being written. Documents already changed or deleted stay so.
+  row_update: Update
+  row_delete: Delete
+  row_place: "%{name} on %{connection}"
+  row_done: "%{done} of %{all}"
+  stop_close: Stop and Close
+
+indexes:
+  create: Create Index…
+  create_button: Create Index
+  create_and_delete_button: Create Index and Delete
+  drop: Drop Index…
+  drop_button: Drop Index
+  drop_in: "Drop in %{environment}"
+  read_only: Read-only connection. Turn off Read-only in Edit Connection to create or drop indexes.
+  view: "%{name} is a view, and a view has no indexes of its own."
+  time_series: "%{name} is a time series. querydo does not create or drop its indexes."
+  not_read: What this collection is has not been read yet. Read Properties first.
+  never: The _id_ index can't be dropped. Every collection keeps it.
+  dropping_now: The server is dropping this index.
+  building_now: The server is building this index. Stop it instead.
+  create_on: "Create an index on %{name}"
+  about: "about %{documents} documents"
+  about_one: about 1 document
+  keys: Keys
+  key: "Key %{number}"
+  size: Size
+  add_key: Add Key
+  remove_key: "Remove key %{number}"
+  keys_hint: A search uses the keys from the first one down.
+  ascending: Ascending ↑
+  descending: Descending ↓
+  text: Text
+  places: 2dsphere (places)
+  hashed: Hashed
+  name: Name
+  options: Options
+  unique: "Unique: no two documents may have the same values"
+  filters: Only index the documents that match
+  condition: Condition of the index
+  no_condition: This condition keeps every document. Write one, or turn the option off.
+  expires: Delete documents after a time
+  after_key: "after %{key}"
+  not_a_number: Write a whole number.
+  seconds: seconds
+  minutes: minutes
+  hours: hours
+  days: days
+  day: 1 day
+  of_days: "%{days} days"
+  looking: Asking the server what is in the way
+  create_and_delete: "Create this index and delete %{documents}?"
+  expired_of: "%{expired} of %{all} of %{name}"
+  expired_all: "%{documents} of %{name}"
+  is: is
+  are: are
+  older_than: "older than %{age}"
+  past_the_time: "past the time in %{key}"
+  starts_to_delete: The server starts to delete them as soon as the index is ready, and they can't be brought back.
+  starts_to_delete_one: The server deletes it as soon as the index is ready, and it can't be brought back.
+  none_older: "No document is older than %{age} now."
+  none_expired: No document is past its time now.
+  building: Building
+  building_at: "Building · %{percent}%"
+  stopping: Stopping…
+  dropping: Dropping…
+  was_building: Was being built when last read
+  stop: Stop
+  stopped: "Building %{index} was stopped. No index was created."
+  dropped: "Dropped %{index}."
+  show_them: Show Them
+  drop_this: "Drop index %{index} of %{name}?"
+  loses_searches: "No documents are deleted, but searches on %{key} will read the whole collection."
+  loses_little: "No documents are deleted. Searches on %{key} can use %{other} instead."
+  loses_text: No documents are deleted, but the server refuses searches for words ($text) without this index.
+  loses_places: "No documents are deleted, but the server refuses $near on %{key} without an index of places."
+  loses_hidden: No documents are deleted. The index is hidden, so searches do not use it now either.
+  loses_unique: The server will no longer refuse documents with the same values.
+  loses_expiry: The server will no longer delete documents after a time.
+  comes_back: "To bring the index back, the server has to read %{documents} again."
+  comes_back_whole: To bring the index back, the server has to read the whole collection again.
+  create_again: To create it again
+  goes_on: "The server goes on building %{index} on %{name}."
+  goes_on_several: "The server goes on building %{count} indexes on %{name}."
+  stop_building: Stop Building
+
+collections:
+  create: New Collection…
+  create_in: "New collection in %{database}"
+  create_button: Create Collection
+  creating: "Creating %{name}"
+  drop: Drop Collection…
+  drop_view: Drop View…
+  drop_button: Drop Collection
+  drop_view_button: Drop View
+  drop_this: "Drop collection %{name} of %{database}?"
+  drop_this_view: "Drop view %{name} of %{database}?"
+  dropping: "Dropping %{name}"
+  looking: Asking the server what goes with it
+  writing: "querydo is writing to %{name}. Wait until that is done."
+  time_series: "%{name} is a time series, which querydo does not drop."
+  name: Name
+  documents: Documents
+  indexes: Indexes
+  views: Views on it
+  none: none
+  about: "about %{documents}, %{size}"
+  and: "%{first} and %{last}"
+  more: "%{count} more"
+  loses: All of its documents and indexes are deleted and can't be brought back.
+  view_emptied: "The view %{view} stays, but will be empty."
+  views_emptied: "The views %{views} stay, but will be empty."
+  view_reading: "The view %{view} stays, without what it reads from %{name}."
+  views_reading: "The views %{views} stay, without what they read from %{name}."
+  view: A view has no documents of its own.
+  view_on: "A view has no documents of its own. Those of %{on} stay."
+  building_one: "The server is building the index %{index} on it now. That stops too."
+  building: "The server is building the indexes %{indexes} on it now. That stops too."
+  unsaved_one: "The tab %{tab} has unsaved changes in 1 document. They can't be saved any more."
+  unsaved: "The tab %{tab} has unsaved changes in %{documents} documents. They can't be saved any more."
+  database: "%{database} has no other collection, so the database %{database} disappears too."
+
+gone:
+  dropped: "%{name} was dropped at %{time}."
+  found: "%{name} is no longer on %{connection}."
+  one: This document was read before that, and is only in this tab.
+  documents: "These %{documents} documents were read before that, and are only in this tab."
+  properties: What you see here was read before that.
+  read_only: "Read-only: the collection is gone"
+  nothing_to_change: This collection is gone. There is nothing left to change.
+  close: Close Tab
+
 pipeline:
   pipeline: Pipeline
   title: PIPELINE
@@ -1200,6 +1426,12 @@ history:
   one_point: "1 point · %{time}"
   documents: "%{documents} documents · %{time}"
   one_document: "1 document · %{time}"
+  bulk_update: Bulk Update
+  bulk_delete: Bulk Delete
+  index: Index
+  goes_on: "server went on building · %{time}"
+  stopped_at: "stopped · %{done} of %{of}"
+  cancelled_at: "cancelled · %{done} of %{of}"
   script: Script
   rows: "%{rows} rows · %{time}"
   one_row: "1 row · %{time}"
@@ -1356,10 +1588,17 @@ reconnect:
   stages: "You disconnected from **%{name}**. Run connects again, then runs the pipeline."
   save: "You disconnected from **%{name}**. Save connects again, then shows the statements that save your edits."
   names: "You disconnected from **%{name}**. Connect again to list its collections."
+  bulk: "You disconnected from **%{name}**. Connect again to find the documents to change."
+  bulk_continue: "You disconnected from **%{name}**. Continue connects again, then changes the documents that are left."
+  bulk_check: "You disconnected from **%{name}**. Check Again connects again, then asks the server what was changed."
+  index: "You disconnected from **%{name}**. Connect again to create an index."
+  drop_index: "You disconnected from **%{name}**. Connect again to drop the index."
   connect_run: Connect and Run
   connect_run_script: Connect and Run Script
   connect_save: Connect and Save
   connect_names: Connect
+  connect_continue: Connect and Continue
+  connect_check: Connect and Check
 
 environments:
   title: Environments
@@ -1663,6 +1902,8 @@ export_documents:
   whole: Export reads every document of the collection, without a filter, and writes it to the file.
   deleted: The connection was deleted, so querydo can't read the other documents. Export writes the %{documents} documents loaded.
   deleted_one: The connection was deleted, so querydo can't read the other documents. Export writes the 1 document loaded.
+  gone: The collection is gone, so querydo can't read its other documents. Export writes the %{documents} documents loaded.
+  gone_one: The collection is gone, so querydo can't read its other documents. Export writes the 1 document loaded.
   selection: querydo writes the %{documents} selected documents from memory, in the order they show.
 
 export_tables:
@@ -1920,6 +2161,7 @@ import:
   history_one_row: "-- Import %{file} into %{table} · 1 row"
 
 toast:
+  told: "%{tab}: %{text}"
   show: Show
   cancel: Cancel
   cancelling: Cancelling…

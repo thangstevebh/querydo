@@ -7,7 +7,7 @@ use qd_driver::{InsertError, InsertTarget, Session};
 use qd_sql::Savepoint;
 use tokio::sync::{mpsc, watch};
 
-use crate::actor::{Step, begin, gated, lost, query_error, simple};
+use crate::actor::{Step, begin, gated, launch, lost, query_error, simple};
 use crate::run::RunShared;
 use crate::session::Shared;
 
@@ -256,10 +256,10 @@ struct Import<'a> {
 impl Import<'_> {
     /// A statement a cancel reaches.
     async fn send(&mut self, sql: &str) -> Result<(), ImportError> {
-        begin(self.shared, self.run)
+        let (_, gate) = begin(self.shared, self.run)
             .await
             .map_err(|_| Error::Cancelled)?;
-        let result = simple(self.session, sql).await;
+        let result = launch(gate, simple(self.session, sql)).await;
         self.run.set_busy(false);
         result
             .map(|_| ())
@@ -271,10 +271,10 @@ impl Import<'_> {
         reason = "one InsertError per batch; moving it costs nothing next to the round trip"
     )]
     async fn insert(&mut self, rows: &[Vec<Option<String>>]) -> Result<u64, InsertError> {
-        begin(self.shared, self.run)
+        let (_, gate) = begin(self.shared, self.run)
             .await
             .map_err(|_| InsertError::from(Error::Cancelled))?;
-        let result = self.session.insert_rows(self.target, rows).await;
+        let result = launch(gate, self.session.insert_rows(self.target, rows)).await;
         self.run.set_busy(false);
         result.map_err(|error| InsertError {
             error: query_error(self.shared, self.run, error.error),

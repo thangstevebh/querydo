@@ -2,6 +2,7 @@
 
 pub mod about;
 pub mod bridge;
+pub mod bulk_dialog;
 pub mod catalogs;
 pub mod check;
 pub mod collection_filter;
@@ -16,6 +17,8 @@ pub mod document_filter;
 pub mod document_filter_box;
 pub mod document_tree;
 pub mod documents_tab;
+pub mod drop_collection_dialog;
+pub mod drop_index_dialog;
 pub mod edit;
 pub mod environments;
 pub mod export;
@@ -38,6 +41,7 @@ pub mod history;
 pub mod history_dialog;
 pub mod host_key;
 pub mod import_dialog;
+pub mod index_dialog;
 pub mod json_layout;
 pub mod json_suggest;
 pub mod key_links;
@@ -46,6 +50,7 @@ pub mod logging;
 pub mod menu_bar;
 pub mod menu_row;
 pub mod move_dialog;
+pub mod new_collection_dialog;
 pub mod order;
 pub mod picked;
 pub mod pins;
@@ -123,6 +128,8 @@ actions!(
         AddRow,
         DuplicateRow,
         DeleteRow,
+        UpdateAll,
+        DeleteAll,
         NewTab,
         CloseTab,
         NextTab,

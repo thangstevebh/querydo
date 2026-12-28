@@ -111,10 +111,14 @@ impl DocumentsView {
     }
 
     fn source_of(&self, shown: &Shown, cx: &App) -> DocumentsSource {
-        let loaded = shown.table.read(cx).delegate().database_rows();
-        let more = shown.status.state != RunState::Done;
+        let grid = shown.table.read(cx).delegate();
+        let loaded = grid.database_rows();
+        let more = shown.status.state != RunState::Done || grid.is_cut();
         if self.deleted && more {
             return DocumentsSource::Deleted { documents: loaded };
+        }
+        if self.outlives() && more {
+            return DocumentsSource::Gone { documents: loaded };
         }
         let of = match &shown.sent.ran {
             Some(ran) => DocumentsOf::Pipeline {

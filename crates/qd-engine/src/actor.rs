@@ -2,15 +2,18 @@
 //! execution keeps the actor in [`Open`] until its last result set is read to the end or closed.
 
 use std::collections::HashMap;
+use std::future::poll_fn;
 use std::io;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::task::Poll;
 
 use qd_core::{Column, DbError, DbKind, Error, Result, Row, TransactionStatus, Value};
 use qd_driver::{Execution, Outcome, Session};
 use qd_sql::{CellValue, Class, KeyValue, ReadGuard};
 use tokio::sync::mpsc::error::TryRecvError;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{MutexGuard, mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
 use crate::awake::KeepAwake;
@@ -288,9 +291,13 @@ pub(crate) async fn run(
     }
 }
 
-/// Waits out a cancel in flight, then marks the run as waiting on the server.
-pub(crate) async fn begin(shared: &Shared, run: &RunShared) -> Result<Instant, RunState> {
-    let _gate = shared.gate.lock().await;
+/// Waits out a cancel in flight, then marks the run as waiting on the server. The next cancel waits
+/// for the guard.
+pub(crate) async fn begin<'a>(
+    shared: &'a Shared,
+    run: &RunShared,
+) -> Result<(Instant, MutexGuard<'a, ()>), RunState> {
+    let gate = shared.gate.lock().await;
     if run.cancel_requested() {
         return Err(RunState::Cancelled);
     }
@@ -298,7 +305,19 @@ pub(crate) async fn begin(shared: &Shared, run: &RunShared) -> Result<Instant, R
         return Err(RunState::Closed(CloseReason::ByUser));
     }
     run.set_busy(true);
-    Ok(Instant::now())
+    Ok((Instant::now(), gate))
+}
+
+/// Starts what goes to the server, then lets a cancel through. A driver forgets the cancel of an
+/// earlier statement when it starts the next one: a cancel let in before that would be lost.
+pub(crate) async fn launch<T>(gate: MutexGuard<'_, ()>, call: impl Future<Output = T>) -> T {
+    let mut call = pin!(call);
+    let first = poll_fn(|cx| Poll::Ready(call.as_mut().poll(cx))).await;
+    drop(gate);
+    match first {
+        Poll::Ready(done) => done,
+        Poll::Pending => call.await,
+    }
 }
 
 /// The engine, not the driver, decides a statement was cancelled. A connection lost with a
@@ -818,9 +837,9 @@ async fn fetched(
     sql: &str,
     most: usize,
 ) -> Result<(u64, Vec<Row>)> {
-    begin(shared, run).await.map_err(|_| Error::Cancelled)?;
+    let (_, gate) = begin(shared, run).await.map_err(|_| Error::Cancelled)?;
     let result = async {
-        let mut execution = session.execute(sql).await?;
+        let mut execution = launch(gate, session.execute(sql)).await?;
         let mut affected = 0;
         let rows = loop {
             match execution.outcome() {
@@ -1275,8 +1294,8 @@ async fn statement(
         last: None,
         reply: None,
     };
-    let started = match begin(shared, &run).await {
-        Ok(started) => started,
+    let (started, gate) = match begin(shared, &run).await {
+        Ok(begun) => begun,
         Err(state) => {
             match consumer {
                 Consumer::Buffer => run.set(state, None),
@@ -1296,7 +1315,7 @@ async fn statement(
             counted
         });
     }
-    let executed = session.execute(sql).await;
+    let executed = launch(gate, session.execute(sql)).await;
     run.set_busy(false);
     let execution = match executed {
         Ok(execution) => execution,

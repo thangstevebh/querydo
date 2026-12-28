@@ -7,11 +7,14 @@ use std::sync::{Arc, Mutex};
 
 use bson::oid::ObjectId;
 use bson::spec::BinarySubtype;
-use bson::{Binary, Bson, Document, RawDocument, doc};
+use bson::{Binary, Bson, DateTime, Document, RawDocument, doc};
 use data_encoding::BASE64;
 use ring::{digest, hmac, pbkdf2};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+
+/// What the clock of the server says, in milliseconds.
+pub const NOW: i64 = 1_800_000_000_000;
 
 pub enum Reply {
     Document(Document),
@@ -227,6 +230,7 @@ impl Shop {
         match seen.name() {
             "hello" => {
                 let mut hello = doc! {
+                    "localTime": DateTime::from_millis(NOW),
                     "isWritablePrimary": true, "minWireVersion": 0, "maxWireVersion": self.wire,
                     "ok": 1.0,
                 };
@@ -268,6 +272,7 @@ impl Shop {
                 let batch = number("batchSize").unwrap_or(101);
                 self.batch(None, 1, last, batch, "firstBatch")
             }
+            "aggregate" if is_index_look(command) => list("admin.$cmd.aggregate", Vec::new()),
             "aggregate" if is_look(command) => {
                 list("admin.$cmd.aggregate", vec![doc! { "opid": 4_321 }])
             }
@@ -363,6 +368,30 @@ pub fn is_look(command: &Document) -> bool {
         matched.get("connectionId")
     });
     number.is_some_and(|number| *command == look(number))
+}
+
+/// The question for the indexes of a collection of `shop` that the user is having made.
+pub fn is_index_look(command: &Document) -> bool {
+    let collection = command.get_array("pipeline").ok().and_then(|stages| {
+        let matched = stages.get(1)?.as_document()?.get_document("$match").ok()?;
+        matched.get_str("command.createIndexes").ok()
+    });
+    collection.is_some_and(|collection| *command == index_look(collection))
+}
+
+pub fn index_look(collection: &str) -> Document {
+    doc! {
+        "aggregate": 1,
+        "pipeline": [
+            { "$currentOp": { "allUsers": false } },
+            { "$match": { "ns": format!("shop.{collection}"), "command.createIndexes": collection } },
+            { "$project": {
+                "command.indexes.name": 1, "msg": 1, "progress": 1, "microsecs_running": 1,
+            } },
+        ],
+        "cursor": {},
+        "$db": "admin",
+    }
 }
 
 /// The server's side of SCRAM-SHA-256.
@@ -508,7 +537,7 @@ pub const ALLOWED: [(&str, &[&str]); 14] = [
 ];
 
 /// The names of the commands seen, once each: all of them allowed, and their pipelines of stages
-/// that read. One more pipeline looks for a command to stop.
+/// that read. Two more look for a command to stop and for indexes being made.
 pub fn only_reads(seen: &[Seen]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     for seen in seen {
@@ -525,7 +554,7 @@ pub fn only_reads(seen: &[Seen]) -> BTreeSet<String> {
 }
 
 fn check(command: &Document) {
-    if is_look(command) {
+    if is_look(command) || is_index_look(command) {
         return;
     }
     let mut keys = command.keys();

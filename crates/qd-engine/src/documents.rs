@@ -8,11 +8,12 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use qd_core::{
-    CollectionName, CollectionSizes, Column, ConditionProblem, DocumentBatch, DocumentBytes,
-    DocumentCollection, DocumentColumn, DocumentComparison, DocumentIndex, DocumentOrder,
-    DocumentPlan, DocumentQuery, DocumentRead, DocumentValue, Error, FileTools, FilterKind,
-    JsonForm, LaidOut, MistakenKey, NamesAt, PipelineText, Result, Row, SeenKeys, ServerInfo,
-    TextEdit, TextProblem, TypedKind, Value, ValueProblem,
+    BulkChange, ChangeProblem, CollectionName, CollectionSizes, CollectionUse, Column,
+    ConditionProblem, DocumentBatch, DocumentBytes, DocumentCollection, DocumentColumn,
+    DocumentComparison, DocumentIndex, DocumentOrder, DocumentPlan, DocumentQuery, DocumentRead,
+    DocumentValue, Error, FileTools, FilterKind, IndexBuilding, IndexCommand, IndexProblem,
+    JsonForm, KeyOrder, LaidOut, MistakenKey, NamesAt, NewDocumentIndex, PipelineText, Result, Row,
+    SeenKeys, ServerInfo, TextEdit, TextProblem, TypedKind, Value, ValueProblem,
 };
 use qd_driver::{Canceller, DocumentDriver, DocumentSession, Outcome};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -107,6 +108,16 @@ impl DocumentTexts {
         self.0.names_in_pipeline(text, cursor, keys)
     }
 
+    /// See [`DocumentDriver::names_in_change`].
+    pub fn names_in_change(
+        &self,
+        text: &str,
+        cursor: usize,
+        keys: &[DocumentColumn],
+    ) -> Option<NamesAt> {
+        self.0.names_in_change(text, cursor, keys)
+    }
+
     /// See [`DocumentDriver::start_pipeline`].
     pub fn start_pipeline(
         &self,
@@ -179,6 +190,35 @@ impl DocumentTexts {
         self.0.searched(read)
     }
 
+    /// See [`DocumentDriver::collection_command`].
+    pub fn collection_command(&self, name: &CollectionName) -> std::result::Result<String, String> {
+        self.0.collection_command(name)
+    }
+
+    /// See [`DocumentDriver::collection_drop`].
+    pub fn collection_drop(&self, name: &CollectionName) -> std::result::Result<String, String> {
+        self.0.collection_drop(name)
+    }
+
+    /// How a key of an index can go, in the order of a list.
+    pub fn index_orders(&self) -> Vec<KeyOrder> {
+        self.0.index_orders()
+    }
+
+    /// See [`DocumentDriver::index_command`].
+    pub fn index_command(
+        &self,
+        collection: &str,
+        index: &NewDocumentIndex,
+    ) -> std::result::Result<IndexCommand, IndexProblem> {
+        self.0.index_command(collection, index)
+    }
+
+    /// See [`DocumentDriver::read_change`].
+    pub fn read_change(&self, text: &str) -> std::result::Result<BulkChange, ChangeProblem> {
+        self.0.read_change(text)
+    }
+
     /// See [`DocumentDriver::notation`].
     pub fn notation(&self) -> &'static str {
         self.0.notation()
@@ -202,6 +242,8 @@ enum Command {
     Databases(Reply<Vec<String>>),
     Collections(String, Reply<Vec<DocumentCollection>>),
     Indexes(CollectionName, Reply<Vec<DocumentIndex>>),
+    Building(CollectionName, Reply<Vec<IndexBuilding>>),
+    Uses(CollectionName, Reply<Option<CollectionUse>>),
     About(CollectionName, Reply<u64>),
     Sizes(CollectionName, Reply<CollectionSizes>),
     Count(Box<(CollectionName, DocumentRead)>, Reply<u64>),
@@ -321,6 +363,19 @@ impl DocumentsHandle {
     pub async fn indexes(&self, name: &CollectionName) -> Result<Vec<DocumentIndex>> {
         let name = name.clone();
         self.ask(|reply| Command::Indexes(name, reply)).await
+    }
+
+    /// The indexes that the server is making for this user, whoever waits for them. They are among
+    /// [`indexes`](Self::indexes) too, which does not tell them from the others.
+    pub async fn building(&self, name: &CollectionName) -> Result<Vec<IndexBuilding>> {
+        let name = name.clone();
+        self.ask(|reply| Command::Building(name, reply)).await
+    }
+
+    /// What has this name now, and what else the database has to do with it.
+    pub(crate) async fn uses(&self, name: &CollectionName) -> Result<Option<CollectionUse>> {
+        let name = name.clone();
+        self.ask(|reply| Command::Uses(name, reply)).await
     }
 
     /// The number the server keeps for a whole collection: *About*.
@@ -572,6 +627,8 @@ impl Actor {
                 ask.answer(reply, session.collections(&database)).await;
             }
             Command::Indexes(name, reply) => ask.answer(reply, session.indexes(&name)).await,
+            Command::Building(name, reply) => ask.answer(reply, session.building(&name)).await,
+            Command::Uses(name, reply) => ask.answer(reply, session.uses(&name)).await,
             Command::About(name, reply) => ask.answer(reply, session.about(&name)).await,
             Command::Sizes(name, reply) => ask.answer(reply, session.sizes(&name)).await,
             Command::Count(asked, reply) => {

@@ -147,6 +147,10 @@ pub enum DocumentsSource {
     Deleted {
         documents: usize,
     },
+    /// Only those loaded: the server has no others any more.
+    Gone {
+        documents: usize,
+    },
     Picked {
         documents: usize,
     },
@@ -231,6 +235,11 @@ impl DocumentsSource {
                 *documents,
                 "export_documents.deleted_one",
                 "export_documents.deleted",
+            ),
+            Self::Gone { documents } => one(
+                *documents,
+                "export_documents.gone_one",
+                "export_documents.gone",
             ),
             Self::Picked { documents } => {
                 t!("export_documents.selection", documents = count(*documents)).into()
@@ -333,7 +342,9 @@ impl Source {
         match self {
             Self::Loaded { .. }
             | Self::Points(PointsSource::Deleted { .. })
-            | Self::Documents(DocumentsSource::Deleted { .. }) => Tone::Warn,
+            | Self::Documents(DocumentsSource::Deleted { .. } | DocumentsSource::Gone { .. }) => {
+                Tone::Warn
+            }
             _ => Tone::Info,
         }
     }
@@ -1484,6 +1495,13 @@ mod tests {
                 false,
                 "The connection was deleted, so querydo can't read the other documents. Export \
                  writes the 1 document loaded."
+                    .to_owned(),
+            ),
+            (
+                DocumentsSource::Gone { documents: 1_200 },
+                false,
+                "The collection is gone, so querydo can't read its other documents. Export writes \
+                 the 1,200 documents loaded."
                     .to_owned(),
             ),
         ] {

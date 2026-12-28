@@ -249,6 +249,7 @@ async fn the_eight_menus_and_their_keys(cx: &mut TestAppContext) {
         items("Edit"),
         "Undo ⌘Z | Redo ⇧⌘Z | --- | Cut ⌘X | Copy ⌘C | Paste ⌘V | Select All ⌘A | --- \
          | Add Row ⌥⌘I | Duplicate Row ⌘D | Delete Row ⌘⌫ | --- \
+         | Update All Documents… | Delete All Documents… | --- \
          | Find… ⌘F | Find Next ⌘G | Find Previous ⇧⌘G | Replace… ⌥⌘F | --- | Format SQL ⌥⇧F"
     );
     assert_eq!(

@@ -9,10 +9,14 @@
 mod actor;
 mod awake;
 mod buffer;
+mod bulk_end;
 mod catalog;
 mod check;
 mod copy;
+mod document_bulk;
+mod document_collection;
 mod document_edit;
+mod document_index;
 mod documents;
 mod edit;
 mod export;
@@ -40,6 +44,7 @@ use qd_driver::{Direct, DocumentDriver, Driver, Paths, PointDriver, Session};
 
 use buffer::Budget;
 pub use buffer::{ResultBuffer, RowsView};
+pub use bulk_end::{BulkCount, BulkDone, BulkEnd, BulkStop, BulkStopped, Doubt, RefusedId, Verb};
 pub use catalog::{Catalog, Load};
 pub use check::{ScriptCheck, unchecked_text};
 pub use copy::{
@@ -47,10 +52,22 @@ pub use copy::{
     CopySummary, CopyWay, MissingKey, MissingPart, PartKind, Side, TableCheck, TablesCopy,
     TargetState,
 };
+pub use document_bulk::{
+    Bulk, BulkError, BulkLook, BulkPlan, BulkProgress, BulkRun, BulkWay, MOST_CHANGED,
+    MOST_READ_AGAIN, TOGETHER,
+};
+pub use document_collection::{
+    AskedCollection, CollectionDropError, CollectionDropPlan, CollectionDropped, CollectionError,
+    CollectionMade, CollectionPlan,
+};
 use document_edit::Saving;
 pub use document_edit::{
     DeletedDocument, DocumentEdits, DocumentProblem, DocumentRow, DocumentSaveError,
     DocumentSavePlan, DocumentsReadOnly, DocumentsSaved, EditedDocument, SavedDocument,
+};
+pub use document_index::{
+    AfterLoss, AskedDrop, AskedIndex, DropError, DropPlan, IndexDone, IndexDropped, IndexEnd,
+    IndexError, IndexPlan, IndexProgress, IndexReady, IndexRun, IndexStop, IndexStopped,
 };
 pub use documents::{DocumentShape, DocumentTexts, DocumentsHandle, FileDocument, TabMemory};
 pub use edit::{

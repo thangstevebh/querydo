@@ -7,12 +7,18 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bson::{Bson, Document, doc};
+use bson::spec::BinarySubtype;
+use bson::{Binary, Bson, DateTime, Document, doc};
 use common::bytes;
-use common::fake::{Fake, Login, Reply, Seen, Shop, fake, is_look, list, number_of, refused};
+use common::fake::{
+    Fake, Login, NOW, Reply, Seen, Shop, fake, index_look, is_index_look, is_look, list, number_of,
+    refused,
+};
 use qd_core::{
-    CollectionName, ConnectionConfig, DocumentUpdate, DocumentValue, Error, RefusedWrites, Result,
-    WriteRefusal, Written,
+    BulkCommand, BulkWork, CollectionId, CollectionKind, CollectionName, CollectionRefusal,
+    ConnectionConfig, DocumentIds, DocumentUpdate, DocumentValue, Error, GroupRefusal,
+    GroupWritten, IndexBuilding, IndexCommand, IndexKey, IndexMade, IndexRefusal, KeyOrder,
+    NewDocumentIndex, RefusedWrites, Result, WriteRefusal, Written,
 };
 use qd_driver::{Direct, DocumentDriver, DocumentWriter, Settled};
 use qd_driver_mongodb::MongoDbDriver;
@@ -20,16 +26,23 @@ use qd_driver_mongodb::MongoDbDriver;
 const PASSWORD: &str = "never-shown";
 
 /// What a writer may send besides what makes the connection.
-const WRITES: [(&str, &[&str]); 9] = [
-    ("find", &["filter", "batchSize"]),
+const WRITES: [(&str, &[&str]); 16] = [
+    ("find", &["filter", "projection", "limit", "batchSize"]),
     ("getMore", &["collection", "batchSize"]),
-    ("update", &["updates"]),
+    ("aggregate", &["pipeline", "cursor"]),
+    ("update", &["updates", "ordered", "collectionUUID"]),
     ("insert", &["documents"]),
-    ("delete", &["deletes", "ordered"]),
+    ("delete", &["deletes", "ordered", "collectionUUID"]),
     (
         "listCollections",
         &["filter", "nameOnly", "authorizedCollections"],
     ),
+    ("listIndexes", &["cursor"]),
+    ("count", &["query"]),
+    ("createIndexes", &["indexes", "collectionUUID"]),
+    ("dropIndexes", &["index", "collectionUUID"]),
+    ("create", &["maxTimeMS"]),
+    ("drop", &["maxTimeMS", "collectionUUID"]),
     ("commitTransaction", &[]),
     ("abortTransaction", &[]),
     ("endSessions", &[]),
@@ -52,10 +65,21 @@ fn done(seen: &Seen) -> Option<Reply> {
         "update" => Some(doc! { "n": 1, "nModified": 1, "ok": 1.0 }.into()),
         "insert" | "delete" => Some(doc! { "n": 1, "ok": 1.0 }.into()),
         "listCollections" => {
-            let found = doc! { "name": "orders", "type": "collection" };
+            let info = doc! { "readOnly": false, "uuid": uuid() };
+            let found = doc! { "name": "orders", "type": "collection", "info": info };
             Some(list("shop.$cmd.listCollections", vec![found]))
         }
-        "commitTransaction" | "abortTransaction" | "endSessions" => Some(doc! { "ok": 1.0 }.into()),
+        "createIndexes" => {
+            Some(doc! { "numIndexesBefore": 1, "numIndexesAfter": 2, "ok": 1.0 }.into())
+        }
+        "dropIndexes" => Some(doc! { "nIndexesWas": 2, "ok": 1.0 }.into()),
+        "aggregate" if seen.command.get("aggregate") == Some(&Bson::Int32(1)) => {
+            (!is_look(&seen.command)).then(|| list("admin.$cmd.aggregate", Vec::new()))
+        }
+        "aggregate" => Some(list("shop.orders", vec![doc! { "_id": 1_i64, "r": [8] }])),
+        "create" | "drop" | "commitTransaction" | "abortTransaction" | "endSessions" => {
+            Some(doc! { "ok": 1.0 }.into())
+        }
         _ => None,
     }
 }
@@ -99,6 +123,49 @@ fn update() -> DocumentUpdate {
         update: bytes(&doc! { "$set": { "status": "sent" } }),
         text: "db.orders.updateOne(…)".into(),
     }
+}
+
+fn uuid() -> Binary {
+    Binary {
+        subtype: BinarySubtype::Uuid,
+        bytes: vec![7; 16],
+    }
+}
+
+/// `change` as it is typed; an empty one deletes.
+fn bulk(filter: Option<Document>, change: &str) -> BulkCommand {
+    let read = |text| MongoDbDriver::default().read_change(text).unwrap();
+    BulkCommand {
+        name: orders(),
+        id: CollectionId(Some([7; 16])),
+        filter: filter.map(|filter| bytes(&filter)),
+        work: match change {
+            "" => BulkWork::Delete,
+            change => BulkWork::Update(read(change)),
+        },
+    }
+}
+
+const ID: CollectionId = CollectionId(Some([7; 16]));
+
+/// An index that deletes documents of more than two years.
+fn old_ones() -> IndexCommand {
+    let index = NewDocumentIndex {
+        keys: vec![IndexKey {
+            path: "since".into(),
+            order: KeyOrder::Ascending,
+        }],
+        filter: Some(bytes(&doc! { "status": "done" })),
+        expires_after_seconds: Some(63_072_000),
+        ..NewDocumentIndex::default()
+    };
+    MongoDbDriver::default()
+        .index_command("orders", &index)
+        .unwrap()
+}
+
+async fn all_ids(writer: &mut dyn DocumentWriter) -> DocumentIds {
+    writer.ids(&orders(), None, 1_000, &|_| {}).await.unwrap()
 }
 
 fn ids(ids: std::ops::Range<i32>) -> Vec<DocumentValue> {
@@ -200,10 +267,17 @@ async fn what_the_writer_sends_is_a_closed_list() {
     for loses in [
         "",
         "find",
+        "aggregate",
         "update",
         "insert",
         "delete",
         "listCollections",
+        "listIndexes",
+        "count",
+        "createIndexes",
+        "dropIndexes",
+        "create",
+        "drop",
         "commitTransaction",
         "abortTransaction",
     ] {
@@ -218,10 +292,36 @@ async fn what_the_writer_sends_is_a_closed_list() {
             .await;
             let mut writer = connected(&fake).await;
             let _ = writer.exists(&orders()).await;
+            let _ = writer.collection(&orders()).await;
+            let filter = bytes(&doc! { "status": "paid" });
+            let some = writer.ids(&orders(), Some(&filter), 3, &|_| {}).await;
+            let some = some.unwrap_or_default();
+            let bulks = ["{$inc: {n: 1}}", "[{$set: {n: 1}}]", ""];
+            let bulks = bulks.map(|change| bulk(Some(doc! { "status": "paid" }), change));
+            for bulk in &bulks {
+                let change = match &bulk.work {
+                    BulkWork::Update(change) => Some(change),
+                    BulkWork::Delete => None,
+                };
+                let _ = writer.samples(&orders(), &some, 2, change).await;
+            }
+            let index = old_ones();
+            let _ = writer.indexes(&orders()).await;
+            let _ = writer.building(&orders()).await;
+            let _ = writer.expired(&orders(), &index).await;
+            let _ = writer.create_index(&orders(), ID, &index).await;
+            let _ = writer.drop_index(&orders(), ID, &index.name).await;
+            let _ = writer.found(&orders()).await;
+            let _ = writer.create_collection(&orders()).await;
+            let _ = writer.drop_collection(&orders(), ID).await;
             if together {
                 writer.begin().unwrap();
             }
-            let filter = bytes(&doc! { "status": "paid" });
+            for bulk in &bulks {
+                for (range, each) in [(0..0, false), (0..3, false), (0..3, true)] {
+                    let _ = writer.write_group(bulk, &some, range, each).await;
+                }
+            }
             let _ = writer.documents(&orders(), &ids(1..2), Some(&filter)).await;
             let _ = writer.delete(&orders(), &ids(1..3)).await;
             let _ = writer.update(&orders(), &update()).await;
@@ -231,9 +331,15 @@ async fn what_the_writer_sends_is_a_closed_list() {
             }
             let _ = writer.settle().await;
             writer.rest().await;
+            let mut greeted = BTreeSet::new();
             for seen in fake.seen() {
+                if seen.name() == "hello" {
+                    // The server closes the door on one who says twice who it is.
+                    let first = greeted.insert(seen.connection);
+                    assert_eq!(seen.command.contains_key("client"), first);
+                }
                 let known = matches!(seen.name(), "hello" | "explain" | "killOp");
-                if known || is_look(&seen.command) {
+                if known || is_look(&seen.command) || is_index_look(&seen.command) {
                     continue;
                 }
                 let (name, allowed) = WRITES
@@ -599,6 +705,74 @@ async fn a_transaction_the_server_never_ended_makes_room_for_the_next() {
     assert!(updates[1].get_bool("startTransaction").unwrap());
 }
 
+/// The server is asked for things before the next transaction: they are not of the one that is
+/// left, which it may never have heard of.
+#[tokio::test]
+async fn nothing_new_is_part_of_a_transaction_that_is_left() {
+    let (fake, mut writer) = after_a_lost_commit(|| Reply::Close).await;
+    lost(writer.settle().await);
+    writer.rest().await;
+    let before = fake.seen().len();
+    writer.connect().await.unwrap();
+    let ids = all_ids(&mut *writer).await;
+    let bulk = bulk(None, "{$inc: {n: 1}}");
+    let BulkWork::Update(change) = &bulk.work else {
+        unreachable!();
+    };
+    let name = orders();
+    let samples = writer.samples(&name, &ids, 1, Some(change));
+    samples.await.unwrap().unwrap();
+    let looked = writer.write_group(&bulk, &ids, 0..0, false);
+    looked.await.unwrap();
+    writer.update(&orders(), &update()).await.unwrap();
+    let new = fake.seen().split_off(before);
+    let new = new
+        .iter()
+        .filter(|it| !matches!(it.name(), "hello" | "explain"));
+    let new: Vec<_> = new.collect();
+    let names: Vec<_> = new.iter().map(|it| it.name()).collect();
+    assert_eq!(names, ["find", "find", "aggregate", "update", "update"]);
+    for seen in new {
+        assert!(!seen.command.contains_key("lsid"), "{}", seen.command);
+    }
+
+    writer.begin().unwrap();
+    let group = writer.write_group(&bulk, &ids, 0..1, false);
+    group.await.unwrap();
+    let updates = sent(&fake, "update");
+    let [first, .., last] = &updates[..] else {
+        unreachable!();
+    };
+    assert_eq!(first.get("lsid"), last.get("lsid"));
+    assert_eq!(last.get_i64("txnNumber").unwrap(), 2);
+    assert!(last.get_bool("startTransaction").unwrap());
+
+    // Without a next one it is given up once the server is there again.
+    let mut lost_once = Some(());
+    let fake = server(set(1), move |seen| match seen.name() {
+        "commitTransaction" => Some(Reply::Close),
+        "abortTransaction" => lost_once.take().map(|()| Reply::Close),
+        _ => None,
+    })
+    .await;
+    let mut writer = connected(&fake).await;
+    writer.begin().unwrap();
+    writer.update(&orders(), &update()).await.unwrap();
+    lost(writer.commit().await);
+    lost(writer.settle().await);
+    writer.connect().await.unwrap();
+    writer.exists(&orders()).await.unwrap();
+    writer.rest().await;
+    let names = fake.commands();
+    let names = &names[names.len() - 3..];
+    assert_eq!(
+        names,
+        ["listCollections", "abortTransaction", "endSessions"]
+    );
+    let aborted = sent(&fake, "abortTransaction");
+    assert_eq!(aborted[0], aborted[1]);
+}
+
 #[tokio::test]
 async fn one_that_is_over_leaves_the_next_a_session_of_its_own() {
     let fake = server(set(1), |_| None).await;
@@ -753,4 +927,658 @@ async fn an_id_of_any_kind_is_asked_for_as_it_is() {
     let filter = &sent(&fake, "find")[0];
     let filter = filter.get_document("filter").unwrap();
     assert_eq!(filter, &doc! { "_id": { "$in": kinds } });
+}
+
+#[tokio::test]
+async fn the_ids_are_all_that_is_read_of_the_documents() {
+    let fake = server(set(120_000), |_| None).await;
+    let mut writer = connected(&fake).await;
+    let heard = std::sync::Mutex::new(Vec::new());
+    let found = |count| heard.lock().unwrap().push(count);
+    let filter = bytes(&doc! { "status": "paid" });
+    let ids = writer.ids(&orders(), Some(&filter), 110_000, &found).await;
+    let ids = ids.unwrap();
+    assert_eq!(ids.len(), 110_000);
+    let bytes = |id: i64| [&[0x12], &id.to_le_bytes()[..]].concat();
+    assert_eq!(ids.get(109_999).unwrap(), bytes(110_000));
+    assert_eq!(*heard.lock().unwrap(), [50_000, 100_000, 110_000]);
+    assert_eq!(fake.commands(), ["find", "getMore", "getMore"]);
+    assert_eq!(
+        sent(&fake, "find")[0],
+        doc! {
+            "find": "orders", "filter": { "status": "paid" }, "projection": { "_id": 1 },
+            "limit": 110_000_i64, "batchSize": 50_000_i64, "$db": "shop",
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_group_is_one_command_with_its_ids_and_the_filter() {
+    let fake = server(set(5), |_| None).await;
+    let mut writer = connected(&fake).await;
+    let ids = all_ids(&mut *writer).await;
+    let paid = doc! { "status": "paid" };
+    writer.begin().unwrap();
+    let mut group = async |bulk: BulkCommand, range, each| {
+        let group = writer.write_group(&bulk, &ids, range, each).await;
+        group.unwrap().sent
+    };
+    let change = "{$inc: {n: 1}}";
+    assert_eq!(
+        group(bulk(Some(paid.clone()), change), 1..3, false).await,
+        2
+    );
+    assert_eq!(group(bulk(None, "[{$set: {n: 1}}]"), 3..9, false).await, 2);
+    assert_eq!(group(bulk(Some(paid.clone()), change), 0..2, true).await, 2);
+    assert_eq!(group(bulk(None, change), 0..0, false).await, 0);
+    assert_eq!(group(bulk(Some(paid.clone()), ""), 1..3, false).await, 2);
+    assert_eq!(group(bulk(None, ""), 0..2, true).await, 2);
+
+    let of = |ids: &[i64], filter: Option<&Document>| {
+        let ids = doc! { "_id": { "$in": ids } };
+        match filter {
+            Some(filter) => doc! { "$and": [ids, filter.clone()] },
+            None => ids,
+        }
+    };
+    let and = |id: i64| doc! { "$and": [{ "_id": id }, paid.clone()] };
+    let first = &sent(&fake, "update")[0];
+    let session = first.get("lsid").cloned();
+    let command = |name: &str, all: &str, statements: Vec<Document>, is_first: bool| {
+        let mut command = doc! {
+            name: "orders", all: statements, "ordered": true, "collectionUUID": uuid(),
+            "lsid": session.clone(), "txnNumber": 1_i64, "autocommit": false,
+        };
+        if is_first {
+            command.insert("startTransaction", true);
+        }
+        command.insert("$db", "shop");
+        command
+    };
+    let update = |q: Document, u: Bson, multi: bool| {
+        doc! { "q": q, "u": u, "multi": multi, "upsert": false, "hint": { "_id": 1 } }
+    };
+    let inc = || Bson::from(doc! { "$inc": { "n": 1 } });
+    let stages = Bson::from(vec![doc! { "$set": { "n": 1 } }]);
+    let each = vec![update(and(1), inc(), false), update(and(2), inc(), false)];
+    let wanted = [
+        vec![update(of(&[2, 3], Some(&paid)), inc(), true)],
+        vec![update(of(&[4, 5], None), stages, true)],
+        each,
+        vec![update(of(&[], None), inc(), true)],
+    ];
+    for (at, statements) in wanted.into_iter().enumerate() {
+        let wanted = command("update", "updates", statements, at == 0);
+        assert_eq!(sent(&fake, "update")[at], wanted);
+    }
+    let delete = |q: Document, limit: i32| doc! { "q": q, "limit": limit, "hint": { "_id": 1 } };
+    let whole = vec![delete(of(&[2, 3], Some(&paid)), 0)];
+    let each = vec![
+        delete(doc! { "_id": 1_i64 }, 1),
+        delete(doc! { "_id": 2_i64 }, 1),
+    ];
+    for (at, statements) in [whole, each].into_iter().enumerate() {
+        let wanted = command("delete", "deletes", statements, false);
+        assert_eq!(sent(&fake, "delete")[at], wanted);
+    }
+}
+
+/// A condition that only its own index answers is refused beside a hint, and servers before 7.0
+/// are not sent the id of the collection.
+#[tokio::test]
+async fn a_group_names_no_index_where_the_filter_needs_another() {
+    let near = doc! { "at": { "$near": [0, 0] } };
+    let text = doc! { "$and": [{ "$text": { "$search": "tea" } }, { "n": 1 }] };
+    // A key by that name, not a condition.
+    let plain = doc! { "near": "$near" };
+    for (filter, wire, has_hint) in [(near, 29, false), (text, 21, false), (plain, 20, true)] {
+        let mut shop = set(2);
+        shop.wire = wire;
+        let fake = server(shop, |_| None).await;
+        let mut writer = connected(&fake).await;
+        let ids = all_ids(&mut *writer).await;
+        let bulk = bulk(Some(filter.clone()), "");
+        writer.write_group(&bulk, &ids, 0..2, true).await.unwrap();
+        let sent = &sent(&fake, "delete")[0];
+        let statements = sent.get_array("deletes").unwrap();
+        let statement = statements[1].as_document().unwrap();
+        assert_eq!(statement.contains_key("hint"), has_hint, "{filter}");
+        assert_eq!(sent.contains_key("collectionUUID"), wire >= 21, "{filter}");
+    }
+}
+
+/// 16 MB is the most that a server takes at once.
+#[tokio::test]
+async fn a_group_takes_as_many_documents_as_fit() {
+    let long = "x".repeat(1 << 20);
+    let name = long.clone();
+    let fake = server(set(1), move |seen| {
+        (seen.name() == "find").then(|| {
+            let ids = (0..14).map(|n| doc! { "_id": format!("{n}{name}") });
+            list("shop.orders", ids.collect())
+        })
+    })
+    .await;
+    let mut writer = connected(&fake).await;
+    let ids = all_ids(&mut *writer).await;
+    assert_eq!(ids.len(), 14);
+    let small = bulk(None, "");
+    let mut group = async |bulk: &BulkCommand, range, each| {
+        let group = writer.write_group(bulk, &ids, range, each).await;
+        group.unwrap().sent
+    };
+    assert_eq!(group(&small, 0..14, false).await, 11);
+    assert_eq!(group(&small, 11..14, false).await, 3);
+    assert_eq!(group(&small, 0..14, true).await, 11);
+    // The filter goes with each of them, or once for all.
+    let large = bulk(Some(doc! { "note": long.repeat(4) }), "");
+    assert_eq!(group(&large, 0..14, true).await, 2);
+    assert_eq!(group(&large, 0..14, false).await, 7);
+    let too_large = bulk(Some(doc! { "note": long.repeat(14) }), "");
+    assert_eq!(group(&too_large, 0..14, false).await, 1);
+}
+
+#[tokio::test]
+async fn an_answer_to_a_group_is_read() {
+    let refusal = |busy, keys: &[&str], said: &str| WriteRefusal {
+        busy,
+        keys: keys.iter().map(|key| key.to_string()).collect(),
+        said: said.into(),
+    };
+    let written = |matched, changed, refused| GroupWritten {
+        sent: 5,
+        matched,
+        changed,
+        refused,
+    };
+    let error = |error: Document| {
+        doc! { "n": 3, "nModified": 2, "writeErrors": [error], "ok": 1.0 }
+    };
+    let twice = doc! {
+        "index": 3, "code": 11_000, "errmsg": "E11000 duplicate key error collection: shop.orders \
+        index: number_1 dup key: { number: 17 }", "keyPattern": { "number": 1 },
+        "keyValue": { "number": 17 },
+    };
+    let is_twice = refusal(
+        false,
+        &["number"],
+        "another document already has number: 17 (unique index number_1)",
+    );
+    let document = |at, refusal: &WriteRefusal| {
+        let refusal = refusal.clone();
+        Some(GroupRefusal::Document { at, refusal })
+    };
+    let whole = |code: i32, said: &str| doc! { "ok": 0.0, "code": code, "errmsg": said };
+    for (answer, each, group) in [
+        (
+            doc! { "n": 5, "nModified": 4, "ok": 1.0 },
+            false,
+            written(5, 4, None),
+        ),
+        (
+            error(twice.clone()),
+            true,
+            written(3, 2, document(Some(3), &is_twice)),
+        ),
+        // One statement for all of them: its place says nothing of the document.
+        (
+            error(twice),
+            false,
+            written(3, 2, document(None, &is_twice)),
+        ),
+        (
+            error(doc! { "index": 0, "code": 112, "errmsg": "WriteConflict" }),
+            false,
+            written(3, 2, document(None, &refusal(true, &[], "WriteConflict"))),
+        ),
+        (
+            error(doc! { "index": 0, "code": 361, "errmsg": "Collection UUID does not match" }),
+            true,
+            written(3, 2, Some(GroupRefusal::Replaced)),
+        ),
+        (
+            error(doc! { "index": 0, "code": 13, "errmsg": "not authorized" }),
+            true,
+            written(3, 2, Some(GroupRefusal::NotAllowed)),
+        ),
+        (
+            whole(361, "Collection UUID"),
+            true,
+            written(0, 0, Some(GroupRefusal::Replaced)),
+        ),
+        (
+            whole(26, "ns not found"),
+            true,
+            written(0, 0, Some(GroupRefusal::Replaced)),
+        ),
+        (
+            whole(13, "not authorized"),
+            true,
+            written(0, 0, Some(GroupRefusal::NotAllowed)),
+        ),
+        (
+            whole(9, "Unknown modifier: $no."),
+            true,
+            written(
+                0,
+                0,
+                Some(GroupRefusal::Command(refusal(
+                    false,
+                    &[],
+                    "Unknown modifier: $no",
+                ))),
+            ),
+        ),
+    ] {
+        let told = answer.to_string();
+        let fake = server(set(5), move |seen| {
+            (seen.name() == "update").then(|| answer.clone().into())
+        })
+        .await;
+        let mut writer = connected(&fake).await;
+        let ids = all_ids(&mut *writer).await;
+        let bulk = bulk(None, "{$inc: {n: 1}}");
+        let found = writer.write_group(&bulk, &ids, 0..5, each).await;
+        assert_eq!(found.unwrap(), group, "{told}");
+    }
+    // A delete has no `nModified`.
+    let fake = server(set(5), |seen| {
+        (seen.name() == "delete").then(|| doc! { "n": 4, "ok": 1.0 }.into())
+    })
+    .await;
+    let mut writer = connected(&fake).await;
+    let ids = all_ids(&mut *writer).await;
+    let found = writer.write_group(&bulk(None, ""), &ids, 0..5, false).await;
+    assert_eq!(found.unwrap(), written(4, 4, None));
+}
+
+#[tokio::test]
+async fn a_group_without_an_answer_is_not_sent_again() {
+    let not_primary = || refused(10_107, "NotWritablePrimary", "not primary");
+    let answers: [fn() -> Reply; 2] = [|| Reply::Close, not_primary];
+    for answer in answers {
+        for (name, change) in [("update", "{$inc: {n: 1}}"), ("delete", "")] {
+            let fake = server(set(5), move |seen| (seen.name() == name).then(answer)).await;
+            let mut writer = connected(&fake).await;
+            let ids = all_ids(&mut *writer).await;
+            let bulk = bulk(None, change);
+            lost(writer.write_group(&bulk, &ids, 0..5, true).await);
+            assert_eq!(sent(&fake, name).len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn groups_after_one_another_are_transactions_of_one_session() {
+    let fake = server(set(6), |_| None).await;
+    let mut writer = connected(&fake).await;
+    let ids = all_ids(&mut *writer).await;
+    let bulk = bulk(None, "{$inc: {n: 1}}");
+    for at in 0..3 {
+        writer.begin().unwrap();
+        let group = writer.write_group(&bulk, &ids, at * 2..at * 2 + 2, false);
+        group.await.unwrap();
+        assert_eq!(writer.commit().await.unwrap(), Written::Saved);
+    }
+    writer.rest().await;
+    let updates = sent(&fake, "update");
+    let numbers: Vec<_> = updates
+        .iter()
+        .map(|it| it.get_i64("txnNumber").unwrap())
+        .collect();
+    assert_eq!(numbers, [1, 2, 3]);
+    let session = |it: &Document| it.get("lsid").cloned().unwrap();
+    assert!(updates.iter().all(|it| session(it) == session(&updates[0])));
+    assert!(
+        updates
+            .iter()
+            .all(|it| it.get_bool("startTransaction").unwrap())
+    );
+    let ended = sent(&fake, "endSessions");
+    let wanted = doc! { "endSessions": [session(&updates[0])], "$db": "admin" };
+    assert_eq!(ended, [wanted]);
+}
+
+#[tokio::test]
+async fn a_collection_is_known_by_its_id() {
+    let fake = server(set(1), |_| None).await;
+    let mut writer = connected(&fake).await;
+    let found = writer.collection(&orders()).await.unwrap();
+    assert_eq!(found, Some(CollectionId(Some([7; 16]))));
+    let wanted = doc! { "listCollections": 1, "filter": { "name": "orders" }, "$db": "shop" };
+    assert_eq!(sent(&fake, "listCollections"), [wanted]);
+
+    // A user who may only write there may ask for its name.
+    for there in [true, false] {
+        let fake = server(set(1), move |seen| {
+            if seen.name() != "listCollections" {
+                return None;
+            }
+            if !seen.command.contains_key("nameOnly") {
+                return Some(refused(13, "Unauthorized", "not authorized"));
+            }
+            let found = doc! { "name": "orders", "type": "collection" };
+            let found = there.then_some(found).into_iter().collect();
+            Some(list("shop.$cmd.listCollections", found))
+        })
+        .await;
+        let mut writer = connected(&fake).await;
+        let found = writer.collection(&orders()).await.unwrap();
+        assert_eq!(found, there.then_some(CollectionId(None)));
+    }
+    let fake = server(set(1), |seen| {
+        (seen.name() == "listCollections").then(|| refused(6, "HostUnreachable", "no shard"))
+    })
+    .await;
+    let mut writer = connected(&fake).await;
+    assert!(writer.collection(&orders()).await.is_err());
+}
+
+/// What the server computes for the samples, it computes in commands that read.
+#[tokio::test]
+async fn samples_are_computed_by_a_command_that_reads() {
+    let fake = server(set(1), |_| None).await;
+    let mut writer = connected(&fake).await;
+    let ids = all_ids(&mut *writer).await;
+    let of = |change: &str| match bulk(None, change).work {
+        BulkWork::Update(change) => Some(change),
+        BulkWork::Delete => None,
+    };
+    let change = of("{$inc: {n: 7}, $set: {status: 'paid'}}");
+    let samples = writer.samples(&orders(), &ids, 1, change.as_ref()).await;
+    assert_eq!(samples.unwrap().unwrap()[0].keys.len(), 2);
+    let change = of("[{$set: {n: 7}}]");
+    let samples = writer.samples(&orders(), &ids, 1, change.as_ref()).await;
+    samples.unwrap().unwrap();
+    let samples = writer.samples(&orders(), &ids, 3, None).await;
+    assert!(samples.unwrap().unwrap()[0].keys.is_empty());
+    let asked = &sent(&fake, "aggregate")[0];
+    let stages = asked.get_array("pipeline").unwrap();
+    assert_eq!(stages[0], doc! { "$limit": 1 }.into());
+    assert_eq!(stages.len(), 2);
+    let project = stages[1].as_document().unwrap();
+    let project = project.get_document("$project").unwrap();
+    assert_eq!(project.keys().collect::<Vec<_>>(), ["_id", "r"]);
+    let with = |filter: Document| doc! { "$match": filter };
+    let of_stages: Vec<_> = sent(&fake, "aggregate").split_off(1);
+    let wanted = [
+        doc! { "_id": { "$in": [] } },
+        doc! { "_id": { "$in": [1_i64] } },
+    ];
+    assert_eq!(of_stages.len(), 2);
+    for (asked, filter) in of_stages.iter().zip(wanted) {
+        let wanted: Vec<Bson> = vec![with(filter).into(), doc! { "$set": { "n": 7 } }.into()];
+        assert_eq!(asked.get_array("pipeline").unwrap(), &wanted);
+    }
+    let names = fake.commands();
+    assert!(
+        names.iter().all(|it| it == "find" || it == "aggregate"),
+        "{names:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_index_is_made_and_dropped_by_the_commands_the_user_read() {
+    for (wire, by_id) in [(29, true), (21, true), (20, false)] {
+        let mut shop = set(1);
+        shop.wire = wire;
+        let fake = server(shop, |_| None).await;
+        let mut writer = connected(&fake).await;
+        let index = old_ones();
+        let made = writer.create_index(&orders(), ID, &index).await;
+        assert_eq!(made.unwrap(), IndexMade::Made);
+        let dropped = writer.drop_index(&orders(), ID, "since_1").await;
+        assert_eq!(dropped.unwrap(), Ok(()));
+
+        let mut create = doc! {
+            "createIndexes": "orders",
+            "indexes": [{
+                "key": { "since": 1 }, "name": "since_1",
+                "partialFilterExpression": { "status": "done" }, "expireAfterSeconds": 63_072_000,
+            }],
+        };
+        let mut drop = doc! { "dropIndexes": "orders", "index": "since_1" };
+        for (name, wanted) in [("createIndexes", &mut create), ("dropIndexes", &mut drop)] {
+            if by_id {
+                wanted.insert("collectionUUID", uuid());
+            }
+            wanted.insert("$db", "shop");
+            assert_eq!(
+                sent(&fake, name).as_slice(),
+                std::slice::from_ref(wanted),
+                "{wire}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_name_that_stands_for_every_index_is_never_sent() {
+    let fake = server(set(1), |_| None).await;
+    let mut writer = connected(&fake).await;
+    for name in ["*", "_id_", "", "a\0b"] {
+        let dropped = writer.drop_index(&orders(), ID, name).await;
+        assert!(matches!(dropped, Err(Error::Unsupported(_))), "{name:?}");
+    }
+    assert!(fake.commands().is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_to_an_index_is_read() {
+    let beside_a_dropped_one = || {
+        let note = "all indexes already exist";
+        doc! { "numIndexesBefore": 2, "numIndexesAfter": 2, "note": note, "ok": 1.0 }.into()
+    };
+    let twice = || {
+        let answer = doc! {
+            "ok": 0.0, "code": 11_000, "codeName": "DuplicateKey",
+            "errmsg": "Index build failed: 6ad8: Collection shop.orders ( 1f ) :: caused by :: \
+                       E11000 duplicate key error collection: shop.orders index: a_1",
+            "keyPattern": { "a": 1 }, "keyValue": { "a": 7 },
+        };
+        answer.into()
+    };
+    let duplicate = IndexRefusal::Duplicate {
+        values: "a: 7".into(),
+        filter: "{a: 7}".into(),
+    };
+    let own = "Index build failed: 6ad8: Collection shop.orders ( 1f ) :: caused by :: ";
+    let refusal = move |code, name: &'static str, message: &str| {
+        let message = format!("{own}{message}");
+        move || refused(code, name, &message)
+    };
+    let answers: Vec<(Box<dyn Fn() -> Reply + Send>, IndexMade)> = vec![
+        (Box::new(beside_a_dropped_one), IndexMade::Made),
+        (Box::new(twice), IndexMade::Refused(duplicate)),
+        (
+            Box::new(refusal(276, "IndexBuildAborted", "dropIndexes command")),
+            IndexMade::Refused(IndexRefusal::Stopped),
+        ),
+        (
+            Box::new(refusal(361, "CollectionUUIDMismatch", "UUID")),
+            IndexMade::Refused(IndexRefusal::Replaced),
+        ),
+        (
+            Box::new(refusal(13, "Unauthorized", "not authorized")),
+            IndexMade::Refused(IndexRefusal::NotAllowed),
+        ),
+        (
+            Box::new(refusal(171, "CannotIndexParallelArrays", "two arrays")),
+            IndexMade::Refused(IndexRefusal::Other("two arrays".into())),
+        ),
+    ];
+    for (answer, wanted) in answers {
+        let fake = server(set(1), move |seen| {
+            (seen.name() == "createIndexes").then(&answer)
+        })
+        .await;
+        let mut writer = connected(&fake).await;
+        let made = writer.create_index(&orders(), ID, &old_ones()).await;
+        assert_eq!(made.unwrap(), wanted);
+    }
+    let fake = server(set(1), |seen| {
+        (seen.name() == "dropIndexes").then(|| refused(27, "IndexNotFound", "index not found"))
+    })
+    .await;
+    let mut writer = connected(&fake).await;
+    let dropped = writer.drop_index(&orders(), ID, "since_1").await;
+    assert_eq!(dropped.unwrap(), Err(IndexRefusal::NotThere));
+}
+
+#[tokio::test]
+async fn an_index_without_an_answer_is_not_asked_for_again() {
+    let not_primary = || refused(10_107, "NotWritablePrimary", "not primary");
+    let stepped_down = || refused(11_602, "InterruptedDueToReplStateChange", "stepped down");
+    let answers: [fn() -> Reply; 3] = [|| Reply::Close, not_primary, stepped_down];
+    for answer in answers {
+        for name in ["createIndexes", "dropIndexes"] {
+            let fake = server(set(1), move |seen| (seen.name() == name).then(answer)).await;
+            let mut writer = connected(&fake).await;
+            match name {
+                "createIndexes" => {
+                    lost(writer.create_index(&orders(), ID, &old_ones()).await);
+                }
+                _ => lost(writer.drop_index(&orders(), ID, "since_1").await),
+            }
+            assert_eq!(sent(&fake, name).len(), 1);
+        }
+    }
+}
+
+/// The documents that would go are counted by the server's clock and not by that of this computer.
+#[tokio::test]
+async fn what_an_index_would_delete_is_counted_by_the_time_of_the_server() {
+    let fake = server(set(3), |_| None).await;
+    let mut writer = connected(&fake).await;
+    let expired = writer.expired(&orders(), &old_ones()).await;
+    assert_eq!(expired.unwrap(), 3);
+    let before = DateTime::from_millis(NOW - 63_072_000_000);
+    let wanted = doc! {
+        "count": "orders",
+        "query": { "$and": [{ "since": { "$lt": before } }, { "status": "done" }] },
+        "$db": "shop",
+    };
+    assert_eq!(sent(&fake, "count"), [wanted]);
+}
+
+#[tokio::test]
+async fn an_index_that_is_being_made_is_looked_for() {
+    let fake = server(set(1), |seen| {
+        (is_index_look(&seen.command)).then(|| {
+            let running = doc! {
+                "command": { "indexes": [{ "name": "since_1" }] },
+                "microsecs_running": 41_000_000_i64,
+                "msg": "Index Build: scanning collection",
+                "progress": { "done": 50, "total": 100 },
+            };
+            list("admin.$cmd.aggregate", vec![running])
+        })
+    })
+    .await;
+    let mut writer = connected(&fake).await;
+    let since = IndexBuilding {
+        name: "since_1".into(),
+        percent: Some(25),
+        running: Duration::from_secs(41),
+    };
+    assert_eq!(writer.building(&orders()).await.unwrap(), [since]);
+    assert_eq!(sent(&fake, "aggregate"), [index_look("orders")]);
+}
+
+#[tokio::test]
+async fn a_collection_is_made_and_dropped_by_the_commands_the_user_read() {
+    for (wire, by_id) in [(29, true), (21, true), (20, false)] {
+        let mut shop = set(1);
+        shop.wire = wire;
+        let fake = server(shop, |_| None).await;
+        let mut writer = connected(&fake).await;
+        let made = writer.create_collection(&orders()).await;
+        assert_eq!(made.unwrap(), Ok(()));
+        let dropped = writer.drop_collection(&orders(), ID).await;
+        assert_eq!(dropped.unwrap(), Ok(()));
+        let view = CollectionName::new("shop", "paid");
+        let dropped = writer.drop_collection(&view, CollectionId(None)).await;
+        assert_eq!(dropped.unwrap(), Ok(()));
+
+        let create = doc! { "create": "orders", "maxTimeMS": 5_000_i64, "$db": "shop" };
+        assert_eq!(sent(&fake, "create"), [create]);
+        let mut drop = doc! { "drop": "orders", "maxTimeMS": 5_000_i64 };
+        if by_id {
+            drop.insert("collectionUUID", uuid());
+        }
+        drop.insert("$db", "shop");
+        let of_the_view = doc! { "drop": "paid", "maxTimeMS": 5_000_i64, "$db": "shop" };
+        assert_eq!(sent(&fake, "drop"), [drop, of_the_view], "{wire}");
+    }
+}
+
+#[tokio::test]
+async fn what_the_server_keeps_for_itself_is_never_made_or_dropped() {
+    let fake = server(set(1), |_| None).await;
+    let mut writer = connected(&fake).await;
+    for (database, collection) in [
+        ("admin", "orders"),
+        ("config", "orders"),
+        ("local", "orders"),
+        ("shop", "system.views"),
+        ("shop", "system.buckets.visits"),
+        ("shop", ""),
+    ] {
+        let name = CollectionName::new(database, collection);
+        let made = writer.create_collection(&name).await;
+        assert!(matches!(made, Err(Error::Unsupported(_))), "{name}");
+        let dropped = writer.drop_collection(&name, ID).await;
+        assert!(matches!(dropped, Err(Error::Unsupported(_))), "{name}");
+    }
+    assert!(fake.commands().is_empty());
+}
+
+#[tokio::test]
+async fn a_collection_without_an_answer_is_not_asked_for_again() {
+    let not_primary = || refused(10_107, "NotWritablePrimary", "not primary");
+    let stepped_down = || refused(11_602, "InterruptedDueToReplStateChange", "stepped down");
+    let answers: [fn() -> Reply; 3] = [|| Reply::Close, not_primary, stepped_down];
+    for answer in answers {
+        for name in ["create", "drop"] {
+            let fake = server(set(1), move |seen| (seen.name() == name).then(answer)).await;
+            let mut writer = connected(&fake).await;
+            match name {
+                "create" => lost(writer.create_collection(&orders()).await),
+                _ => lost(writer.drop_collection(&orders(), ID).await),
+            }
+            assert_eq!(sent(&fake, name).len(), 1);
+        }
+    }
+    let busy = || refused(50, "MaxTimeMSExpired", "operation exceeded time limit");
+    let fake = server(set(1), move |seen| (seen.name() == "drop").then(busy)).await;
+    let mut writer = connected(&fake).await;
+    let held = writer.drop_collection(&orders(), ID).await;
+    assert_eq!(held.unwrap(), Err(CollectionRefusal::Busy));
+}
+
+#[tokio::test]
+async fn what_has_a_name_is_found_by_whoever_may_ask() {
+    let fake = server(set(1), |_| None).await;
+    let mut writer = connected(&fake).await;
+    let found = writer.found(&orders()).await.unwrap().unwrap();
+    assert_eq!(
+        (found.collection.kind, found.id),
+        (CollectionKind::Collection, ID)
+    );
+    // The names only, for a user without the right to list.
+    let fake = server(set(1), |seen| {
+        if seen.name() != "listCollections" {
+            return None;
+        }
+        if !seen.command.contains_key("nameOnly") {
+            return Some(refused(13, "Unauthorized", "not authorized"));
+        }
+        let view = doc! { "name": "orders", "type": "view" };
+        Some(list("shop.$cmd.listCollections", vec![view]))
+    })
+    .await;
+    let mut writer = connected(&fake).await;
+    let found = writer.found(&orders()).await.unwrap().unwrap();
+    assert_eq!(found.collection.kind, CollectionKind::View { on: None });
+    assert_eq!(found.id, CollectionId(None));
 }

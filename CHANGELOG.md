@@ -4,6 +4,18 @@ What changes for people who use querydo, newest first. Contributors are named be
 
 querydo is a beta until version 1.0. Until then a new version may change a file format or a command; the entry says so, and what to do.
 
+## 0.3.0 (2026-12-28)
+
+querydo updates or deletes many MongoDB documents at once, and creates and drops indexes and collections.
+
+No file changes its format, and there is nothing to do when you update. Going back is safe too: 0.2.0 opens the tabs and the history that this version saves.
+
+- MongoDB: Change All, beside the filter of a collection, updates or deletes every document that the filter finds. The number of documents, the first five before and after, and the command are shown before anything is written. A run can be cancelled, and it says how many documents were changed. When the server refuses one, correct it and press Continue for the rest. [How it works](docs/features.md#mongodb)
+- MongoDB: Create Index… and Drop Index… in the Properties of a collection and in the sidebar. The command is shown first, a build shows its progress and can be stopped, and an index with a time limit says how many documents the server will delete at once. [How it works](docs/features.md#mongodb)
+- MongoDB: New Collection…, Drop Collection… and Drop View… in the sidebar. Before a drop you see how many documents and indexes go and which views will be empty, and you type the name of the collection. Its open tab keeps the documents it had loaded. [How it works](docs/features.md#mongodb)
+- MongoDB: the message that refuses `$out` and `$merge` says that a pipeline only reads. Before, it said that querydo only reads from MongoDB, though the app edits documents too.
+- SQLite: Cancel or Disconnect right after Run always stops the statement. Before, the cancel was sometimes lost and the statement ran to its end.
+
 ## 0.2.0 (2026-12-26)
 
 querydo reads and edits MongoDB, its first document database.

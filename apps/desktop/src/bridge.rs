@@ -9,6 +9,7 @@ use gpui_kit::Global;
 use qd_engine::{Engine, KnownHosts, Settings, TunnelOptions};
 use qd_store::ConnectionStore;
 use tokio::runtime::{Builder, Handle, Runtime};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 /// Two workers: sessions mostly wait on the network.
@@ -100,6 +101,19 @@ impl EngineBridge {
         self.handle.spawn(future)
     }
 
+    /// `work` goes on when nobody waits for it any more. What it came to is for all who hear of it,
+    /// with [`heard`].
+    pub fn spawn_to_the_end<T: Clone + Send + Sync + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> watch::Receiver<Option<T>> {
+        let (ended, end) = watch::channel(None);
+        self.handle.spawn(async move {
+            ended.send_replace(Some(work.await));
+        });
+        end
+    }
+
     /// For a task that awaits something else before it calls the engine: spawning on this
     /// handle is [`Self::spawn`].
     pub fn runtime(&self) -> Handle {
@@ -112,6 +126,12 @@ impl EngineBridge {
             runtime.shutdown_timeout(limit);
         }
     }
+}
+
+/// Once there is something in it.
+pub async fn heard<T: Clone>(mut end: watch::Receiver<Option<T>>) -> Option<T> {
+    let end = end.wait_for(Option::is_some).await.ok()?;
+    end.clone()
 }
 
 #[cfg(test)]

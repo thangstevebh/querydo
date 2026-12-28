@@ -14,13 +14,14 @@ use rust_i18n::t;
 
 use crate::shortcuts::System;
 use crate::{
-    AddRow, AutoCommit, CancelRun, CloseTab, Commit, ConnectionName, CopyTables, DeleteConnection,
-    DeleteRow, DisconnectConnection, DuplicateConnection, DuplicateRow, EditConnection,
-    ExportResult, ExportTables, Find, FindNext, FindPrevious, FormatSql, HideApp, HideOthers,
-    HideResults, ManualCommit, MaximizeResults, Minimize, MoveToFolder, NewConnection, NewFolder,
-    NewTab, NextTab, OpenFile, PreviousTab, Quit, RefreshConnection, Rollback, RunScript,
-    RunStatement, SaveFile, SaveFileAs, ShowAbout, ShowAll, ShowHistory, ShowReplace, ShowSettings,
-    ShowShortcuts, ShowSuggestions, TestConnection, ToggleSidebar, ToggleValuePanel, Zoom,
+    AddRow, AutoCommit, CancelRun, CloseTab, Commit, ConnectionName, CopyTables, DeleteAll,
+    DeleteConnection, DeleteRow, DisconnectConnection, DuplicateConnection, DuplicateRow,
+    EditConnection, ExportResult, ExportTables, Find, FindNext, FindPrevious, FormatSql, HideApp,
+    HideOthers, HideResults, ManualCommit, MaximizeResults, Minimize, MoveToFolder, NewConnection,
+    NewFolder, NewTab, NextTab, OpenFile, PreviousTab, Quit, RefreshConnection, Rollback,
+    RunScript, RunStatement, SaveFile, SaveFileAs, ShowAbout, ShowAll, ShowHistory, ShowReplace,
+    ShowSettings, ShowShortcuts, ShowSuggestions, TestConnection, ToggleSidebar, ToggleValuePanel,
+    UpdateAll, Zoom,
 };
 
 /// What the menus say that follows the window: the words of a few items, the ✓ of the commit
@@ -37,6 +38,8 @@ pub struct Shown {
     pub to_stage: bool,
     /// The rows Delete Row acts on are all marked to delete: it is Restore Row.
     pub restore_row: bool,
+    /// A filter keeps documents out: Update All… is about those that match.
+    pub matching: bool,
     pub manual_commit: bool,
     pub connection: Option<SharedString>,
     /// The window fills the screen: Maximize of Linux is Restore.
@@ -229,6 +232,15 @@ pub fn lists(shown: &Shown, system: System) -> Vec<List> {
                         "menu_bar.delete_row",
                     ),
                     &DeleteRow,
+                ),
+                Line::Rule,
+                item(
+                    &pick(shown.matching, "bulk.update_matching", "bulk.update_all"),
+                    &UpdateAll,
+                ),
+                item(
+                    &pick(shown.matching, "bulk.delete_matching", "bulk.delete_all"),
+                    &DeleteAll,
                 ),
                 Line::Rule,
                 item("menu_bar.find", &Find),
@@ -447,6 +459,9 @@ mod tests {
                     "Add Row Ctrl+Alt+I",
                     "Duplicate Row Ctrl+D",
                     "Delete Row Ctrl+Backspace",
+                    "---",
+                    "Update All Documents…",
+                    "Delete All Documents…",
                     "---",
                     "Find… Ctrl+F",
                     "Find Next Ctrl+G",

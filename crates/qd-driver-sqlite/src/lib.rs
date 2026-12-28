@@ -1,6 +1,5 @@
 //! SQLite driver: the `qd-driver` traits over `rusqlite`. Each session runs its connection on a
-//! thread of its own and takes commands over a channel; a cancel calls `interrupt()` from outside
-//! that thread.
+//! thread of its own and takes commands over a channel; a cancel comes from outside that thread.
 
 mod error;
 mod introspect;
@@ -67,9 +66,11 @@ impl Driver for SqliteDriver {
             let (done, closed) = oneshot::channel();
             let in_transaction = Arc::new(AtomicBool::new(false));
             let flag = in_transaction.clone();
+            let cancel_requested = Arc::new(AtomicBool::new(false));
+            let requested = cancel_requested.clone();
             std::thread::Builder::new()
                 .name("qd-sqlite".to_owned())
-                .spawn(move || worker::run(settings, inbox, ready, done, flag))
+                .spawn(move || worker::run(settings, inbox, ready, done, flag, requested))
                 .map_err(|error| Error::Connect {
                     kind: ConnectErrorKind::Other,
                     message: format!("cannot start the SQLite thread: {error}"),
@@ -87,6 +88,7 @@ impl Driver for SqliteDriver {
                 },
                 canceller: Arc::new(SqliteCanceller {
                     interrupt: opened.interrupt,
+                    requested: cancel_requested,
                 }),
                 closed,
                 in_transaction,
@@ -142,6 +144,7 @@ impl Session for SqliteSession {
 
     fn execute<'a>(&'a mut self, sql: &'a str) -> BoxFuture<'a, Result<Box<dyn Execution + 'a>>> {
         Box::pin(async move {
+            self.canceller.requested.store(false, Ordering::SeqCst);
             let (reply, answer) = oneshot::channel();
             self.send(Command::Execute {
                 sql: sql.to_owned(),
@@ -163,6 +166,7 @@ impl Session for SqliteSession {
 
     fn check<'a>(&'a mut self, sql: &'a str) -> BoxFuture<'a, Result<Checked>> {
         Box::pin(async move {
+            self.canceller.requested.store(false, Ordering::SeqCst);
             let (reply, answer) = oneshot::channel();
             self.send(Command::Check {
                 sql: sql.to_owned(),
@@ -182,7 +186,7 @@ impl Session for SqliteSession {
             ..
         } = *self;
         Box::pin(async move {
-            canceller.interrupt.interrupt();
+            canceller.request();
             drop(commands);
             let _ = tokio::time::timeout(CLOSE_WAIT, closed).await;
             Ok(())
@@ -245,13 +249,24 @@ impl Drop for SqliteExecution<'_> {
 
 struct SqliteCanceller {
     interrupt: InterruptHandle,
+    /// Set by a cancel, cleared by the next statement. SQLite forgets an interrupt when a statement
+    /// takes its first step, and the thread gets there a moment after the statement was sent; the
+    /// running statement looks here too.
+    requested: Arc<AtomicBool>,
+}
+
+impl SqliteCanceller {
+    fn request(&self) {
+        self.requested.store(true, Ordering::SeqCst);
+        self.interrupt.interrupt();
+    }
 }
 
 impl Canceller for SqliteCanceller {
     /// SQLite stops the running step at once; with nothing running, it does nothing, so a cancel
     /// never reaches the next statement.
     fn cancel(&self) -> BoxFuture<'_, Result<()>> {
-        self.interrupt.interrupt();
+        self.request();
         Box::pin(async { Ok(()) })
     }
 }

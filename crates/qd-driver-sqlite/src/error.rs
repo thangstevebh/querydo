@@ -7,7 +7,7 @@ use rusqlite::ErrorCode;
 
 pub fn convert(error: rusqlite::Error) -> Error {
     match error {
-        // Only `interrupt()` makes SQLite return this code.
+        // Only a cancel makes SQLite return this code.
         rusqlite::Error::SqliteFailure(failure, _)
             if failure.code == ErrorCode::OperationInterrupted =>
         {

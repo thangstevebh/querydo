@@ -109,6 +109,8 @@ async fn every_call_sends_only_the_commands_of_the_list() {
         assert_eq!(plan.indexes, ["n_1"]);
         session.check("shop", &query.read).await.unwrap();
     }
+    session.building(&name).await.unwrap();
+    assert!(session.uses(&name).await.unwrap().unwrap().last);
     session.canceller().cancel().await.unwrap();
     session.close().await.unwrap();
 

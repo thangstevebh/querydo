@@ -306,12 +306,12 @@ async fn a_stage_that_does_not_only_read_is_marked_and_never_sent(cx: &mut TestA
         (
             "{$out: 'paid_orders'}",
             "$out",
-            "$out writes to a collection, and querydo only reads from MongoDB.",
+            "$out writes to a collection, and a pipeline here only reads.",
         ),
         (
             "{$unionWith: {coll: 'old', pipeline: [{$merge: 'all'}]}}",
             "$merge",
-            "$merge writes to a collection, and querydo only reads from MongoDB.",
+            "$merge writes to a collection, and a pipeline here only reads.",
         ),
         (
             "{$changeStream: {}}",

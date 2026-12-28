@@ -241,9 +241,10 @@ impl MainWindow {
         cx: &App,
     ) -> bool {
         let views = views.iter().map(|view| view.read(cx));
-        let mut of_it =
-            views.filter(|view| view.connection() == connection && view.name() == *name);
-        let read = of_it.next().and_then(|view| view.is_gone());
+        let of_it = views.filter(|view| view.connection() == connection && view.name() == *name);
+        // Another of that name may be there since one was dropped.
+        let read = of_it.min_by_key(|view| view.outlives());
+        let read = read.and_then(|view| view.is_gone());
         read.unwrap_or_else(|| self.sidebar.read(cx).lacks_collection(connection, name))
     }
 }

@@ -427,7 +427,7 @@ async fn a_text_that_cannot_be_read_is_shown_and_not_sent() {
         (
             "--pipeline",
             "[\n  {$match: {n: 1}},\n\t{$out: 'x'},\n]",
-            "$out writes to a collection, and querydo only reads from MongoDB; nothing was sent \
+            "$out writes to a collection, and a pipeline here only reads; nothing was sent \
              to the server\n\
              LINE 3: \t{$out: 'x'},\n\
              \x20       \t ^\n"

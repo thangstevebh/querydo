@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use qd_core::{
@@ -17,6 +17,7 @@ use secrecy::SecretString;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
+use crate::document_bulk::Left;
 use crate::documents::{DocumentsHandle, closed, through_tunnel};
 use crate::edit::{MOST_DELETED, counted};
 use crate::tunnels::SshPaths;
@@ -90,7 +91,7 @@ pub enum DocumentsReadOnly {
 }
 
 impl DocumentsReadOnly {
-    fn reason(&self) -> String {
+    pub(crate) fn reason(&self) -> String {
         match self {
             Self::Connection => "this connection is read-only in querydo".into(),
             Self::View(name) => format!("{name} is a view"),
@@ -489,14 +490,20 @@ pub(crate) struct Saving {
 }
 
 #[derive(Default)]
-struct State {
-    /// Of the save under way.
-    canceller: Option<Arc<dyn Canceller>>,
+pub(crate) struct State {
+    /// Of the save under way, or of the change of many documents.
+    pub canceller: Option<Arc<dyn Canceller>>,
     /// Between two saves. It knows a transaction that the server was never told to give up.
-    writer: Option<Box<dyn DocumentWriter>>,
+    pub writer: Option<Box<dyn DocumentWriter>>,
     /// The last save, when nobody knows how it ended.
     unsettled: Option<Unsettled>,
+    /// Of the last change of many documents. A save in between leaves it alone: it may mend the
+    /// document that the change stopped at.
+    pub left: Left,
 }
+
+/// A writer, and what cancels its next write.
+pub(crate) type Taken = (Box<dyn DocumentWriter>, Arc<dyn Canceller>);
 
 impl Saving {
     pub(crate) fn new(
@@ -518,14 +525,43 @@ impl Saving {
         }
     }
 
-    fn writer(&self) -> Result<Box<dyn DocumentWriter>> {
+    /// Another one than that of the saves.
+    pub(crate) fn writer(&self) -> Result<Box<dyn DocumentWriter>> {
         let paths = Arc::clone(&self.paths);
         self.driver
             .writer(&self.config, self.secret.as_ref(), paths)
     }
 
     fn explained(&self, error: Error) -> DocumentSaveError {
-        DocumentSaveError::Query(through_tunnel(self.tunnel.as_deref(), error))
+        DocumentSaveError::Query(self.through_tunnel(error))
+    }
+
+    pub(crate) fn through_tunnel(&self, error: Error) -> Error {
+        through_tunnel(self.tunnel.as_deref(), error)
+    }
+
+    pub(crate) fn driver(&self) -> &Arc<dyn DocumentDriver> {
+        &self.driver
+    }
+
+    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    /// The writer of `state` for something else than a save, and what cancels it from now on.
+    /// `None` while another write is under way.
+    pub(crate) fn take_writer(&self, state: &mut State) -> Result<Option<Taken>> {
+        if state.canceller.is_some() {
+            return Ok(None);
+        }
+        let mut writer = match state.writer.take() {
+            Some(writer) => writer,
+            None => self.writer()?,
+        };
+        let canceller = writer.canceller();
+        state.canceller = Some(Arc::clone(&canceller));
+        state.unsettled = None;
+        Ok(Some((writer, canceller)))
     }
 }
 
@@ -545,10 +581,18 @@ impl DocumentsHandle {
         }
     }
 
-    fn may_save(&self, collection: &DocumentCollection) -> Result<(), DocumentsReadOnly> {
-        if self.saving().config.read_only {
-            return Err(DocumentsReadOnly::Connection);
+    pub(crate) fn may_write(&self) -> Result<(), DocumentsReadOnly> {
+        match self.saving().config.read_only {
+            true => Err(DocumentsReadOnly::Connection),
+            false => Ok(()),
         }
+    }
+
+    pub(crate) fn may_save(
+        &self,
+        collection: &DocumentCollection,
+    ) -> Result<(), DocumentsReadOnly> {
+        self.may_write()?;
         let name = collection.name.clone();
         match collection.kind {
             CollectionKind::Collection => Ok(()),
@@ -669,7 +713,7 @@ impl DocumentsHandle {
     }
 
     fn started(&self, work: Work) -> Result<oneshot::Receiver<Saved>, DocumentSaveError> {
-        let mut state = self.saving().state.lock().unwrap();
+        let mut state = self.saving().state();
         if state.canceller.is_some() {
             return Err(DocumentSaveError::Busy);
         }
@@ -696,11 +740,11 @@ impl DocumentsHandle {
                 Ok(plan) => save(saving, &mut *writer, plan).await,
                 Err(last) => last.settle(saving, &mut *writer).await,
             };
-            *saving.state.lock().unwrap() = State {
-                canceller: None,
-                writer: Some(writer),
-                unsettled,
-            };
+            let mut state = saving.state();
+            state.canceller = None;
+            state.writer = Some(writer);
+            state.unsettled = unsettled;
+            drop(state);
             let _ = reply.send(saved);
         });
         Ok(answer)
@@ -709,7 +753,7 @@ impl DocumentsHandle {
     /// Stops the save under way. What it says then is what the server has: the save may have been
     /// through.
     pub async fn cancel_save(&self) -> Result<()> {
-        let canceller = self.saving().state.lock().unwrap().canceller.clone();
+        let canceller = self.saving().state().canceller.clone();
         match canceller {
             Some(canceller) => canceller.cancel().await,
             None => Ok(()),

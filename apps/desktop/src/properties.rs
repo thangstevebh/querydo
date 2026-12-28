@@ -46,6 +46,8 @@ use crate::{CopyCells, Find, FindNext, FindPrevious, FollowForeignKey};
 /// A part waits this long before its spinner shows.
 pub(crate) const SPIN_AFTER: Duration = Duration::from_millis(300);
 const NAV_WIDTH: f32 = 168.;
+/// The header of a part's grid.
+const PART_HEADER: f32 = 32.;
 const DEFINITION_HEIGHT: f32 = 120.;
 
 /// Why what was read may no longer match its connection.
@@ -610,7 +612,7 @@ impl Properties {
         let look = grid::Listing {
             dim: listing.dim.clone(),
             links,
-            picked: None,
+            ..grid::Listing::default()
         };
         let table = listing_table(&listing.columns, rows, look, window, cx);
         let events = cx.subscribe_in(
@@ -1350,9 +1352,11 @@ pub(crate) fn part_grid(
     table: &Entity<TableState<ResultGrid>>,
     cx: &Context<MainWindow>,
 ) -> ObservedElement<Stateful<Div>> {
+    let row = px(theme::grid_row(cx));
     div()
         .id("part-grid")
         .test_support()
+        .relative()
         .flex_1()
         .min_h_0()
         .key_context(GRID_CONTEXT)
@@ -1368,12 +1372,18 @@ pub(crate) fn part_grid(
         }))
         .child(
             DataTable::new(table)
-                .with_size(Size::Size(px(theme::grid_row(cx))))
-                .header_row_height(px(32.))
+                .with_size(Size::Size(row))
+                .header_row_height(px(PART_HEADER))
                 .stripe(false)
                 .bordered(false)
                 .focus_ring(false),
         )
+        .children(ResultGrid::work_rows(
+            table.read(cx),
+            px(PART_HEADER),
+            row,
+            cx,
+        ))
 }
 
 /// A part's grid, with Find over it and, in Triggers, the definition of the row picked under it.

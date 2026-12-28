@@ -691,8 +691,8 @@ fn run_again_button(id: &'static str, slot: u64, cx: &Context<MainWindow>) -> Ba
 }
 
 /// A message with a button on the right.
-fn message_row(
-    id: &'static str,
+pub(crate) fn message_row(
+    id: impl Into<ElementId>,
     tone: Tone,
     icon: MessageIcon,
     text: SharedString,
@@ -1271,12 +1271,7 @@ pub(crate) fn edit_lines(grid: &ResultGrid, cx: &Context<MainWindow>) -> Vec<Any
         small_button("notice-discard", None, t!("edit.discard_edits").into(), cx)
             .on_click(cx.listener(|this, _, _, cx| this.discard_edits(cx)))
     });
-    let icon = match notice.tone {
-        Tone::Ok => MessageIcon::Done,
-        Tone::Err => MessageIcon::Error,
-        Tone::Warn => MessageIcon::Warn,
-        Tone::Info => MessageIcon::Info,
-    };
+    let icon = MessageIcon::of(notice.tone);
     lines.push(message_row(
         "edit-notice",
         notice.tone,
@@ -1338,7 +1333,7 @@ fn edit_bar(grid: &ResultGrid, cx: &Context<MainWindow>) -> AnyElement {
                     this.review_edits(window, cx);
                 }),
             ),
-            too_many,
+            too_many || matches!(grid.edit.state, edit::Editability::No(_)),
         ))
         .into_any_element()
 }

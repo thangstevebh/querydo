@@ -1,6 +1,6 @@
 # qd-driver-mongodb
 
-querydo's driver for MongoDB 4.4 and later. It only reads: the commands it can send are a closed list (`src/command.rs`), and so are the pipeline stages (`src/stages.rs`).
+querydo's driver for MongoDB 4.4 and later. A session only reads: the commands it can send are a closed list (`src/command.rs`), and so are the pipeline stages (`src/stages.rs`). Writes go through a writer with a connection and a closed list of its own (`src/write.rs`), and a read-only connection gets none.
 
 ## Credit
 

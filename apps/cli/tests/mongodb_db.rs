@@ -175,7 +175,9 @@ async fn files_and_tables_hold_every_document() {
 #[tokio::test(flavor = "multi_thread")]
 async fn through_ssh_as_directly() {
     let dir = Dir::new("ssh");
-    let keys = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docker/sshd/keys");
+    let keys = env::var_os("QD_TEST_SSH_KEYS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docker/sshd/keys"));
     let key = fs::read_to_string(keys.join("ssh_host_ed25519_key.pub"));
     let key = key.expect("start the test SSH server: docker compose -f docker/compose.yml up -d");
     let addr = env::var("QD_TEST_SSH_ADDR").unwrap_or_else(|_| "127.0.0.1:52222".into());

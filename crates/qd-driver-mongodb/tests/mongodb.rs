@@ -880,6 +880,33 @@ async fn a_cancel_stops_the_command_on_the_server() {
     admin.drop("qd_drv_cancel").await;
 }
 
+/// The tests beside each other share a server, and one of them sends text that is broken on purpose.
+#[tokio::test]
+async fn broken_text_under_way_does_not_hide_the_other_commands() {
+    let mut admin = SERVER.admin("root").await;
+    let mut other = SERVER.admin("root").await;
+    let of_others = "qd_drv_broken_under_way";
+    admin.fill(of_others, vec![doc! { "_id": 1 }]).await;
+    let slow = doc! {
+        "find": of_others, "$db": DATABASE, "comment": "qd_drv_broken_marker XX",
+        "filter": { "$where": "function() { sleep(1000); return true; }" },
+    };
+    let slow = broken(&slow);
+    let start = Instant::now();
+    let (_, seen) = tokio::join!(other.send(slow.as_bytes()), async {
+        loop {
+            if let Some(seen) = admin.running("qd_drv_broken_marker").await.pop() {
+                return seen;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5), "it never ran");
+        }
+    });
+    let command = seen.get_document("command").unwrap();
+    let comment = command.get_str("comment").unwrap();
+    assert_eq!(comment, "qd_drv_broken_marker \u{fffd}X");
+    admin.drop(of_others).await;
+}
+
 #[tokio::test]
 async fn a_cancel_stops_javascript() {
     javascript::a_cancel_stops_javascript(SERVER, "qd_drv_js").await;

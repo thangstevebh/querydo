@@ -5,6 +5,7 @@
 #[path = "../../qd-driver-mongodb/tests/common/server.rs"]
 mod server;
 
+#[allow(dead_code)]
 #[path = "common/saves.rs"]
 mod saves;
 

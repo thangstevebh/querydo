@@ -9,9 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use qd_core::{CollectionName, Database, DbKind, DocumentOrder, PointId, PointOrder, Similar};
 use qd_store::{
-    ConnectionId, DocumentsAsked, DocumentsRead, DocumentsWrite, Entry, EntryKind,
-    HistoryConnection, HistoryQuery, HistoryStore, MAX_SAVED_SQL_BYTES, NewEntry, Omitted,
-    PointsRead, Status, StoreError,
+    BulkWrite, ConnectionId, DocumentsAsked, DocumentsRead, DocumentsWrite, Entry, EntryKind,
+    HistoryConnection, HistoryQuery, HistoryStore, IndexWrite, MAX_SAVED_SQL_BYTES, NewEntry,
+    Omitted, PointsRead, Status, StoreError,
 };
 use serde_json::{Value, json};
 
@@ -1395,6 +1395,9 @@ fn a_command_that_changed_documents_is_its_own_kind_and_found_by_its_words() {
     let write = DocumentsWrite {
         name: CollectionName::new("shop", "orders"),
         command: command.into(),
+        bulk: None,
+        index: None,
+        whole: false,
     };
     assert_eq!(
         head_and_rest(&write.text()),
@@ -1464,6 +1467,111 @@ fn a_command_that_changed_documents_is_its_own_kind_and_found_by_its_words() {
         "[]\ndb",
     ] {
         assert_eq!(DocumentsWrite::parse(junk), None, "{junk}");
+    }
+}
+
+#[test]
+fn a_run_over_many_documents_says_what_it_was_to_do() {
+    let command = "db.orders.deleteMany({status: 'open'})";
+    let run = |deletes| DocumentsWrite {
+        name: CollectionName::new("shop", "orders"),
+        command: command.into(),
+        bulk: Some(BulkWrite {
+            deletes,
+            of: 428_572,
+        }),
+        index: None,
+        whole: false,
+    };
+    for (deletes, work) in [(false, "update"), (true, "delete")] {
+        let write = run(deletes);
+        assert_eq!(
+            head_and_rest(&write.text()),
+            (
+                json!({
+                    "bulk": {"of": 428_572, "work": work},
+                    "collection": "orders",
+                    "database": "shop",
+                }),
+                command.to_owned()
+            )
+        );
+        assert_eq!(DocumentsWrite::parse(&write.text()), Some(write));
+    }
+    // Of a later querydo: the command is still worth showing.
+    for bulk in [
+        r#"{"of":3,"work":"replace"}"#,
+        r#"{"of":-1,"work":"update"}"#,
+        r#"{"work":"update"}"#,
+        "true",
+    ] {
+        let text =
+            format!("{{\"bulk\":{bulk},\"collection\":\"orders\",\"database\":\"shop\"}}\ndb");
+        let write = DocumentsWrite::parse(&text).unwrap();
+        assert_eq!((write.command.as_str(), write.bulk), ("db", None), "{bulk}");
+    }
+}
+
+#[test]
+fn a_command_on_the_collection_itself_says_so() {
+    let write = |command: &str, whole| DocumentsWrite {
+        name: CollectionName::new("shop", "orders"),
+        command: command.into(),
+        bulk: None,
+        index: None,
+        whole,
+    };
+    for command in ["db.createCollection('orders')", "db.orders.drop()"] {
+        let dropped = write(command, true);
+        assert_eq!(
+            head_and_rest(&dropped.text()),
+            (
+                json!({ "collection": "orders", "database": "shop", "whole": true }),
+                command.to_owned()
+            )
+        );
+        assert_eq!(DocumentsWrite::parse(&dropped.text()), Some(dropped));
+    }
+    for whole in ["false", "1", "{}", "null"] {
+        let text =
+            format!("{{\"collection\":\"orders\",\"database\":\"shop\",\"whole\":{whole}}}\ndb");
+        assert_eq!(DocumentsWrite::parse(&text), Some(write("db", false)));
+    }
+}
+
+#[test]
+fn a_command_on_an_index_says_whether_the_server_went_on() {
+    let command = "db.orders.createIndex({status: 1}, {name: 'status_1'})";
+    for goes_on in [false, true] {
+        let write = DocumentsWrite {
+            name: CollectionName::new("shop", "orders"),
+            command: command.into(),
+            bulk: None,
+            index: Some(IndexWrite { goes_on }),
+            whole: false,
+        };
+        assert_eq!(
+            head_and_rest(&write.text()),
+            (
+                json!({
+                    "collection": "orders",
+                    "database": "shop",
+                    "index": {"goes_on": goes_on},
+                }),
+                command.to_owned()
+            )
+        );
+        assert_eq!(DocumentsWrite::parse(&write.text()), Some(write));
+    }
+    for index in [r#"{"goes_on":1}"#, "{}", "true", "null"] {
+        let text =
+            format!("{{\"collection\":\"orders\",\"database\":\"shop\",\"index\":{index}}}\ndb");
+        let write = DocumentsWrite::parse(&text).unwrap();
+        assert_eq!(
+            (write.command.as_str(), write.index),
+            ("db", None),
+            "{index}"
+        );
     }
 }
 

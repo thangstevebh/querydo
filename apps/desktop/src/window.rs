@@ -20,7 +20,7 @@ use gpui_kit::component::table::TableState;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use qd_core::{CollectionName, FilterField, PointId};
+use qd_core::{CollectionName, DocumentIndex, FilterField, PointId};
 use qd_engine::{DocumentSavePlan, Metadata, SavePlan, SessionHandle, SessionOptions};
 use qd_store::{
     CollectionPage, CollectionTab, ConnectionId, DocumentsPage, DocumentsRead, DocumentsTab, Entry,
@@ -33,6 +33,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::about;
 use crate::bridge::EngineBridge;
+use crate::bulk_dialog::BulkDialog;
 use crate::catalogs::Catalogs;
 use crate::check::{self, Verdict};
 use crate::collection_filter;
@@ -45,6 +46,8 @@ use crate::copy_run::CopyRun;
 use crate::copy_tables::CopyDialog;
 use crate::dialog::{self, Confirm, Dismiss};
 use crate::documents_tab::{self, DocumentsView, Upto};
+use crate::drop_collection_dialog::DropCollectionDialog;
+use crate::drop_index_dialog::DropIndexDialog;
 use crate::edit;
 use crate::environments;
 use crate::export_file::Exporting;
@@ -57,11 +60,13 @@ use crate::history::{self, History};
 use crate::history_dialog::{Filters, HistoryDialog, HistoryEvent};
 use crate::host_key::{HostKeyDialog, HostKeyEvent, HostKeyQuestions, TrustRequest, UnknownKey};
 use crate::import_dialog::{self, ImportDialog, ImportEvent, ImportTarget};
+use crate::index_dialog::IndexDialog;
 use crate::key_links::{Way, Ways};
 use crate::link_dialog::{LinkAsk, LinkDialog};
 use crate::menu_bar;
 use crate::menu_row::{self, MenuRow};
 use crate::move_dialog::{MoveDialog, MoveEvent, Moving};
+use crate::new_collection_dialog::NewCollectionDialog;
 use crate::properties::{self, Stale};
 use crate::queries;
 use crate::reader_export::{ExportEnded, Exports as _};
@@ -93,21 +98,27 @@ use crate::visual::VisualEvent;
 use crate::visual::files::CanvasFiles;
 use crate::workspace::{self, Kept, Workspaces};
 use crate::{
-    AutoCommit, CancelRun, CloseTab, Commit, CopyTables, DeleteConnection, DisconnectConnection,
-    DuplicateConnection, EditConnection, ExportResult, ExportTables, Find, FindNext, FindPrevious,
-    FormatSql, GoBack, HideResults, LastTab, ManualCommit, MaximizeResults, Minimize, MoveToFolder,
-    NewConnection, NewFolder, NewTab, NextTab, OpenFile, PreviousTab, Quit, RefreshConnection,
-    ReplaceAll, Rollback, RunScript, RunStatement, SaveFile, SaveFileAs, ShowAbout, ShowHistory,
-    ShowReplace, ShowSettings, ShowShortcuts, ShowSuggestions, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6,
-    Tab7, Tab8, TestConnection, ToggleSidebar, ToggleValuePanel, Zoom, highlight, watchdog,
+    AutoCommit, CancelRun, CloseTab, Commit, CopyTables, DeleteAll, DeleteConnection,
+    DisconnectConnection, DuplicateConnection, EditConnection, ExportResult, ExportTables, Find,
+    FindNext, FindPrevious, FormatSql, GoBack, HideResults, LastTab, ManualCommit, MaximizeResults,
+    Minimize, MoveToFolder, NewConnection, NewFolder, NewTab, NextTab, OpenFile, PreviousTab, Quit,
+    RefreshConnection, ReplaceAll, Rollback, RunScript, RunStatement, SaveFile, SaveFileAs,
+    ShowAbout, ShowHistory, ShowReplace, ShowSettings, ShowShortcuts, ShowSuggestions, Tab1, Tab2,
+    Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, TestConnection, ToggleSidebar, ToggleValuePanel, UpdateAll,
+    Zoom, highlight, watchdog,
 };
 
+mod bulk;
+mod collections;
 mod copies;
 mod document_edits;
 mod exports;
+mod indexes;
 mod links;
 
+use bulk::BulkStep;
 use exports::{ExportOpen, ReplaceFiles, quit_exports};
+use indexes::IndexMenu;
 
 const SIDEBAR_WIDTH: f32 = 248.;
 const SIDEBAR_MIN: f32 = 180.;
@@ -238,6 +249,16 @@ pub struct MainWindow {
     key_menu: Option<KeyMenu>,
     /// The commit mode menu of the status bar, while open.
     mode_menu: Option<Entity<MenuState>>,
+    /// The menu of Change All, while open.
+    bulk_menu: Option<Entity<MenuState>>,
+    bulk_dialog: Option<(Entity<BulkDialog>, Subscription)>,
+    index_dialog: Option<(Entity<IndexDialog>, Subscription)>,
+    drop_index_dialog: Option<(Entity<DropIndexDialog>, Subscription)>,
+    new_collection_dialog: Option<(Entity<NewCollectionDialog>, Subscription)>,
+    drop_collection_dialog: Option<(Entity<DropCollectionDialog>, Subscription)>,
+    index_menu: Option<IndexMenu>,
+    /// The index to drop after the question to connect again.
+    index_waiting: Option<DocumentIndex>,
     /// The error mark of the editor under the mouse, and its tooltip once shown.
     mark_hover: Option<MarkHover>,
     history_dialog: Option<(Entity<HistoryDialog>, Subscription)>,
@@ -338,6 +359,8 @@ struct MenuCan {
     connection: bool,
     /// One connection, or the group picked in the tree.
     move_to_folder: bool,
+    /// Update All… and Delete All… of documents.
+    change_all: bool,
     refresh: bool,
     disconnect: bool,
     switch_tab: bool,
@@ -509,6 +532,8 @@ enum Ask {
         plan: Arc<DocumentSavePlan>,
         text: SharedString,
     },
+    /// The tab closes, and many of its documents are being changed.
+    StopBulk(TabId),
     /// Tabs on the connection run a statement, or more than one has a transaction.
     Disconnect(ConnectionId),
     /// The first Run or Save after a Disconnect by hand.
@@ -556,6 +581,12 @@ enum Reconnect {
     Stages(Upto),
     /// The names of the question where a key points.
     Names,
+    /// A change of many documents.
+    Bulk(BulkStep),
+    /// Create Index…, or Drop Index… of the one that waits.
+    Index {
+        drops: bool,
+    },
     Save,
 }
 
@@ -723,6 +754,7 @@ fn ended_toast(ended: &RunEnd, tab: SharedString) -> Toast {
         RunEnd::Failed(reason) => {
             Toast::new(Tone::Err, t!("toast.failed", tab = tab, reason = reason))
         }
+        RunEnd::Told(tone, text) => Toast::new(*tone, t!("toast.told", tab = tab, text = text)),
     }
 }
 
@@ -843,6 +875,21 @@ impl MainWindow {
                 }
                 SidebarEvent::ExportCollection(saved, name) => {
                     this.open_collection_export(saved, name, window, cx)
+                }
+                SidebarEvent::ChangeIndexes {
+                    connection,
+                    name,
+                    collection,
+                    drops,
+                } => {
+                    let drops = drops.clone();
+                    this.ask_index_of(*connection, name, collection, drops, window, cx)
+                }
+                SidebarEvent::NewCollection(saved, database) => {
+                    this.ask_new_collection(saved, database, window, cx)
+                }
+                SidebarEvent::DropCollection(saved, name, collection) => {
+                    this.ask_drop_collection(saved, name, collection, window, cx)
                 }
                 SidebarEvent::ImportCsv {
                     saved,
@@ -980,6 +1027,14 @@ impl MainWindow {
             editor_menu: None,
             key_menu: None,
             mode_menu: None,
+            bulk_menu: None,
+            bulk_dialog: None,
+            index_dialog: None,
+            drop_index_dialog: None,
+            new_collection_dialog: None,
+            drop_collection_dialog: None,
+            index_menu: None,
+            index_waiting: None,
             mark_hover: None,
             history_dialog: None,
             settings_dialog: None,
@@ -1095,6 +1150,11 @@ impl MainWindow {
             || self.copy_dialog.is_some()
             || self.copy_shown.is_some()
             || self.import_dialog.is_some()
+            || self.bulk_dialog.is_some()
+            || self.index_dialog.is_some()
+            || self.drop_index_dialog.is_some()
+            || self.new_collection_dialog.is_some()
+            || self.drop_collection_dialog.is_some()
             || self.about.is_some()
     }
 
@@ -1582,6 +1642,14 @@ impl MainWindow {
             ),
         ];
         subscriptions.extend(Self::watch_edits(&view, window, cx));
+        subscriptions.extend(Self::watch_indexes(&view, window, cx));
+        subscriptions.push(cx.subscribe_in(
+            &view,
+            window,
+            |this, view, _: &documents_tab::BulkEnded, window, cx| {
+                this.bulk_ended(view.read(cx).id(), window, cx)
+            },
+        ));
         let ix = tab_groups::insert_at(&self.keys(cx), &Some(connection));
         self.insert_tab(
             ix,
@@ -1649,12 +1717,13 @@ impl MainWindow {
         self.tabs.iter().position(|open| {
             open.documents().is_some_and(|view| {
                 let view = view.read(cx);
-                view.connection() == connection && view.name() == *name
+                view.connection() == connection && view.name() == *name && !view.outlives()
             })
         })
     }
 
-    /// The tab of a collection of documents, a new one at `page` when none is open.
+    /// The tab of a collection of documents, a new one at `page` when none is open. One that only
+    /// has the documents of a collection that is gone is left with them.
     fn documents_tab(
         &mut self,
         connection: ConnectionId,
@@ -1664,6 +1733,9 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> usize {
         let found = self.documents_at(connection, name, cx);
+        if let Some(view) = found.and_then(|ix| self.tabs[ix].documents()) {
+            view.update(cx, |view, cx| view.look_again(cx));
+        }
         found.unwrap_or_else(|| {
             let mut record = DocumentsTab::new(TabId::new(), connection, name.clone());
             record.page = page;
@@ -2511,6 +2583,8 @@ impl MainWindow {
     ) {
         self.active = ix.min(self.tabs.len().saturating_sub(1));
         self.picker = None;
+        self.bulk_menu = None;
+        self.index_menu = None;
         // Another tab to the front ends Close Group's turn, which a question had stopped.
         if let Some(now) = self.closing_now
             && self.tabs.get(self.active).map(|open| open.id(cx)) != Some(now)
@@ -2827,6 +2901,7 @@ impl MainWindow {
                 .and_then(|tab| tab.read(cx).shown_table())
                 .is_some_and(|table| ResultGrid::restores(table.read(cx), false)),
             manual_commit: tab.is_some_and(|tab| self.manual_commit_of(tab, cx)),
+            matching: self.changes_matching(cx),
             connection: match connection {
                 Some(saved) => Some(saved.name.clone().into()),
                 None if group > 0 => Some(t!("move_folder.many", count = group).into()),
@@ -2910,7 +2985,7 @@ impl MainWindow {
                 || loads
                 || (on_data && !busy && !deleted)
                 || collection.is_some_and(|view| !view.is_running() && !view.is_deleted())
-                || documents.is_some_and(|view| !view.is_reading() && !view.is_deleted()),
+                || documents.is_some_and(|view| !view.is_reading() && !view.is_over()),
             run_script: (text && !busy)
                 || loads
                 || documents.is_some_and(|view| view.can_run_to_stage(cx)),
@@ -2925,6 +3000,7 @@ impl MainWindow {
             rollback: matches!(bar, Some(Bar::Open { .. } | Bar::Failed)),
             connection: connection.is_some(),
             move_to_folder: connection.is_some() || !self.menu_group(window, cx).is_empty(),
+            change_all: self.can_change_all(cx),
             // In the tree, the tree reads the branch picked again itself.
             refresh: connection.is_some() && !self.in_tree(window, cx),
             disconnect: connection
@@ -3399,6 +3475,7 @@ impl MainWindow {
         if let Some(run) = &self.copy_run {
             run.read(cx).quit();
         }
+        self.stop_bulk_runs(cx);
         let deadline = Instant::now() + CLOSE_SESSIONS_WITHIN;
         let sessions: Vec<_> = self
             .tabs
@@ -3589,7 +3666,7 @@ impl MainWindow {
         let suggest = view.read(cx).filter_text().suggest.clone();
         suggest.update(cx, |suggest, cx| suggest.close(cx));
         let read = view.read(cx);
-        if read.is_reading() {
+        if read.is_reading() || read.is_over() {
             return;
         }
         let (id, connected) = (read.id(), read.is_connected());
@@ -3613,7 +3690,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let read = view.read(cx);
-        if read.is_running() {
+        if read.is_running() || read.is_over() {
             return;
         }
         let (id, connected) = (read.id(), read.is_connected());
@@ -3634,7 +3711,7 @@ impl MainWindow {
             return;
         };
         let read = view.read(cx);
-        if read.is_reading() || read.is_deleted() {
+        if read.is_reading() || read.is_over() {
             return;
         }
         let (id, connected) = (read.id(), read.is_connected());
@@ -4323,6 +4400,7 @@ impl MainWindow {
         self.disconnected.remove(&connection);
         let after = self.after_save.take();
         let link = self.link_waiting.take();
+        let index = self.index_waiting.take();
         self.close_dialogs(window, cx);
         self.after_save = after;
         let Some(ix) = self.position(tab, cx) else {
@@ -4338,6 +4416,8 @@ impl MainWindow {
                     self.open_link_dialog(ask, window, cx);
                 }
             }
+            Reconnect::Bulk(step) => self.bulk_reconnected(step, window, cx),
+            Reconnect::Index { drops } => self.index_reconnected(drops, index, window, cx),
             Reconnect::Save => {
                 self.review_edits(window, cx);
             }
@@ -5307,9 +5387,12 @@ impl MainWindow {
     fn close_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Cancel of a question about the tab Close Group is closing: the rest stay open.
         let held = match &self.asking {
-            Some(Ask::Close(tab) | Ask::Transaction { tab, .. } | Ask::Unsaved { tab, .. }) => {
-                Some(*tab)
-            }
+            Some(
+                Ask::Close(tab)
+                | Ask::StopBulk(tab)
+                | Ask::Transaction { tab, .. }
+                | Ask::Unsaved { tab, .. },
+            ) => Some(*tab),
             _ => None,
         };
         if held.is_some() && held == self.closing_now {
@@ -5361,6 +5444,12 @@ impl MainWindow {
         self.move_dialog = None;
         self.link_dialog = None;
         self.link_waiting = None;
+        self.bulk_dialog = None;
+        self.index_dialog = None;
+        self.drop_index_dialog = None;
+        self.new_collection_dialog = None;
+        self.drop_collection_dialog = None;
+        self.index_waiting = None;
         self.about = None;
         self.asking = None;
         self.history_dialog = None;
@@ -5596,7 +5685,8 @@ impl MainWindow {
             .update(cx, |sidebar, cx| sidebar.forget(id, cx));
     }
 
-    /// The sidebar marks the connections a tab holds a session of.
+    /// The sidebar marks the connections a tab holds a session of, and knows the collections that a
+    /// tab is writing to.
     fn sync_connected(&mut self, cx: &mut Context<Self>) {
         let mut users: HashMap<ConnectionId, Vec<SharedString>> = HashMap::new();
         for tab in self.tabs.iter().filter_map(OpenTab::query) {
@@ -5612,15 +5702,21 @@ impl MainWindow {
                 titles.push(view.title());
             }
         }
+        let mut writing = HashSet::new();
         for view in self.tabs.iter().filter_map(OpenTab::documents) {
             let view = view.read(cx);
             if view.is_connected() {
                 let titles = users.entry(view.connection()).or_default();
                 titles.push(view.name().collection.into());
             }
+            if view.is_writing() || view.changing().is_some() {
+                writing.insert((view.connection(), view.name()));
+            }
         }
-        self.sidebar
-            .update(cx, |sidebar, cx| sidebar.set_users(users, cx));
+        self.sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_users(users, cx);
+            sidebar.set_writing(writing, cx);
+        });
     }
 
     /// The tables of the connection whose canvas is in front can be dragged to it.
@@ -5832,6 +5928,9 @@ impl MainWindow {
         if self.dialog_open() || ix >= self.tabs.len() {
             return;
         }
+        if self.ask_stop_bulk(ix, window, cx) {
+            return;
+        }
         // Cells not saved come first.
         if let Some(tab) = self.tabs[ix].query().cloned()
             && tab.read(cx).has_edits(cx)
@@ -5895,6 +5994,10 @@ impl MainWindow {
         // Close Group goes on with its next tab once this one is closed.
         let going_on = self.closing_now.take_if(|now| *now == id).is_some();
         let open = self.tabs.remove(ix);
+        if let Some(view) = open.documents() {
+            let view = view.read(cx);
+            self.tell_goes_on(&view.name(), view.index_runs(), cx);
+        }
         match &open.view {
             TabView::Query(tab) => tab.update(cx, |tab, cx| tab.close(cx)),
             TabView::Collection(view) => view.update(cx, |view, cx| {
@@ -5903,6 +6006,7 @@ impl MainWindow {
             }),
             TabView::Documents(view) => view.update(cx, |view, cx| {
                 view.stop_export();
+                view.stop_bulk();
                 view.drop_documents(cx)
             }),
         }
@@ -6303,7 +6407,9 @@ impl MainWindow {
                 self.cancel_question(window, cx)
             }
             // Deleting takes a click, as for a connection.
-            Some(Ask::DeleteQuery(_) | Ask::Replace(_)) => self.close_dialogs(window, cx),
+            Some(Ask::DeleteQuery(_) | Ask::Replace(_) | Ask::StopBulk(_)) => {
+                self.close_dialogs(window, cx)
+            }
             Some(Ask::Reconnect { .. }) => self.reconnect(window, cx),
             // The user pressed Save and is reading the statements.
             Some(Ask::Save { .. }) => self.run_save(window, cx),
@@ -6616,6 +6722,16 @@ impl MainWindow {
                                 ),
                         ),
                 )
+            }
+            Ask::StopBulk(tab) => {
+                let (title, explanation, run, footer) = self.stop_bulk_dialog(*tab, cx);
+                let heading = dialog::heading()
+                    .child(title.clone())
+                    .id("stop-bulk-title")
+                    .test_support()
+                    .aria_label(title);
+                let heading = div().child(heading);
+                ("stop-bulk-dialog", heading, explanation, Some(run), footer)
             }
             Ask::Changed { tab, .. } => {
                 let (title, unsaved) = self
@@ -7095,6 +7211,7 @@ impl MainWindow {
         !self.tabs_in_transaction(None, cx).is_empty()
             || !self.tabs_with_edits(cx).is_empty()
             || !self.documents_with_edits(cx).is_empty()
+            || !self.documents_changing(cx).is_empty()
             || !self.tabs_exporting(cx).is_empty()
             || self.tables_run.is_some()
             || self.copy_run.is_some()
@@ -7554,6 +7671,17 @@ impl MainWindow {
                 t!("reconnect.names", name = name),
                 t!("reconnect.connect_names"),
             ),
+            Reconnect::Bulk(step) => {
+                let (text, button) = step.reconnects(&name);
+                (text.into(), button.into())
+            }
+            Reconnect::Index { drops } => (
+                match drops {
+                    true => t!("reconnect.drop_index", name = name),
+                    false => t!("reconnect.index", name = name),
+                },
+                t!("reconnect.connect_names"),
+            ),
             Reconnect::Save => (
                 t!("reconnect.save", name = name),
                 t!("reconnect.connect_save"),
@@ -7619,10 +7747,15 @@ impl MainWindow {
             Some(run) => Some(copies::quit_copy(run.counts(), exporting.len())),
             None => quit_exports(tables.map(|run| run.counts()), exporting.len()),
         };
+        let changing = self.documents_changing(cx);
+        let runs = changing.iter().filter_map(|view| view.read(cx).changing());
+        let runs: Vec<documents_tab::Changing> = runs.collect();
+        let changes = bulk::quit_changes(&runs);
+        // What stops with the app, when nothing is lost that the user could still save.
+        let stops = changes.clone().or_else(|| exports.clone());
+        let saved = edited.is_empty() && documents.is_empty();
         let (title, mut explanation): (SharedString, SharedString) = match ids.len() {
-            0 if edited.is_empty() && documents.is_empty() && exports.is_some() => {
-                exports.clone().unwrap_or_default()
-            }
+            0 if saved && stops.is_some() => stops.unwrap_or_default(),
             0 => (
                 t!("edit.quit_title").into(),
                 t!("edit.quit_explanation").into(),
@@ -7636,10 +7769,10 @@ impl MainWindow {
                 t!("transaction.quit_explanation").into(),
             ),
         };
-        if let Some((_, also)) = exports
-            && also != explanation
-        {
-            explanation = format!("{explanation} {also}").into();
+        for (_, also) in [changes, exports].into_iter().flatten() {
+            if also != explanation {
+                explanation = format!("{explanation} {also}").into();
+            }
         }
         let now = tokio::time::Instant::now();
         // `place`: what the middle says instead of the connection's name.
@@ -7729,6 +7862,17 @@ impl MainWindow {
                 Some(view.connection()),
                 None,
                 Self::quit_detail(view.unsaved_rows(cx)),
+                cx,
+            ));
+        }
+        for (ix, (view, run)) in changing.iter().zip(&runs).enumerate() {
+            rows.push(line(
+                ("quit-bulk", ix),
+                rows.is_empty(),
+                bulk::verb_said(run.verb).into(),
+                Some(view.read(cx).connection()),
+                Some(self.changing_place(view, cx)),
+                bulk::far(run),
                 cx,
             ));
         }
@@ -7868,7 +8012,7 @@ impl MainWindow {
             .map(|view| run_to_stage(view, cx));
         let no_run = no_run
             || documents
-                .is_some_and(|view| view.is_deleted() || view.page() == DocumentsPage::Properties)
+                .is_some_and(|view| view.is_over() || view.page() == DocumentsPage::Properties)
             || collection
                 .is_some_and(|view| view.is_deleted() || view.page() == CollectionPage::Properties);
         let running = query.is_some_and(|tab| tab.is_running())
@@ -9404,21 +9548,24 @@ impl MainWindow {
         };
         let narrow = window.viewport_size().width - sidebar < px(NARROW);
         let focus = &self.results_focus;
-        let page = documents_tab::page(view, name.as_deref(), focus, menu, panel, narrow, cx);
-        match view.read(cx).page() {
-            DocumentsPage::Data => {}
-            DocumentsPage::Pipeline => return self.pipeline_page(view, page, window, cx),
-            DocumentsPage::Properties => {
-                return v_flex()
-                    .id("collection-area")
-                    .flex_1()
-                    .min_h_0()
-                    .bg(color(tokens(cx).bg))
-                    .child(page)
-                    .into_any_element();
-            }
+        if properties {
+            let create = self.create_index_button(view, cx);
+            let page = documents_tab::properties_page(view, name.as_deref(), focus, create, cx);
+            return v_flex()
+                .id("collection-area")
+                .flex_1()
+                .min_h_0()
+                .bg(color(tokens(cx).bg))
+                .child(page)
+                .children(self.index_menu(view, cx))
+                .into_any_element();
         }
-        let bar = documents_tab::bar(view, window, cx);
+        let page = documents_tab::page(view, name.as_deref(), focus, menu, panel, narrow, cx);
+        if view.read(cx).page() == DocumentsPage::Pipeline {
+            return self.pipeline_page(view, page, window, cx);
+        }
+        let change_all = self.change_all_button(view, cx);
+        let bar = documents_tab::bar(view, change_all, window, cx);
         let problem = view.read(cx).filter_text().problem.as_ref();
         let problem = problem.map(|problem| problem.text.clone()).map(|text| {
             collection_filter::problem_line("documents-filter-problem", text, None, cx)
@@ -10143,6 +10290,16 @@ impl Render for MainWindow {
             Some(dialog::overlay(move_dialog.clone(), cx))
         } else if let Some((link_dialog, _)) = &self.link_dialog {
             Some(dialog::overlay(link_dialog.clone(), cx))
+        } else if let Some((bulk_dialog, _)) = &self.bulk_dialog {
+            Some(dialog::overlay(bulk_dialog.clone(), cx))
+        } else if let Some((index_dialog, _)) = &self.index_dialog {
+            Some(dialog::overlay(index_dialog.clone(), cx))
+        } else if let Some((drop_index_dialog, _)) = &self.drop_index_dialog {
+            Some(dialog::overlay(drop_index_dialog.clone(), cx))
+        } else if let Some((new_collection_dialog, _)) = &self.new_collection_dialog {
+            Some(dialog::overlay(new_collection_dialog.clone(), cx))
+        } else if let Some((drop_collection_dialog, _)) = &self.drop_collection_dialog {
+            Some(dialog::overlay(drop_collection_dialog.clone(), cx))
         } else if let Some(licenses) = &self.about {
             let panel = self.about_dialog(licenses.clone(), cx);
             Some(dialog::overlay(panel, cx))
@@ -10267,6 +10424,14 @@ impl Render for MainWindow {
             .when(can.copy_tables, |this| {
                 this.on_action(cx.listener(|this, _: &CopyTables, window, cx| {
                     this.copy_tables_of_menu(window, cx)
+                }))
+            })
+            .when(can.change_all, |this| {
+                this.on_action(cx.listener(|this, _: &UpdateAll, window, cx| {
+                    this.ask_change_all(false, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &DeleteAll, window, cx| {
+                    this.ask_change_all(true, window, cx)
                 }))
             })
             .when(can.value_panel, |this| {

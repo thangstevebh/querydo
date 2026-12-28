@@ -927,6 +927,12 @@ fn rows_text(rows: u64) -> String {
 
 /// `1 document`, `12,400 documents`.
 pub(crate) fn counted(count: u64, thing: &str) -> String {
+    let s = if count == 1 { "" } else { "s" };
+    format!("{} {thing}{s}", grouped(count))
+}
+
+/// `214,000`.
+pub(crate) fn grouped(count: u64) -> String {
     let digits = count.to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
     for (at, digit) in digits.chars().enumerate() {
@@ -935,7 +941,7 @@ pub(crate) fn counted(count: u64, thing: &str) -> String {
         }
         grouped.push(digit);
     }
-    format!("{grouped} {thing}{}", if count == 1 { "" } else { "s" })
+    grouped
 }
 
 /// `ERROR 23514: new row for relation …`: without the server's own closing period: every message

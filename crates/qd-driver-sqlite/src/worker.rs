@@ -1,6 +1,7 @@
 //! The thread of one session: it owns the `rusqlite::Connection` and keeps a statement's `Rows`
 //! between batches.
 
+use std::os::raw::c_int;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -39,6 +40,10 @@ pub enum Started {
     Rows(Vec<Column>),
 }
 
+/// How many instructions of SQLite's virtual machine run between two looks at a requested cancel:
+/// some microseconds of work.
+const CANCEL_EVERY: c_int = 1_000;
+
 pub struct Opened {
     pub version: String,
     pub interrupt: InterruptHandle,
@@ -47,17 +52,22 @@ pub struct Opened {
 /// Opens the file, reports how that went, then serves commands until the session's sender is
 /// dropped. Dropping `done` on return tells `Session::close` the connection is closed.
 /// `in_transaction` is set before each answer, so the session reads it current once the answer
-/// arrives.
+/// arrives. A statement stops when `cancel_requested` is set.
 pub fn run(
     settings: Settings,
     commands: Receiver<Command>,
     ready: oneshot::Sender<Result<Opened>>,
     done: oneshot::Sender<()>,
     in_transaction: Arc<AtomicBool>,
+    cancel_requested: Arc<AtomicBool>,
 ) {
     let _done = done;
     let opened = open::open(&settings).and_then(|(mut connection, version)| {
         let seen = kind::watch(&mut connection).map_err(convert)?;
+        let stop = move || cancel_requested.load(Ordering::SeqCst);
+        connection
+            .progress_handler(CANCEL_EVERY, Some(stop))
+            .map_err(convert)?;
         Ok((connection, seen, version))
     });
     let (connection, seen) = match opened {

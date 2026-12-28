@@ -172,7 +172,7 @@ impl DocumentsView {
     }
 
     fn set_order(&mut self, order: Vec<DocumentSort>, cx: &mut Context<Self>) {
-        if self.deleted || self.is_saving() || order == self.record.order {
+        if self.is_over() || self.is_saving() || order == self.record.order {
             return;
         }
         self.record.order = order;

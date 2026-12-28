@@ -511,8 +511,8 @@ async fn a_text_that_cannot_be_sent_is_answered_here() {
             "[{$match: {a: 1}},\n {$out: 'copy'}]",
             Outcome::NotChecked,
             format!(
-                "NOT CHECKED: line 2, column 3: $out writes to a collection, and querydo only \
-                 reads from MongoDB; nothing was sent to the server. {right}"
+                "NOT CHECKED: line 2, column 3: $out writes to a collection, and a pipeline \
+                 here only reads; nothing was sent to the server. {right}"
             ),
         ),
         (

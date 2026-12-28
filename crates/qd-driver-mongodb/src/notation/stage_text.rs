@@ -1,4 +1,5 @@
-//! The stages as they are suggested: what each does, and what it is given when it is chosen.
+//! The stages and the update operators as they are suggested: what each does, and what it is given
+//! when it is chosen.
 
 use std::ops::Range;
 
@@ -157,6 +158,24 @@ pub(crate) const STAGES: [Stage; 37] = [
     ),
 ];
 
+/// Those of [`change`](crate::change), the most used first.
+pub(crate) const OPERATORS: [Stage; 14] = [
+    stage("$set", "give keys a value", "{|}"),
+    stage("$unset", "remove keys", "{|}"),
+    stage("$inc", "add to a number", "{|}"),
+    stage("$rename", "rename keys", "{|}"),
+    stage("$push", "add to an array", "{|}"),
+    stage("$addToSet", "add to an array, unless it is there", "{|}"),
+    stage("$pull", "take out of an array", "{|}"),
+    stage("$pullAll", "take several out of an array", "{|}"),
+    stage("$pop", "take the last out of an array", "{|}"),
+    stage("$mul", "multiply a number", "{|}"),
+    stage("$min", "keep the lower of two values", "{|}"),
+    stage("$max", "keep the higher of two values", "{|}"),
+    stage("$currentDate", "the time now", "{|}"),
+    stage("$bit", "change the bits of a number", "{|}"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +193,17 @@ mod tests {
             assert_eq!(read.stages[0].name, stage.name);
             // It stands on a row of the menu beside the name.
             assert!(stage.does.len() + stage.name.len() <= 50, "{text}");
+        }
+    }
+
+    #[test]
+    fn every_operator_of_a_change_is_suggested() {
+        let mut names = OPERATORS.each_ref().map(|operator| operator.name);
+        assert_eq!(names[0], "$set");
+        names.sort_unstable();
+        assert_eq!(names, crate::change::OPERATORS);
+        for operator in &OPERATORS {
+            assert!(operator.does.len() + operator.name.len() <= 50);
         }
     }
 

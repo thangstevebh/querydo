@@ -162,6 +162,10 @@ impl FilterState {
         })
     }
 
+    pub fn keys(&self) -> &[DocumentColumn] {
+        &self.keys
+    }
+
     /// The keys of a read. One that only an index names keeps the kind it was seen with.
     pub fn keep_keys(&mut self, came: Vec<DocumentColumn>) {
         for key in came {
@@ -635,10 +639,11 @@ pub(super) fn operator_named(message: &str) -> Option<String> {
     Some(word.to_owned())
 }
 
-/// The strip over the documents: the way back from an id followed, the keys they are sorted by and
-/// the FILTER field, unless the connection was deleted.
+/// The strip over the documents: the way back from an id followed, the keys they are sorted by, the
+/// FILTER field and what changes all that it finds, unless the connection was deleted.
 pub fn bar(
     view: &Entity<DocumentsView>,
+    change_all: Option<AnyElement>,
     window: &Window,
     cx: &mut Context<MainWindow>,
 ) -> Option<AnyElement> {
@@ -684,7 +689,8 @@ pub fn bar(
         }))
         .children(back)
         .children(sorted)
-        .child(table_tab::field_box(look, cx));
+        .child(table_tab::field_box(look, cx))
+        .children(change_all);
     Some(strip.into_any_element())
 }
 

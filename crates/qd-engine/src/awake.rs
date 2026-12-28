@@ -1,6 +1,6 @@
-/// Keeps the computer from going to sleep by itself while an export, an import or a copy of tables
-/// runs, until it drops. Closing the lid still puts it to sleep. macOS and Linux (logind);
-/// elsewhere it does nothing.
+/// Keeps the computer from going to sleep by itself while an export, an import, a copy of tables or
+/// a change of many documents runs, until it drops. Closing the lid still puts it to sleep. macOS
+/// and Linux (logind); elsewhere it does nothing.
 pub(crate) struct KeepAwake(#[allow(dead_code)] system::Activity);
 
 impl KeepAwake {
@@ -14,6 +14,10 @@ impl KeepAwake {
 
     pub fn copying() -> Self {
         Self(system::Activity::begin("querydo is copying tables"))
+    }
+
+    pub fn changing() -> Self {
+        Self(system::Activity::begin("querydo is changing documents"))
     }
 }
 

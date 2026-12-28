@@ -107,7 +107,8 @@ fn over(server: &Server, asked: &str) -> Vec<usize> {
     let seen = server.fake.seen();
     let of = seen
         .iter()
-        .filter(|seen| seen.connection > 0 && seen.name() == asked);
+        .filter(|seen| seen.connection > 0 && seen.name() == asked)
+        .filter(|seen| !is_index_look(&seen.command));
     of.map(|seen| seen.connection).collect()
 }
 
@@ -126,6 +127,7 @@ async fn a_collection_says_its_sizes_and_its_indexes(cx: &mut TestAppContext) {
         [
             "listCollections -",
             "listIndexes orders",
+            "currentOp -",
             "aggregate orders"
         ]
     );
@@ -194,7 +196,7 @@ async fn a_collection_says_its_sizes_and_its_indexes(cx: &mut TestAppContext) {
     click(cx, window, "read-again");
     settle(cx, window, "the answers", |window, cx| {
         let running = documents(window, cx, |view| view.is_running());
-        server.asked().len() == asked + 3 && !running
+        server.asked().len() == asked + 4 && !running
     })
     .await;
     act(cx, window, |window, cx| {

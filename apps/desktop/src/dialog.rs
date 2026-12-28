@@ -126,6 +126,16 @@ fn explanation_box(cx: &App) -> Div {
 
 /// [`explanation`] with the names between `**` in bold.
 pub fn rich_explanation(id: &'static str, marked: &str, cx: &App) -> AnyElement {
+    rich(id, marked, explanation_box(cx), cx)
+}
+
+/// The label of a field, with the names between `**` in bold.
+pub fn marked(id: &'static str, marked: &str, cx: &App) -> AnyElement {
+    let label = div().flex_none().text_color(color(tokens(cx).fg2));
+    rich(id, marked, label, cx)
+}
+
+fn rich(id: &'static str, marked: &str, around: Div, cx: &App) -> AnyElement {
     let (text, bold) = crate::safety::bold(marked);
     let text: SharedString = text.into();
     let highlights = bold.into_iter().map(|range| {
@@ -138,7 +148,7 @@ pub fn rich_explanation(id: &'static str, marked: &str, cx: &App) -> AnyElement 
             },
         )
     });
-    explanation_box(cx)
+    around
         .id(id)
         .test_support()
         .aria_label(text.clone())
@@ -320,19 +330,35 @@ pub fn commands(id: &'static str, text: SharedString, cx: &App) -> AnyElement {
     code_block(id, text, highlights, cx)
 }
 
+/// [`commands`] as high as they are, where something around them scrolls.
+pub fn whole_commands(id: &'static str, text: SharedString, cx: &App) -> AnyElement {
+    let highlights = crate::highlight::document_styles(&text, cx);
+    code_box(id, text, highlights, cx).into_any_element()
+}
+
 fn code_block(
     id: &'static str,
     text: SharedString,
     highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
     cx: &App,
 ) -> AnyElement {
+    code_box(id, text, highlights, cx)
+        .max_h(px(320.))
+        .overflow_y_scroll()
+        .into_any_element()
+}
+
+fn code_box(
+    id: &'static str,
+    text: SharedString,
+    highlights: Vec<(std::ops::Range<usize>, HighlightStyle)>,
+    cx: &App,
+) -> impl StatefulInteractiveElement + Styled + IntoElement + use<> {
     let tokens = tokens(cx);
     div()
         .id(id)
         .test_support()
         .aria_label(text.clone())
-        .max_h(px(320.))
-        .overflow_y_scroll()
         .py(px(8.))
         .px(px(10.))
         .bg(color(tokens.panel))
@@ -342,5 +368,4 @@ fn code_block(
         .text_size(px(crate::theme::code_text_sm(cx)))
         .line_height(relative(1.5))
         .child(StyledText::new(text).with_highlights(highlights))
-        .into_any_element()
 }

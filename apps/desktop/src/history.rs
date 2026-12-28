@@ -10,10 +10,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::{App, Global};
 use qd_core::{CollectionName, Database, Error, MapProblem};
-use qd_engine::{Outcome, Run, RunState};
+use qd_engine::{
+    AfterLoss, BulkEnd, BulkStop, CollectionDropError, CollectionError, Doubt, DropError, IndexEnd,
+    IndexRun, IndexStop, Outcome, Run, RunState,
+};
 use qd_store::{
-    ConnectionId, DocumentsRead, DocumentsWrite, EntryKind, HistoryStore, NewEntry, PointsRead,
-    SavedConnection, Status, StoreError,
+    ConnectionId, DocumentsRead, DocumentsWrite, EntryKind, HistoryStore, IndexWrite, NewEntry,
+    PointsRead, SavedConnection, Status, StoreError,
 };
 use rust_i18n::t;
 use tokio::runtime::Handle;
@@ -28,6 +31,8 @@ pub struct History {
     pending: Arc<Mutex<Vec<JoinHandle<()>>>>,
     /// Why the last write failed; `None` again after a write that worked.
     failure: Arc<watch::Sender<Option<String>>>,
+    /// The app is about to quit.
+    quits: Arc<watch::Sender<bool>>,
 }
 
 impl Global for History {}
@@ -47,6 +52,7 @@ impl History {
             store,
             pending: Arc::default(),
             failure: Arc::new(watch::Sender::new(None)),
+            quits: Arc::new(watch::Sender::new(false)),
         }
     }
 
@@ -61,6 +67,7 @@ impl History {
 
     /// On quit, after the sessions closed: entries still being written get until `deadline`.
     pub fn finish(&self, runtime: &Handle, deadline: Instant) {
+        self.quits.send_replace(true);
         let pending = std::mem::take(&mut *self.lock());
         if pending.is_empty() {
             return;
@@ -124,6 +131,7 @@ pub struct Recorder {
     runtime: Handle,
     pending: Arc<Mutex<Vec<JoinHandle<()>>>>,
     failure: Arc<watch::Sender<Option<String>>>,
+    quits: watch::Receiver<bool>,
     target: Target,
 }
 
@@ -135,6 +143,7 @@ impl Recorder {
             runtime: cx.try_global::<EngineBridge>()?.runtime(),
             pending: history.pending.clone(),
             failure: history.failure.clone(),
+            quits: history.quits.subscribe(),
             target,
         })
     }
@@ -219,10 +228,176 @@ impl Recorder {
         elapsed: Duration,
     ) {
         let texts = commands.into_iter().map(|(command, documents)| {
-            let name = name.clone();
-            (DocumentsWrite { name, command }.text(), documents)
+            let write = DocumentsWrite {
+                name: name.clone(),
+                command,
+                bulk: None,
+                index: None,
+                whole: false,
+            };
+            (write.text(), documents)
         });
         self.each(EntryKind::DocumentsWrite, texts.collect(), elapsed);
+    }
+
+    /// One entry for a run over many documents, however it ended: `write` says what it was to do.
+    /// It is waited for on the engine's runtime, as the tab may close before.
+    pub fn documents_changed(
+        &self,
+        write: DocumentsWrite,
+        started_at: SystemTime,
+        end: impl Future<Output = Option<BulkEnd>> + Send + 'static,
+    ) {
+        let store = self.store.clone();
+        let failure = self.failure.clone();
+        let target = self.target.clone();
+        let task = self.runtime.spawn(async move {
+            let Some(end) = end.await else {
+                return;
+            };
+            let (status, row_count, error, duration) = bulk_outcome(&end);
+            let entry = NewEntry {
+                connection_id: target.connection,
+                connection_name: target.name,
+                db_kind: target.kind,
+                started_at,
+                duration,
+                status,
+                row_count,
+                error,
+                sql: write.text(),
+                script_run: None,
+                kind: EntryKind::DocumentsWrite,
+            };
+            self::write(store, &failure, entry).await;
+        });
+        self.keep(task);
+    }
+
+    /// One entry for the making of an index. The server goes on without the app, so an app that
+    /// quits does not wait for the end: the entry says that the server was left at it.
+    pub fn index_made(
+        &self,
+        name: CollectionName,
+        command: String,
+        started_at: SystemTime,
+        run: IndexRun,
+    ) {
+        let mut quits = self.quits.clone();
+        let end = async move {
+            let left = async {
+                let quits = quits.wait_for(|quits| *quits).await.is_ok();
+                // The user is told what the server has once a stop has ended.
+                if !quits || run.progress().borrow().stopping {
+                    std::future::pending::<()>().await;
+                }
+            };
+            tokio::select! {
+                biased;
+                end = run.end() => made_outcome(&end.ok()?, run.elapsed()),
+                () = left => Some(CommandOutcome {
+                    status: Status::Ok,
+                    error: None,
+                    duration: run.elapsed(),
+                    goes_on: true,
+                }),
+            }
+        };
+        self.command_ran(name, command, About::Index, started_at, end);
+    }
+
+    /// One entry for the drop of an index, however it ended.
+    pub fn index_dropped(
+        &self,
+        name: CollectionName,
+        command: String,
+        started_at: SystemTime,
+        end: impl Future<Output = Option<Result<(), DropError>>> + Send + 'static,
+    ) {
+        let since = Instant::now();
+        let end = async move { dropped_outcome(end.await?, since.elapsed()) };
+        self.command_ran(name, command, About::Index, started_at, end);
+    }
+
+    /// One entry for the making of a collection, however it ended.
+    pub fn collection_made(
+        &self,
+        name: CollectionName,
+        command: String,
+        end: impl Future<Output = Option<Result<(), CollectionError>>> + Send + 'static,
+    ) {
+        let since = Instant::now();
+        let end = async move {
+            let told = end.await?.map_err(|error| {
+                use CollectionError::{Lost, NotKnown, Refused};
+                let sent = matches!(error, Refused { .. } | Lost(_) | NotKnown { .. });
+                sent.then(|| error.to_string())
+            });
+            command_outcome(told, since.elapsed())
+        };
+        self.command_ran(name, command, About::Whole, SystemTime::now(), end);
+    }
+
+    /// The same for the drop of a collection or a view.
+    pub fn collection_dropped(
+        &self,
+        name: CollectionName,
+        command: String,
+        end: impl Future<Output = Option<Result<(), CollectionDropError>>> + Send + 'static,
+    ) {
+        let since = Instant::now();
+        let end = async move {
+            let told = end.await?.map_err(|error| {
+                use CollectionDropError::{Lost, NotKnown, Refused};
+                let sent = matches!(error, Refused { .. } | Lost(_) | NotKnown { .. });
+                sent.then(|| error.to_string())
+            });
+            command_outcome(told, since.elapsed())
+        };
+        self.command_ran(name, command, About::Whole, SystemTime::now(), end);
+    }
+
+    /// `end` is `None` when the server saw nothing of the command.
+    fn command_ran(
+        &self,
+        name: CollectionName,
+        command: String,
+        about: About,
+        started_at: SystemTime,
+        end: impl Future<Output = Option<CommandOutcome>> + Send + 'static,
+    ) {
+        let store = self.store.clone();
+        let failure = self.failure.clone();
+        let target = self.target.clone();
+        let task = self.runtime.spawn(async move {
+            let Some(end) = end.await else {
+                return;
+            };
+            let goes_on = end.goes_on;
+            let text = DocumentsWrite {
+                name,
+                command,
+                bulk: None,
+                index: (about == About::Index).then_some(IndexWrite { goes_on }),
+                whole: about == About::Whole,
+            }
+            .text();
+            let entry = NewEntry {
+                connection_id: target.connection,
+                connection_name: target.name,
+                db_kind: target.kind,
+                started_at,
+                duration: end.duration,
+                status: end.status,
+                row_count: None,
+                error: end.error,
+                sql: text,
+                script_run: None,
+                kind: EntryKind::DocumentsWrite,
+            };
+            self::write(store, &failure, entry).await;
+        });
+        self.keep(task);
     }
 
     /// One entry for a whole CSV import: `text` is one comment line, `rows` the rows the table
@@ -390,6 +565,88 @@ fn was_not_sent(error: &Error) -> bool {
             | Error::ServerTooOld { .. }
             | Error::Map(MapProblem::NoVectors | MapProblem::LimitTooLow { .. })
     )
+}
+
+/// How far a run came, for its entry. Without a count when that is not certain: the message says
+/// what is known.
+fn bulk_outcome(end: &BulkEnd) -> (Status, Option<u64>, Option<String>, Duration) {
+    match end {
+        Ok(done) => (Status::Ok, Some(done.count.changed), None, done.elapsed),
+        Err(stopped) => {
+            let status = match stopped.why {
+                BulkStop::Cancelled => Status::Cancelled,
+                _ => Status::Error,
+            };
+            let known = stopped.doubt == Doubt::None;
+            let told = status == Status::Error || !known;
+            (
+                status,
+                known.then_some(stopped.count.changed),
+                told.then(|| stopped.to_string()),
+                stopped.elapsed,
+            )
+        }
+    }
+}
+
+/// What a command that changes no document is about.
+#[derive(Clone, Copy, PartialEq)]
+enum About {
+    Index,
+    /// The collection itself, or the view.
+    Whole,
+}
+
+struct CommandOutcome {
+    status: Status,
+    error: Option<String>,
+    duration: Duration,
+    /// The server was still building the index when it was last heard of.
+    goes_on: bool,
+}
+
+fn made_outcome(end: &IndexEnd, duration: Duration) -> Option<CommandOutcome> {
+    let (status, error, goes_on) = match end {
+        Ok(_) => (Status::Ok, None, false),
+        Err(stopped) => match stopped.why {
+            // The command was never sent.
+            IndexStop::Clash(_) | IndexStop::Expired(_) | IndexStop::Query(_) => return None,
+            IndexStop::Stopped => (Status::Cancelled, None, false),
+            IndexStop::Dropped | IndexStop::Refused(_) | IndexStop::Lost(_) => {
+                let goes_on = stopped.why == IndexStop::Lost(AfterLoss::GoesOn);
+                (Status::Error, Some(stopped.to_string()), goes_on)
+            }
+        },
+    };
+    Some(CommandOutcome {
+        status,
+        error,
+        duration,
+        goes_on,
+    })
+}
+
+fn dropped_outcome(end: Result<(), DropError>, duration: Duration) -> Option<CommandOutcome> {
+    let told = end.map_err(|error| {
+        use DropError::{Lost, NotKnown, Refused};
+        let sent = matches!(error, Refused { .. } | Lost(_) | NotKnown { .. });
+        sent.then(|| error.to_string())
+    });
+    command_outcome(told, duration)
+}
+
+/// `told` has the message of a command that failed, and none when it was never sent.
+fn command_outcome(told: Result<(), Option<String>>, duration: Duration) -> Option<CommandOutcome> {
+    let (status, error) = match told {
+        Ok(()) => (Status::Ok, None),
+        Err(error) => (Status::Error, Some(error?)),
+    };
+    Some(CommandOutcome {
+        status,
+        error,
+        duration,
+        goes_on: false,
+    })
 }
 
 async fn write(store: Arc<HistoryStore>, failure: &watch::Sender<Option<String>>, entry: NewEntry) {

@@ -10,7 +10,8 @@ publish.workspace = true
 qd-core.workspace = true
 qd-driver.workspace = true
 qd-sql.workspace = true
-# `hooks` for the authorizer that tells INSERT, UPDATE and DELETE apart.
+# `hooks` for the authorizer that tells INSERT, UPDATE and DELETE apart, and for the progress handler
+# that sees a cancel.
 rusqlite = { workspace = true, features = ["column_metadata", "hooks"] }
 secrecy.workspace = true
 tokio = { workspace = true, features = ["sync"] }

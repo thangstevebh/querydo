@@ -1,6 +1,6 @@
 # Features
 
-Everything querydo 0.2.0 does, and at the end what it does not. Shortcuts are those of macOS; on Linux, `⌘` is `Ctrl`. Settings › Keyboard Shortcuts lists them all. They cannot be changed yet.
+Everything querydo 0.3.0 does, and at the end what it does not. Shortcuts are those of macOS; on Linux, `⌘` is `Ctrl`. Settings › Keyboard Shortcuts lists them all. They cannot be changed yet.
 
 ## Connections
 
@@ -63,7 +63,7 @@ Read only: querydo has no request that writes to Qdrant.
 
 ## MongoDB
 
-The app reads collections, and edits, adds and deletes their documents. `qd` and AI agents only read MongoDB.
+The app reads collections, edits, adds and deletes documents, and updates or deletes many of them at once. It also creates and drops indexes and collections. `qd` and AI agents only read MongoDB.
 
 - Connect to one server, to a replica set, or by a `mongodb+srv://` name. An address pasted into Host fills in the fields.
 - A collection or a view opens in a tab with the keys of its documents as columns, more documents as you scroll. A key that a document does not have is a dash, apart from `NULL`.
@@ -80,8 +80,14 @@ The app reads collections, and edits, adds and deletes their documents. `qd` and
 - Edit any value of a document in its tree, beside the grid: inside an object, or an item of an array such as `items.0.quantity`. Add Key After puts a new key there. Changed, new and removed keys are marked until you save, and only the places that changed are sent.
 - Add Row, Duplicate Row and Delete Row work as in a SQL table. A new document has only the keys you fill in, and an `ObjectId` made for it unless you type another `_id`. A copy has every key but `_id`, also those without a column. One save deletes up to 10,000 documents.
 - Review & Save… shows the `insertOne`, `updateOne` and `deleteOne` commands before they are sent. querydo first reads the documents again and compares them: if another program changed a value you edited, or anything in a document you delete, nothing is saved, and Read Again shows what is there now. On a replica set all changes are saved, or none. A standalone server has no transactions, and the dialog says what that means.
+- Change All, beside the filter, updates or deletes every document that the filter finds. Write the change as in `mongosh`: `{$set: {status: 'cancelled'}}`, or a pipeline. Before anything is written you see how many documents match, the first five before and after, and the command. Up to 10,000 documents are changed together or not at all; more are written in groups, with a progress bar and Cancel. On a server without transactions they are written one after another.
+- When the server refuses a document, the run stops and says how many were changed. Show It opens that document, and Continue does the rest once you have corrected it. On Production, and when there is no filter, you type the name of the collection first.
 - On Production, saving takes a click on Save to Production. A connection can be made read-only in its settings.
 - Properties, the third part of the tab, shows about how many documents there are, the sizes, the indexes with their options, and the pipeline of a view. It reads no document.
+- Create Index… in Properties takes the keys and their order, a name, unique, a condition and a time limit, and shows the command as `mongosh` takes it. While the server builds the index you see how far it is, and Stop ends it; it goes on when you close the tab or the app. When a time limit would delete documents at once, the app says how many, and you type the name of the collection.
+- Drop Index… says which searches lose the index and shows the command that creates it again. On Production you type the name of the index.
+- New Collection… in the menu of a database asks for a name. Drop Collection… says how many documents and indexes go, which views will be empty, and whether the database disappears with its last collection; you type the name of the collection first. Drop View… shows the command.
+- After a drop, the tab of the collection keeps the documents it had loaded, so you can still copy and export them.
 - Export the documents of a tab, the rows you picked, or a whole collection to CSV, TSV, JSON or JSON Lines, also with gzip. JSON has whole documents, as `mongoexport` writes them, so `mongoimport` can load them again. Documents that are not loaded yet are read from the server while you go on working.
 - History keeps the filters, sorts and pipelines that ran. Open one again and its text is back in the tab, waiting for Run.
 - An AI agent sees the collections, indexes and the names of the keys, never a value, and can have a filter or a pipeline checked: see [AI agents](mcp.md#mongodb).
@@ -101,5 +107,5 @@ The app reads collections, and edits, adds and deletes their documents. `qd` and
 - Windows is not supported, and there is no plan for it yet.
 - No databases other than those above. The [README](../README.md#supported-databases) says what is being considered.
 - No diagrams of a whole schema, no backup and restore, no management of users and rights.
-- No writing to Qdrant. No bulk writes in MongoDB, such as `updateMany`.
+- No writing to Qdrant. In MongoDB, no renaming of collections and no options for a new one.
 - No sync between computers, and no account.

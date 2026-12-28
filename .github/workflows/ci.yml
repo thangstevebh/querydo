@@ -56,6 +56,11 @@ jobs:
           docker compose -f docker/compose.yml up -d --build --wait
           # The SSH server writes the test keys as root, 600; the tests run as the runner's user.
           sudo chown -R "$(id -u):$(id -g)" docker/sshd/keys
+      # Some tests of MongoDB read the orders of this shop, which its server does not make by itself.
+      - name: Fill the sample shop of MongoDB
+        run: |
+          docker compose -f docker/compose.yml exec -T mongodb mongosh --quiet --host localhost --tls \
+            --tlsCAFile /run/qd-mongodb/ca.pem -u qd -p qd_test --authenticationDatabase admin /qd/sample.js
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2

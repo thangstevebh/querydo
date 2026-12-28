@@ -394,7 +394,7 @@ impl fmt::Display for StageProblemKind {
         match self {
             Self::Writes(stage) => write!(
                 f,
-                "{stage} writes to a collection, and querydo only reads from MongoDB"
+                "{stage} writes to a collection, and a pipeline here only reads"
             ),
             Self::NeverEnds(stage) => {
                 write!(f, "{stage} never ends, so querydo does not run it")
@@ -627,7 +627,7 @@ mod tests {
         };
         assert_eq!(
             stage(StageProblemKind::Writes("$out".into())),
-            "$out writes to a collection, and querydo only reads from MongoDB; nothing was sent \
+            "$out writes to a collection, and a pipeline here only reads; nothing was sent \
              to the server"
         );
         assert_eq!(

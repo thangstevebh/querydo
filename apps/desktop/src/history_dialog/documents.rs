@@ -3,7 +3,9 @@
 
 use qd_core::DocumentOrder;
 use qd_engine::DocumentTexts;
-use qd_store::{DocumentsAsked, DocumentsRead, DocumentsWrite, Entry, EntryKind};
+use qd_store::{
+    BulkWrite, DocumentsAsked, DocumentsRead, DocumentsWrite, Entry, EntryKind, IndexWrite,
+};
 use rust_i18n::t;
 
 use super::preview;
@@ -22,6 +24,21 @@ pub(super) fn write_of(entry: &Entry) -> Option<DocumentsWrite> {
         EntryKind::DocumentsWrite => DocumentsWrite::parse(entry.sql.as_deref()?),
         _ => None,
     }
+}
+
+/// What a run over many documents was to do.
+pub(super) fn bulk_of(entry: &Entry) -> Option<BulkWrite> {
+    write_of(entry)?.bulk
+}
+
+/// The entry is of a command on an index, and the server was left building it or not.
+pub(super) fn index_of(entry: &Entry) -> Option<IndexWrite> {
+    write_of(entry)?.index
+}
+
+/// The entry is of a command that changed no document: on an index, or on the collection itself.
+pub(super) fn counts_nothing(entry: &Entry) -> bool {
+    write_of(entry).is_some_and(|write| write.index.is_some() || write.whole)
 }
 
 pub(super) fn is_pipeline(read: &DocumentsRead) -> bool {

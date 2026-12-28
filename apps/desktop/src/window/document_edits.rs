@@ -26,12 +26,16 @@ impl MainWindow {
         views.find(|view| view.read(cx).id() == id).cloned()
     }
 
-    fn saved_of(&self, view: &Entity<DocumentsView>, cx: &App) -> Option<SavedConnection> {
+    pub(super) fn saved_of(
+        &self,
+        view: &Entity<DocumentsView>,
+        cx: &App,
+    ) -> Option<SavedConnection> {
         let id = view.read(cx).connection();
         self.sidebar.read(cx).connection(id).cloned()
     }
 
-    fn name_of(&self, id: ConnectionId, cx: &App) -> String {
+    pub(super) fn name_of(&self, id: ConnectionId, cx: &App) -> String {
         match self.sidebar.read(cx).connection(id) {
             Some(saved) => saved.name.clone(),
             None => self.deleted.get(&id).cloned().unwrap_or_default(),

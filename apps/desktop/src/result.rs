@@ -355,6 +355,17 @@ pub enum Icon {
     Info,
 }
 
+impl Icon {
+    pub fn of(tone: Tone) -> Icon {
+        match tone {
+            Tone::Ok => Icon::Done,
+            Tone::Err => Icon::Error,
+            Tone::Warn => Icon::Warn,
+            Tone::Info => Icon::Info,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlotMessage {
     pub tone: Tone,
@@ -920,6 +931,16 @@ pub fn time(elapsed: Duration) -> String {
     }
 }
 
+/// For what goes on for minutes: `4 s`, `1 min 20 s`, `1 h 5 min`.
+pub fn long_time(elapsed: Duration) -> String {
+    let seconds = elapsed.as_secs();
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, 0, seconds) => format!("{seconds} s"),
+        (0, minutes, seconds) => format!("{minutes} min {seconds} s"),
+        (hours, minutes, _) => format!("{hours} h {minutes} min"),
+    }
+}
+
 /// `1,400,200` (4).
 pub fn count(n: usize) -> String {
     let digits = n.to_string();
@@ -967,7 +988,7 @@ pub fn follow_table(event: &TableEvent, table: &mut TableState<ResultGrid>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{command, count, error_byte, head, line_column, span, time, token_at};
+    use super::{command, count, error_byte, head, line_column, long_time, span, time, token_at};
     use qd_core::{DbError, DbKind, Error};
     use std::time::Duration;
 
@@ -979,6 +1000,18 @@ mod tests {
             hint: None,
             position: Some(position),
         })
+    }
+
+    #[test]
+    fn a_time_of_minutes_has_no_fractions() {
+        let of = |seconds| long_time(Duration::from_secs(seconds));
+        assert_eq!(long_time(Duration::from_millis(999)), "0 s");
+        assert_eq!(of(59), "59 s");
+        assert_eq!(of(60), "1 min 0 s");
+        assert_eq!(of(80), "1 min 20 s");
+        assert_eq!(of(3_599), "59 min 59 s");
+        assert_eq!(of(3_900), "1 h 5 min");
+        assert_eq!(of(90_000), "25 h 0 min");
     }
 
     #[test]

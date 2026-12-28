@@ -1083,6 +1083,35 @@ fn a_tab_of_documents_keeps_its_pipeline_and_the_part_in_front() {
 }
 
 #[test]
+fn a_tab_of_documents_keeps_that_its_collection_is_gone() {
+    let dir = temp_dir("documents-gone");
+    let (workspace, _) = open_workspace(&dir).unwrap();
+    let mut index = sample();
+    let connection = "7c40e2d8-1a2b-4c3d-9e8f-0a1b2c3d4e5f".parse().unwrap();
+    let name = CollectionName::new("shop", "orders");
+    let there = DocumentsTab::new(PRODUCTS.parse().unwrap(), connection, name);
+    index.documents = vec![there.clone()];
+    workspace.save_index(&index).unwrap();
+    let path = dir.join("workspace.json");
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("gone"), "{text}");
+
+    index.documents[0].gone = true;
+    workspace.save_index(&index).unwrap();
+    drop(workspace);
+    let text = fs::read_to_string(&path).unwrap();
+    let written = r#""gone": true"#;
+    assert!(text.contains(written), "{text}");
+    let (workspace, read) = open_workspace(&dir).unwrap();
+    assert_eq!(read.documents, index.documents);
+    drop(workspace);
+
+    fs::write(&path, text.replace(written, r#""gone": "yes""#)).unwrap();
+    let (_, read) = open_workspace(&dir).unwrap();
+    assert_eq!(read.documents, [there]);
+}
+
+#[test]
 fn a_collection_tab_keeps_its_filter_and_its_sort() {
     let dir = temp_dir("collections-filter");
     let (workspace, _) = open_workspace(&dir).unwrap();

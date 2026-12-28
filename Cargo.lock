@@ -6589,7 +6589,7 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "qd-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bson",
  "chrono",
@@ -6622,7 +6622,7 @@ dependencies = [
 
 [[package]]
 name = "qd-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "percent-encoding",
  "secrecy",
@@ -6632,7 +6632,7 @@ dependencies = [
 
 [[package]]
 name = "qd-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "block2 0.6.2",
  "bson",
@@ -6647,6 +6647,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-uniform-type-identifiers",
  "qd-core",
+ "qd-driver",
  "qd-driver-mongodb",
  "qd-engine",
  "qd-export",
@@ -6654,14 +6655,17 @@ dependencies = [
  "qd-mcp",
  "qd-sql",
  "qd-store",
+ "qd-tunnel",
  "rayon",
  "regex",
  "regex-syntax",
  "ring",
  "rust-i18n",
+ "rustls",
  "secrecy",
  "serde_json",
  "tokio",
+ "tokio-rustls",
  "toml_edit 0.25.21+spec-1.1.0",
  "tracing",
  "tracing-appender",
@@ -6671,7 +6675,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "qd-core",
@@ -6687,7 +6691,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver-mongodb"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bson",
  "data-encoding",
@@ -6707,7 +6711,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver-mysql"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "insta",
  "mysql_async",
@@ -6722,7 +6726,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver-postgres"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "insta",
@@ -6740,7 +6744,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver-qdrant"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "http-body-util",
@@ -6760,7 +6764,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver-sqlite"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "insta",
  "qd-core",
@@ -6773,7 +6777,7 @@ dependencies = [
 
 [[package]]
 name = "qd-driver-sqlserver"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "futures-util",
  "insta",
@@ -6790,7 +6794,7 @@ dependencies = [
 
 [[package]]
 name = "qd-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bson",
  "data-encoding",
@@ -6820,7 +6824,7 @@ dependencies = [
 
 [[package]]
 name = "qd-export"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "futures-util",
@@ -6837,7 +6841,7 @@ dependencies = [
 
 [[package]]
 name = "qd-import"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "qd-core",
  "qd-engine",
@@ -6849,11 +6853,11 @@ dependencies = [
 
 [[package]]
 name = "qd-layout"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "qd-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bson",
  "chrono",
@@ -6879,7 +6883,7 @@ dependencies = [
 
 [[package]]
 name = "qd-sql"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "insta",
  "qd-core",
@@ -6887,7 +6891,7 @@ dependencies = [
 
 [[package]]
 name = "qd-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "apple-native-keyring-store",
  "directories",
@@ -6908,7 +6912,7 @@ dependencies = [
 
 [[package]]
 name = "qd-tunnel"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "data-encoding",
  "glob",

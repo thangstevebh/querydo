@@ -253,7 +253,7 @@ impl DocumentsView {
 
     /// Run to Stage has a stage to run up to, and nothing is on its way.
     pub fn can_run_to_stage(&self, cx: &App) -> bool {
-        let free = !self.is_reading() && !self.deleted;
+        let free = !self.is_reading() && !self.is_over();
         self.record.page == DocumentsPage::Pipeline && free && self.stage_at_cursor(cx).is_some()
     }
 
@@ -382,7 +382,7 @@ impl DocumentsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pipeline.work.is_some() || self.deleted {
+        if self.pipeline.work.is_some() || self.is_over() {
             return;
         }
         self.stages
@@ -771,7 +771,7 @@ fn gutter(view: &Entity<DocumentsView>, cx: &mut Context<MainWindow>) -> impl In
     let line_height = theme::editor_line(cx);
     let top = gpui_kit::component::Size::default().input_py() + scrolled;
     let at_cursor = read.stage_at_cursor(cx);
-    let off = read.is_reading() || read.is_deleted();
+    let off = read.is_reading() || read.is_over();
     let arrows = arrows(&read.stages.text, &read.stages.read.places);
     let arrows = arrows.into_iter().map(|(line, stage)| {
         let label: SharedString = match stage {

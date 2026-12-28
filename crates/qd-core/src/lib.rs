@@ -5,7 +5,10 @@ mod capabilities;
 mod check;
 mod config;
 mod database;
+mod document_bulk;
+mod document_collection;
 mod document_edit;
+mod document_index;
 mod document_text;
 mod documents;
 mod error;
@@ -22,10 +25,19 @@ pub use config::{
     TlsInfo, TlsMode, TransactionStatus, UrlRead, check_ssh_alias, expand_home,
 };
 pub use database::{Database, Login, Reach, ReachedBy, Reads};
+pub use document_bulk::{
+    BulkChange, BulkCommand, BulkSample, BulkWork, ChangeProblem, CollectionId, DocumentIds,
+    GroupRefusal, GroupWritten, IdBatch, SampledAfter, SampledKey,
+};
+pub use document_collection::{CollectionFound, CollectionRefusal, CollectionUse, ViewsOn};
 pub use document_edit::{
     ChangedKey, DocumentChange, DocumentInsert, DocumentStep, DocumentUpdate, DocumentValue,
     EditedText, NewDocument, NoDocumentEdit, RefusedWrites, TypedKind, ValueProblem, WriteRefusal,
     Written, steps_name,
+};
+pub use document_index::{
+    IndexBuilding, IndexClash, IndexCommand, IndexDrop, IndexMade, IndexPart, IndexProblem,
+    IndexRefusal, NewDocumentIndex,
 };
 pub use document_text::{
     ConditionProblem, DocumentComparison, DocumentTextOp, FileTools, FilterKind, IdFilter, LaidOut,

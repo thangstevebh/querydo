@@ -13,6 +13,8 @@ pub(crate) enum Command<'a> {
     Hello {
         login: Option<(&'a str, &'a str)>,
     },
+    /// `hello` again, for the time of the server: a connection may say who it is only once.
+    Time,
     SaslStart {
         database: &'a str,
         mechanism: &'static str,
@@ -34,6 +36,8 @@ pub(crate) enum Command<'a> {
         names_only: bool,
     },
     ListIndexes(&'a CollectionName),
+    /// The commands of the user's own that make an index of this collection now.
+    Building(&'a CollectionName),
     Find(&'a Find<'a>),
     Aggregate(&'a Aggregate<'a>),
     GetMore {
@@ -108,6 +112,7 @@ impl Command<'_> {
                 }
                 (hello, ADMIN)
             }
+            Self::Time => (rawdoc! { "hello": 1 }, ADMIN),
             Self::SaslStart {
                 database,
                 mechanism,
@@ -155,6 +160,24 @@ impl Command<'_> {
             Self::ListIndexes(name) => (
                 rawdoc! { "listIndexes": name.collection.as_str(), "cursor": {} },
                 name.database.as_str(),
+            ),
+            Self::Building(name) => (
+                rawdoc! {
+                    "aggregate": 1,
+                    "pipeline": [
+                        { "$currentOp": { "allUsers": false } },
+                        { "$match": {
+                            "ns": name.to_string(),
+                            "command.createIndexes": name.collection.as_str(),
+                        } },
+                        { "$project": {
+                            "command.indexes.name": 1, "msg": 1, "progress": 1,
+                            "microsecs_running": 1,
+                        } },
+                    ],
+                    "cursor": {},
+                },
+                ADMIN,
             ),
             Self::Find(find) => (find.document()?, find.name.database.as_str()),
             Self::Aggregate(aggregate) => (aggregate.document()?, aggregate.name.database.as_str()),

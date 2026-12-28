@@ -500,6 +500,13 @@ pub struct DocumentsTab {
         deserialize_with = "lenient_text"
     )]
     pub pipeline: String,
+    /// The server had no such collection when it was last asked.
+    #[serde(
+        default,
+        skip_serializing_if = "is_false",
+        deserialize_with = "lenient_default"
+    )]
+    pub gone: bool,
     #[serde(flatten)]
     extra: Map<String, Value>,
 }
@@ -543,6 +550,7 @@ impl DocumentsTab {
             columns: Vec::new(),
             page: DocumentsPage::Data,
             pipeline: String::new(),
+            gone: false,
             extra: Map::new(),
         }
     }

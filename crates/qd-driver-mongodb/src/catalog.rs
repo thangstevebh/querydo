@@ -2,15 +2,16 @@
 
 use bson::{RawBsonRef, RawDocument};
 use qd_core::{
-    CollectionKind, CollectionSizes, DocumentBatch, DocumentBytes, DocumentCollection,
-    DocumentIndex, DocumentPlan, IndexKey, KeyOrder, Result,
+    CollectionFound, CollectionId, CollectionKind, CollectionSizes, CollectionUse, DocumentBatch,
+    DocumentBytes, DocumentCollection, DocumentIndex, DocumentPlan, IndexKey, KeyOrder, Result,
 };
 
 use crate::notation::view::{options, stages};
+use crate::views;
 use crate::wire::{number, unreadable};
 
 /// The server keeps these for itself: the definitions of views, the buckets of a time series.
-const OF_THE_SERVER: &str = "system.";
+pub(crate) const OF_THE_SERVER: &str = "system.";
 
 /// Sorted by name, without the server's own.
 pub(crate) fn collections(answer: &DocumentBatch) -> Result<Vec<DocumentCollection>> {
@@ -20,35 +21,87 @@ pub(crate) fn collections(answer: &DocumentBatch) -> Result<Vec<DocumentCollecti
         let name = entry
             .get_str("name")
             .map_err(|_| unreadable("a collection without a name"))?;
-        if name.starts_with(OF_THE_SERVER) {
-            continue;
+        if !name.starts_with(OF_THE_SERVER) {
+            found.push(collection(name, entry));
         }
-        let options = entry.get_document("options").ok();
-        let kind = match entry.get_str("type") {
-            Ok("view") => CollectionKind::View {
-                on: options
-                    .and_then(|options| options.get_str("viewOn").ok())
-                    .map(str::to_owned),
-            },
-            Ok("timeseries") => CollectionKind::TimeSeries,
-            _ => CollectionKind::Collection,
-        };
-        found.push(DocumentCollection {
-            name: name.to_owned(),
-            kind,
-            capped: options.is_some_and(|options| truth(options, "capped")),
-            raw: DocumentBytes(bytes.to_vec()),
-        });
     }
     found.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(found)
+}
+
+fn collection(name: &str, entry: &RawDocument) -> DocumentCollection {
+    let options = entry.get_document("options").ok();
+    let kind = match entry.get_str("type") {
+        Ok("view") => CollectionKind::View {
+            on: options
+                .and_then(|options| options.get_str("viewOn").ok())
+                .map(str::to_owned),
+        },
+        Ok("timeseries") => CollectionKind::TimeSeries,
+        _ => CollectionKind::Collection,
+    };
+    DocumentCollection {
+        name: name.to_owned(),
+        kind,
+        capped: options.is_some_and(|options| truth(options, "capped")),
+        raw: DocumentBytes(entry.as_bytes().to_vec()),
+    }
+}
+
+/// The one of this name in an answer about the collections of its database.
+pub(crate) fn found(answer: &DocumentBatch, name: &str) -> Result<Option<CollectionFound>> {
+    for bytes in answer.iter() {
+        let entry = document(bytes)?;
+        if entry.get_str("name").ok() != Some(name) {
+            continue;
+        }
+        let info = entry.get_document("info").ok();
+        let id = info.and_then(|info| info.get_binary("uuid").ok());
+        return Ok(Some(CollectionFound {
+            collection: collection(name, entry),
+            id: CollectionId(id.and_then(|id| id.bytes.try_into().ok())),
+        }));
+    }
+    Ok(None)
+}
+
+/// What `name` is to the others in `answers`. `names_only`: they are those that the user may see,
+/// and nothing is said of them.
+pub(crate) fn used(
+    answers: &[DocumentBatch],
+    names_only: bool,
+    name: &str,
+) -> Result<Option<CollectionUse>> {
+    let mut found = None;
+    for answer in answers {
+        found = found.or(self::found(answer, name)?);
+    }
+    let on_nothing = match found.as_ref().map(|found| &found.collection.kind) {
+        Some(CollectionKind::View { on: Some(on) }) if !names_only => !is_there(answers, on),
+        _ => false,
+    };
+    // The definitions of the views are a collection too, which stays when the last view is gone.
+    let others =
+        answers.iter().map(DocumentBatch::len).sum::<usize>() - usize::from(found.is_some());
+    Ok(found.map(|found| CollectionUse {
+        found,
+        views: (!names_only).then(|| views::on(name, answers)),
+        last: !names_only && others == 0,
+        on_nothing,
+    }))
+}
+
+fn is_there(answers: &[DocumentBatch], name: &str) -> bool {
+    let entries = answers.iter().flat_map(DocumentBatch::iter);
+    let mut names = entries.filter_map(|bytes| document(bytes).ok()?.get_str("name").ok());
+    names.any(|there| there == name)
 }
 
 pub(crate) fn indexes(answer: &DocumentBatch) -> Result<Vec<DocumentIndex>> {
     answer.iter().map(index).collect()
 }
 
-fn index(bytes: &[u8]) -> Result<DocumentIndex> {
+pub(crate) fn index(bytes: &[u8]) -> Result<DocumentIndex> {
     let entry = document(bytes)?;
     let strange = |_| unreadable("an index without its keys");
     let mut keys = Vec::new();
